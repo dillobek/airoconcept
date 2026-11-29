@@ -27,6 +27,12 @@ Bu hujjat tizimda qanday himoya qilinganini va ishga tushirishdan oldin nimani t
 | Ichki marshrutlar | Ichki token + Telegram ID; nginx'da `/internal/` tashqaridan yopiq | `guards.ts`, `infra/nginx.conf` |
 | Maxfiy ma'lumot logga tushishi | Authorization, cookie, OTP kodi, refresh token logda yashiriladi; telefon raqam qisman | `app.module.ts`, `core/phone.ts` |
 | Xato orqali ichki ma'lumot sizishi | 500 xatoda stack/SQL mijozga ketmaydi, faqat so'rov ID | `common/http.ts` |
+| Xodim parolini terish | Kamida 12 belgi, keng tarqalgan parollar rad; 5 xatodan keyin blok (15 daq → 24 soatgacha), rahbarga xabar; mavjud bo'lmagan login uchun ham bir xil vaqt (soxta xesh) | `auth.service.ts`, `core/password-policy.ts` |
+| Rahbar/buxgalter/omborchi hisobini egallash | Ikkinchi bosqich: Telegram'ga 6 xonali kod, 3 daqiqa; kod faqat HMAC ko'rinishida saqlanadi, xabarlar jadvaliga yozilmaydi | `auth.service.ts`, `notifications.module.ts` |
+| Vaqtinchalik parol | Rahbar bergan parol bilan kirgan xodim boshqa sahifaga o'ta olmaydi — avval o'z parolini o'rnatadi; almashtirilganda barcha seanslar yopiladi | `users.module.ts`, `admin/components/Shell.tsx` |
+| Ortiqcha huquq | Nozik huquqlar (`modul.amal`) global guard bilan har so'rovda; tannarx `cost.view` siz javobga kirmaydi; rol huquqi o'zgarishi auditda | `access/access.module.ts`, `erp/erp.module.ts` |
+| Ombor qoldig'ini buzish | Qator qulfi bilan tranzaksiya; manfiy qoldiq va brondan ortiq chiqim rad; harakatlar o'chirilmaydi; inventarizatsiya sababi majburiy va auditda | `erp/inventory.service.ts` |
+| Ish haqini ikki marta yozish | Bir topshiriq·bosqich·usta uchun bitta yozuv (unique); bosqich o'tishi optimistik qulf bilan; qo'lda yozuvlar o'chirilmaydi, bekor qilinadi | `erp/production.service.ts`, `schema.prisma` |
 | Kim nima qildi | Har bir o'zgartiruvchi so'rov va pul amali audit jurnaliga yoziladi | `common/audit.ts` |
 | Konteyner | Root bo'lmagan foydalanuvchi, `no-new-privileges`, DB/Redis faqat 127.0.0.1 | Dockerfile'lar, `docker-compose.yml` |
 
@@ -38,6 +44,8 @@ Bu hujjat tizimda qanday himoya qilinganini va ishga tushirishdan oldin nimani t
 - [ ] Payme va Click **sandbox** testlaridan to'liq o'tish; webhooklarni ularning IP manzillari bilan cheklash
 - [ ] PostgreSQL zaxira nusxasi har kuni, boshqa serverga; tiklashni sinab ko'rish
 - [ ] CRM'ni ofis IP manzillari bilan cheklash (tavsiya)
+- [ ] Rahbar, buxgalter va omborchi Telegram botga ulangan (ikkinchi bosqich kod shu orqali keladi)
+- [ ] `OWNER_PASSWORD` seed'dan keyin darhol almashtirilgan; "Rollar va huquqlar" jadvali korxona tartibiga moslab tekshirilgan
 - [ ] `pnpm audit --prod` — zaif kutubxonalar yo'qligini tekshirish
 - [ ] Yurist bilan: ommaviy oferta, maxfiylik siyosati, SMS kod bilan tasdiqlashning yuridik kuchi
 - [ ] Mustaqil xavfsizlik tekshiruvi (pentest) — ishga tushirishdan oldin tavsiya etiladi

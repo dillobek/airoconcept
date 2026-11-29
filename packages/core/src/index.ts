@@ -7,3 +7,7 @@ export * from "./automation.js";
 export * from "./finance-parser.js";
 export * from "./calculators.js";
 export * from "./scene.js";
+export * from "./permissions.js";
+export * from "./inventory.js";
+export * from "./production.js";
+export * from "./password-policy.js";

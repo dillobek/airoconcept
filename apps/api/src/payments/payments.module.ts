@@ -7,6 +7,8 @@ import { Public } from "../common/http";
 import { safeEqual } from "../common/guards";
 import { AutomationService } from "../automation/automation.service";
 import { OrdersModule, OrdersService } from "../orders/orders.module";
+import { ErpModule } from "../erp/erp.module";
+import { ProductionService } from "../erp/production.service";
 
 /**
  * To'lov tizimlari webhooklari. Har biri o'z imzosi/kaliti bilan tekshiriladi.
@@ -20,6 +22,7 @@ export class PaymentsService {
     private readonly prisma: PrismaService,
     private readonly orders: OrdersService,
     private readonly automation: AutomationService,
+    private readonly erp: ProductionService,
   ) {}
 
   async orderForPayment(orderNumber: number) {
@@ -42,6 +45,7 @@ export class PaymentsService {
     if (r.count) {
       await this.prisma.orderStatusHistory.create({ data: { orderId, from: "CONTRACT_SIGNED", to: "DEPOSIT_PAID", note: "To'lov tizimi orqali avtomatik" } });
       await this.automation.emit({ type: "ORDER_STATUS_CHANGED", data: { orderId, clientId: order.clientId, from: "CONTRACT_SIGNED", to: "DEPOSIT_PAID" }, occurredAt: new Date() });
+      await this.erp.onOrderStatus(orderId, "DEPOSIT_PAID", null);
     }
   }
 }
@@ -250,5 +254,5 @@ export class ClickController {
   }
 }
 
-@Module({ imports: [OrdersModule], controllers: [PaymeController, ClickController], providers: [PaymentsService] })
+@Module({ imports: [OrdersModule, ErpModule], controllers: [PaymeController, ClickController], providers: [PaymentsService] })
 export class PaymentsModule {}

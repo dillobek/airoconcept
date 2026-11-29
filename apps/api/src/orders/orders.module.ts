@@ -20,6 +20,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { AuthUser, CurrentUser, Roles, ZodPipe, tiyin } from "../common/http";
 import { AutomationService } from "../automation/automation.service";
 import { ProjectsModule, ProjectsService } from "../projects/projects.module";
+import { ErpModule } from "../erp/erp.module";
+import { ProductionService } from "../erp/production.service";
 
 const cuid = z.string().cuid();
 const CreateOrderDto = z.object({
@@ -62,6 +64,7 @@ export class OrdersService {
     private readonly prisma: PrismaService,
     private readonly automation: AutomationService,
     private readonly projects: ProjectsService,
+    private readonly erp: ProductionService,
   ) {}
 
   /** Buyurtmani ko'rish huquqi: mijoz — o'ziniki; o'lchovchi — o'ziga biriktirilgan; boshqa xodim — vazifasi bor */
@@ -181,6 +184,8 @@ export class OrdersService {
     await this.prisma.orderStatusHistory.create({ data: { orderId: id, from: order.status, to, actorId: user.id, note: note ?? null } });
     if (to === "CANCELLED") await this.prisma.task.updateMany({ where: { orderId: id, status: "OPEN" }, data: { status: "CANCELLED" } });
     await this.automation.emit({ type: "ORDER_STATUS_CHANGED", data: { orderId: id, clientId: order.clientId, from: order.status, to }, occurredAt: new Date() });
+    // ERP: avansdan keyin sex/ombor, bekor — bronni bo'shatish, yetkazildi — ombordan chiqim
+    await this.erp.onOrderStatus(id, to, user.id);
     return { id, status: to };
   }
 
@@ -297,5 +302,5 @@ export class OrdersController {
   }
 }
 
-@Module({ imports: [ProjectsModule], controllers: [OrdersController], providers: [OrdersService], exports: [OrdersService] })
+@Module({ imports: [ProjectsModule, ErpModule], controllers: [OrdersController], providers: [OrdersService], exports: [OrdersService] })
 export class OrdersModule {}

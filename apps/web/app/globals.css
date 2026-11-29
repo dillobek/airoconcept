@@ -1,11 +1,15 @@
 :root {
-  --bg: #f4f2ee;
+  /* AIRO concept — logo rangi #119887 */
+  --brand: #119887;
+  --brand-700: #0b6a5e;
+  --brand-900: #073f38;
+  --bg: #f3f7f6;
   --surface: #ffffff;
-  --ink: #1d1c1a;
-  --muted: #6b675f;
-  --line: #e4e0d8;
-  --accent: #2e5e4e;
-  --accent-soft: #e3ece7;
+  --ink: #12201e;
+  --muted: #5e6e6b;
+  --line: #dde7e5;
+  --accent: #119887;
+  --accent-soft: #e7f5f3;
   --warn: #8a5a1c;
   --radius: 16px;
 }
@@ -15,19 +19,21 @@ a { color: var(--accent); }
 .container { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
 .header { background: var(--surface); border-bottom: 1px solid var(--line); }
 .header .container { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding-top: 14px; padding-bottom: 14px; }
-.brand { font-weight: 800; font-size: 18px; text-decoration: none; color: var(--ink); }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; text-decoration: none; color: var(--ink); }
+.brand img { width: 40px; height: 40px; border-radius: 10px; }
 .nav { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
-.nav a { padding: 10px 14px; border-radius: 10px; text-decoration: none; color: #4a4740; font-weight: 700; }
+.nav a { padding: 10px 14px; border-radius: 10px; text-decoration: none; color: #3d4d4a; font-weight: 700; }
 .nav a:hover { background: var(--accent-soft); color: var(--accent); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 22px; border-radius: 14px; border: 0; font: inherit; font-weight: 800; cursor: pointer; text-decoration: none; }
 .btn-primary { background: var(--accent); color: #fff; }
-.btn-dark { background: var(--ink); color: #fff; }
-.btn-ghost { background: var(--surface); color: var(--ink); border: 1.5px solid var(--ink); }
+.btn-primary:hover { background: #0e8273; }
+.btn-dark { background: var(--brand-900); color: #fff; }
+.btn-ghost { background: var(--surface); color: var(--brand-700); border: 1.5px solid #cdebe6; }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 22px; padding: 16px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 20px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
-.field label { font-size: 13px; font-weight: 700; color: #4a4740; }
+.field label { font-size: 13px; font-weight: 700; color: #3d4d4a; }
 .input { height: 50px; border-radius: 12px; border: 1px solid #ddd8ce; padding: 0 14px; font: inherit; font-size: 15px; background: #fff; }
 .input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .muted { color: var(--muted); }

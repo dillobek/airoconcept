@@ -15,6 +15,8 @@ const VerifyOtpDto = z.object({
   code: z.string().regex(/^\d{6}$/, "6 xonali kod"),
   name: z.string().trim().min(2).max(80).optional(),
 });
+const Staff2faDto = z.object({ ticket: z.string().cuid(), code: z.string().regex(/^\d{6}$/, "6 xonali kod") });
+const ChangePasswordDto = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().min(12).max(128) });
 const StaffLoginDto = z.object({
   username: z.string().trim().toLowerCase().regex(/^[a-z0-9_.-]{3,40}$/, "Username noto'g'ri"),
   password: z.string().min(12).max(128),
@@ -64,8 +66,26 @@ export class AuthController {
     @Req() req: AuthedRequest,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const tokens = await this.auth.loginStaff(dto.username, dto.password, this.meta(req));
+    const result = await this.auth.loginStaff(dto.username, dto.password, this.meta(req));
+    if ("twoFactorRequired" in result) return result;
+    return this.respond(result, req, res);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post("staff/2fa")
+  @HttpCode(200)
+  async staff2fa(@Body(new ZodPipe(Staff2faDto)) dto: z.infer<typeof Staff2faDto>, @Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
+    const tokens = await this.auth.verifyStaff2fa(dto.ticket, dto.code, this.meta(req));
     return this.respond(tokens, req, res);
+  }
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post("staff/change-password")
+  @HttpCode(204)
+  async changePassword(@CurrentUser() user: AuthUser, @Body(new ZodPipe(ChangePasswordDto)) dto: z.infer<typeof ChangePasswordDto>, @Res({ passthrough: true }) res: Response) {
+    await this.auth.changePassword(user.id, dto.currentPassword, dto.newPassword);
+    for (const c of [ACCESS_COOKIE, REFRESH_COOKIE, CSRF_COOKIE]) res.clearCookie(c, { path: c === REFRESH_COOKIE ? "/auth" : "/", domain: this.env.COOKIE_DOMAIN });
   }
 
   @Public()
@@ -94,7 +114,7 @@ export class AuthController {
 
   @Get("me")
   me(@CurrentUser() user: AuthUser) {
-    return this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { id: true, name: true, phone: true, role: true, region: true } });
+    return this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { id: true, name: true, phone: true, username: true, role: true, region: true, mustChangePassword: true } });
   }
 
   private meta(req: AuthedRequest) {

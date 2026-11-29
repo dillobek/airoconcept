@@ -41,7 +41,7 @@ function Placeholder({ p, selected }: { p: ItemProduct; selected: boolean }) {
   return (
     <mesh position={[0, h / 2, 0]} castShadow>
       <boxGeometry args={[w, h, d]} />
-      <meshStandardMaterial color={selected ? "#2e5e4e" : "#c9b89f"} />
+      <meshStandardMaterial color={selected ? "#119887" : "#c9b89f"} />
     </mesh>
   );
 }
@@ -49,7 +49,7 @@ function Placeholder({ p, selected }: { p: ItemProduct; selected: boolean }) {
 export default function Room3D({ scene, products, wallColor, floorColor, selectedId, onSelect }: Props) {
   const { lengthM: L, widthM: W, heightM: H } = scene.room;
   return (
-    <Canvas shadows camera={{ position: [L * 1.1, H * 1.6, W * 1.6], fov: 45 }} onPointerMissed={() => onSelect(null)} style={{ borderRadius: 24, background: "#e9e5dd" }}>
+    <Canvas shadows camera={{ position: [L * 1.1, H * 1.6, W * 1.6], fov: 45 }} onPointerMissed={() => onSelect(null)} style={{ borderRadius: 24, background: "#e4eeec" }}>
       <ambientLight intensity={0.6} />
       <directionalLight position={[L, H * 2, W]} intensity={1.1} castShadow />
       <group position={[-L / 2, 0, -W / 2]}>

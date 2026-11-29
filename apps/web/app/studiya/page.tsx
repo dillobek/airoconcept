@@ -9,7 +9,7 @@ import type { RoomScene, SceneItem } from "@ip/core/scene";
 import { api, ApiError, type Page, type Product } from "@/lib/api";
 import type { ItemProduct } from "@/components/Room3D";
 
-const Room3D = dynamic(() => import("@/components/Room3D"), { ssr: false, loading: () => <div style={{ height: 480, borderRadius: 24, background: "#e9e5dd" }} /> });
+const Room3D = dynamic(() => import("@/components/Room3D"), { ssr: false, loading: () => <div style={{ height: 480, borderRadius: 24, background: "#e4eeec" }} /> });
 
 interface ProjectSummary { id: string; number: number; home: { title: string } }
 interface ProjectFull {
@@ -185,7 +185,7 @@ function Studio() {
             {p.images[0] ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={p.images[0]} alt="" style={{ width: 56, height: 44, objectFit: "cover", borderRadius: 8 }} />
-            ) : <span style={{ width: 56, height: 44, borderRadius: 8, background: "#efebe4" }} />}
+            ) : <span style={{ width: 56, height: 44, borderRadius: 8, background: "#e4eeec" }} />}
             <span style={{ flex: 1, minWidth: 0 }}>
               <span style={{ display: "block", fontWeight: 800, fontSize: 13 }}>{p.name}</span>
               <span className="price" style={{ fontSize: 12 }}>{formatSom(p.priceTiyin)}</span>
@@ -232,10 +232,10 @@ function Studio() {
             ))}
           </div>
         </div>
-        <div className="card" style={{ background: "var(--ink)", color: "#fff" }}>
-          <div style={{ fontSize: 12, fontWeight: 800, color: "#c9c5bc" }}>TAXMINIY NARX</div>
+        <div className="card" style={{ background: "var(--brand)", borderColor: "var(--brand)", color: "#fff" }}>
+          <div style={{ fontSize: 12, fontWeight: 800, color: "#d6f0eb" }}>TAXMINIY NARX</div>
           <div style={{ fontSize: 26, fontWeight: 800 }}>{estimate ? formatSom(estimate.totalTiyin) : "—"}</div>
-          <button className="btn" style={{ width: "100%", marginTop: 10, background: "#fff", color: "var(--ink)" }} onClick={save} disabled={busy}>{dirty ? "Saqlash va hisoblash" : "Narxni yangilash"}</button>
+          <button className="btn" style={{ width: "100%", marginTop: 10, background: "#fff", color: "var(--brand-700)" }} onClick={save} disabled={busy}>{dirty ? "Saqlash va hisoblash" : "Narxni yangilash"}</button>
         </div>
         {ordered ? (
           <div className="card"><strong>Buyurtma #{ordered} qabul qilindi.</strong> <Link href="/loyihalarim">Holatini kuzatish →</Link></div>

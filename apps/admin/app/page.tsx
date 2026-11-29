@@ -3,55 +3,98 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ORDER_STATUSES, ORDER_STATUS_LABEL_UZ, type OrderStatus } from "@ip/core/order-state";
-import { api, ApiError, type Page } from "@/lib/api";
+import { WORK_STAGES, WORK_STAGE_LABEL_UZ, type WorkStage } from "@ip/core/production";
+import { api } from "@/lib/api";
+import { errMsg, som } from "@/lib/format";
+import { useCan, useMe } from "@/components/Shell";
 
-interface Row {
-  id: string;
-  number: number;
-  status: OrderStatus;
-  address: string;
-  updatedAt: string;
-  client: { name: string; phone?: string };
-  manager: { name: string } | null;
-  measurer: { name: string } | null;
+interface Dash {
+  ordersByStatus: Partial<Record<OrderStatus, number>>;
+  workOrdersByStage: Partial<Record<WorkStage, number>>;
+  lowStockItems: number;
+  openPurchaseOrders: number;
+  overdueTasks: number;
+  monthIncomeTiyin?: number;
+  monthExpenseTiyin?: number;
 }
 
-/** Buyurtmalar kanbani: har bir holat — alohida ustun */
-export default function Orders() {
-  const [rows, setRows] = useState<Row[] | null>(null);
+const ACTIVE: OrderStatus[] = ["PLACED", "MEASUREMENT_SCHEDULED", "MEASURED", "CONTRACT_SIGNED", "DEPOSIT_PAID", "IN_PRODUCTION", "READY", "DELIVERY_SCHEDULED", "DELIVERED", "INSTALLED"];
+
+/** Bosh panel: savdo voronkasi, sex yuklamasi, ombor va moliya bir sahifada */
+export default function Dashboard() {
+  const me = useMe();
+  const can = useCan();
+  const [d, setD] = useState<Dash | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api<Page<Row>>("/orders?pageSize=100")
-      .then((p) => setRows(p.items))
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Yuklab bo'lmadi"));
+    if (!can("dashboard.view")) return;
+    api<Dash>("/erp/dashboard").then(setD).catch((e) => setError(errMsg(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const cols = ORDER_STATUSES.filter((s) => s !== "LEAD");
+  if (!can("dashboard.view"))
+    return (
+      <>
+        <h1>Xush kelibsiz, {me?.name}</h1>
+        <p className="muted">Bugungi ishlaringiz — <Link href="/vazifalar">Vazifalarim</Link> bo&apos;limida.</p>
+      </>
+    );
+
+  const active = d ? ACTIVE.reduce((s, k) => s + (d.ordersByStatus[k] ?? 0), 0) : 0;
+  const funnelMax = d ? Math.max(1, ...ORDER_STATUSES.map((s) => d.ordersByStatus[s] ?? 0)) : 1;
+  const woTotal = d ? WORK_STAGES.reduce((s, k) => s + (d.workOrdersByStage[k] ?? 0), 0) : 0;
+
   return (
     <>
-      <h1 style={{ marginTop: 0 }}>Buyurtmalar</h1>
+      <div className="page-head">
+        <h1>Bosh panel</h1>
+        <span className="muted">{new Date().toLocaleDateString("uz-UZ", { dateStyle: "full" })}</span>
+      </div>
       {error && <p className="error">{error}</p>}
-      {!rows ? <p className="muted">Yuklanmoqda…</p> : (
-        <div className="kanban">
-          {cols.map((s) => {
-            const items = rows.filter((r) => r.status === s);
-            return (
-              <section key={s} className="col" aria-label={ORDER_STATUS_LABEL_UZ[s]}>
-                <strong style={{ fontSize: 13 }}>{ORDER_STATUS_LABEL_UZ[s]} <span className="muted">({items.length})</span></strong>
-                {items.map((r) => (
-                  <Link key={r.id} href={`/buyurtmalar/${r.id}`} className="card" style={{ textDecoration: "none", color: "var(--ink)", padding: 12 }}>
-                    <strong>#{r.number} · {r.client.name}</strong>
-                    <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{r.address}</div>
-                    <div style={{ fontSize: 12, marginTop: 6 }}>
-                      {r.manager ? `Menejer: ${r.manager.name}` : <span style={{ color: "var(--warn)" }}>Menejer tayinlanmagan</span>}
-                    </div>
-                  </Link>
-                ))}
-              </section>
-            );
-          })}
-        </div>
+      {!d ? <p className="muted">Yuklanmoqda…</p> : (
+        <>
+          <div className="kpis">
+            <Link href="/buyurtmalar" className="kpi hero"><div className="l">Faol buyurtmalar</div><div className="v">{active}</div></Link>
+            <Link href="/ishlab-chiqarish" className="kpi"><div className="l">Sexdagi topshiriqlar</div><div className="v">{woTotal}</div></Link>
+            <Link href="/ombor?low=1" className={`kpi${d.lowStockItems ? " warn" : ""}`}><div className="l">Kam qolgan mahsulot</div><div className="v">{d.lowStockItems}</div></Link>
+            <Link href="/taminot" className="kpi"><div className="l">Kutilayotgan xaridlar</div><div className="v">{d.openPurchaseOrders}</div></Link>
+            <Link href="/vazifalar" className={`kpi${d.overdueTasks ? " warn" : ""}`}><div className="l">Muddati o&apos;tgan vazifa</div><div className="v">{d.overdueTasks}</div></Link>
+            {d.monthIncomeTiyin !== undefined && (
+              <Link href="/moliya" className="kpi"><div className="l">Oy tushumi / xarajati</div><div className="v" style={{ fontSize: 18 }}>{som(d.monthIncomeTiyin)}</div><div className="muted" style={{ fontSize: 13 }}>− {som(d.monthExpenseTiyin)}</div></Link>
+            )}
+          </div>
+
+          <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))" }}>
+            <section className="card">
+              <h2>Savdo voronkasi (CRM)</h2>
+              {ORDER_STATUSES.filter((s) => s !== "CANCELLED" && s !== "LEAD").map((s) => {
+                const n = d.ordersByStatus[s] ?? 0;
+                return (
+                  <div key={s} style={{ display: "grid", gridTemplateColumns: "150px 1fr 36px", gap: 10, alignItems: "center", margin: "6px 0", fontSize: 13 }}>
+                    <span>{ORDER_STATUS_LABEL_UZ[s]}</span>
+                    <div className="bar"><i style={{ width: `${(n / funnelMax) * 100}%` }} /></div>
+                    <b style={{ textAlign: "right" }}>{n}</b>
+                  </div>
+                );
+              })}
+            </section>
+            <section className="card">
+              <h2>Sex yuklamasi (ERP)</h2>
+              {WORK_STAGES.filter((s) => s !== "DONE").map((s) => {
+                const n = d.workOrdersByStage[s] ?? 0;
+                return (
+                  <div key={s} style={{ display: "grid", gridTemplateColumns: "150px 1fr 36px", gap: 10, alignItems: "center", margin: "6px 0", fontSize: 13 }}>
+                    <span>{WORK_STAGE_LABEL_UZ[s]}</span>
+                    <div className="bar"><i style={{ width: `${woTotal ? (n / woTotal) * 100 : 0}%` }} /></div>
+                    <b style={{ textAlign: "right" }}>{n}</b>
+                  </div>
+                );
+              })}
+              <p className="muted" style={{ fontSize: 13, marginBottom: 0 }}>Avans tushgan buyurtmadagi buyurtma asosida yasaladigan mebellar uchun topshiriq avtomatik ochiladi.</p>
+            </section>
+          </div>
+        </>
       )}
     </>
   );

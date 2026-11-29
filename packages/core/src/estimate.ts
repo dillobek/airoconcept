@@ -5,6 +5,8 @@ export type EstimateLineKind = "PRODUCT" | "MATERIAL" | "SERVICE";
 export interface EstimateLineInput {
   kind: EstimateLineKind;
   title: string;
+  /** Katalog mahsuloti (ombor va ishlab chiqarish uchun); material/xizmat qatorlarida bo'sh */
+  productId?: string;
   /** Bir birlik narxi, tiyin */
   unitPriceTiyin: Tiyin;
   /** Miqdor milli-birlikda (1 dona = 1000, 2,5 m² = 2500) — kasr miqdor ham butun sonda */

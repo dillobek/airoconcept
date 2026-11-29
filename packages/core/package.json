@@ -33,12 +33,28 @@
     "./phone": {
       "types": "./dist/phone.d.ts",
       "default": "./dist/phone.js"
+    },
+    "./permissions": {
+      "types": "./dist/permissions.d.ts",
+      "default": "./dist/permissions.js"
+    },
+    "./inventory": {
+      "types": "./dist/inventory.d.ts",
+      "default": "./dist/inventory.js"
+    },
+    "./production": {
+      "types": "./dist/production.d.ts",
+      "default": "./dist/production.js"
+    },
+    "./password-policy": {
+      "types": "./dist/password-policy.d.ts",
+      "default": "./dist/password-policy.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test test/core.test.ts"
+    "test": "tsx --test test/core.test.ts test/erp.test.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

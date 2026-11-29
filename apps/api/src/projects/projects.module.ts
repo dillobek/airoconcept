@@ -119,7 +119,7 @@ export class ProjectsService {
         const key = `${p.id}:${variant?.id ?? ""}`;
         const prev = grouped.get(key);
         if (prev) prev.quantityMilli += 1000;
-        else grouped.set(key, { kind: "PRODUCT", title: variant ? `${p.name} (${variant.name})` : p.name, unitPriceTiyin: price, quantityMilli: 1000 });
+        else grouped.set(key, { kind: "PRODUCT", productId: p.id, title: variant ? `${p.name} (${variant.name})` : p.name, unitPriceTiyin: price, quantityMilli: 1000 });
       }
       const dims = { lengthM: s.room.lengthM, widthM: s.room.widthM, heightM: s.room.heightM };
       const wall = s.wallColorId ? mMap.get(s.wallColorId) : undefined;

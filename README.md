@@ -1,4 +1,4 @@
-# Interyer va mebel platformasi — MVP-1 poydevori
+# AIRO concept — interyer va mebel platformasi (ERP + CRM)
 
 Karobka uylarni mebel bilan jihozlash va interyer dizayn kompaniyasi uchun: backend, veb-sayt, CRM, Telegram hisob-kitob boti va chizmani tanish servisi. Mobil ilova bu repozitoriyda yo'q — u shu API'ga ulanadi.
 
@@ -9,7 +9,7 @@ Karobka uylarni mebel bilan jihozlash va interyer dizayn kompaniyasi uchun: back
 | `packages/core` | Umumiy biznes mantiq: pul, smeta, buyurtma holatlari, avtomatik qoidalar, OTP, bot parseri, kalkulyatorlar, 3D sahna tekshiruvi | TypeScript (kutubxonasiz) | — |
 | `apps/api` | Backend: kirish (SMS-OTP), katalog, loyiha va 3D sahna, buyurtma, smeta, vazifalar, avtomatlashtirish, to'lovlar, moliya, fayllar, audit | NestJS, PostgreSQL (Prisma), Redis (BullMQ) | 4000 |
 | `apps/web` | Mijoz sayti: bosh sahifa, katalog, kirish, 3D studiya, buyurtma, loyihalarim | Next.js 15, React Three Fiber | 3000 |
-| `apps/admin` | CRM: buyurtmalar kanbani, buyurtma kartasi, smeta, vazifalar, katalog, moliya, xodimlar, avtomatik qoidalar | Next.js 15 | 3001 |
+| `apps/admin` | Yagona ERP + CRM: bosh panel, buyurtmalar, smeta, vazifalar, katalog, sex topshiriqlari va spetsifikatsiya, ombor, ta'minot, moliya, ish haqi, xodimlar, rollar va huquqlar, avtomatik qoidalar | Next.js 15 | 3001 |
 | `apps/bot` | Telegram hisob-kitob boti: kirim-chiqim matn bilan, kassa, qarzlar, loyiha foydasi, tasdiq, kalkulyator, kunlik hisobot | grammY | — |
 | `services/plan-recognition` | DXF chizmadan xonalarni ajratish | Python, FastAPI, ezdxf | 8000 |
 
@@ -69,6 +69,41 @@ Koordinator ishini `packages/core/src/automation.ts` dagi qoidalar bajaradi. Rah
 | `POST /payments/payme`, `/payments/click/prepare`, `/payments/click/complete` | to'lov tizimlari |
 | `POST /files/uploads`, `GET /files/:id/url` | kirgan foydalanuvchi |
 | `GET/PATCH /automation/rules`, `/staff` | rahbar |
+| `POST /auth/staff/login`, `/auth/staff/2fa`, `/auth/staff/change-password` | xodimlar (login + parol; rahbar/buxgalter/omborchiga Telegram kod) |
+| `GET /access/me`, `GET /access/matrix`, `PUT /access/roles/:role`, `PUT /access/roles/:role/reset` | o'zi / rahbar |
+| `GET /erp/dashboard` | `dashboard.view` |
+| `/erp/warehouses`, `/erp/items`, `/erp/moves`, `/erp/moves/{receipt,issue,transfer,adjust}` | `inventory.*` |
+| `/erp/suppliers`, `/erp/purchase-orders`, `.../:id/{order,receive,cancel}`, `/erp/purchase-suggestions` | `purchasing.*` |
+| `/erp/products`, `/erp/bom/:productId`, `/erp/work-orders`, `.../:id/{advance,assign,cancel}`, `/erp/orders/:id`, `/erp/orders/:id/reserve` | `production.*`, `orders.*` |
+| `/erp/payroll/{rates,balances,entries}`, `GET /erp/payroll/me` | `payroll.*` / har bir xodim o'zinikini |
+
+## ERP + CRM bitta tizim
+
+Bitta baza, bitta API, bitta admin panel. Buyurtma (CRM) va ishlab chiqarish/ombor (ERP) avtomatik bog'langan:
+
+1. Smeta tasdiqlanib **avans tushadi** → buyurtma asosida yasaladigan (`CUSTOM`) mebel uchun sex topshirig'i ochiladi; tayyor mebel (`READY_MADE`) omborda buyurtmaga band qilinadi. Yetmasa — ta'minotchiga vazifa va Telegram xabar.
+2. Sex topshirig'ini **boshlash** → spetsifikatsiya (BOM) × soni ombordan yechiladi; yetmasa — qaysi material qancha kamligi bilan rad. Buyurtma "Ishlab chiqarishda" ga o'tadi.
+3. Har bir bosqich (bichish, kromka, yig'ish, pardoz) tugaganda biriktirilgan ustaga **ishbay haq** yoziladi (bir marta).
+4. **Tayyor** → mahsulot material tannarxi bilan omborga kiradi va buyurtmaga band qilinadi. Hamma topshiriq tayyor bo'lsa buyurtma "Omborda tayyor".
+5. **Yetkazildi** → bron ombordan chiqim; **bekor** → bron bo'shatiladi, topshiriqlar to'xtatiladi.
+6. Buyurtma foydasi = to'lovlar − xarajatlar − tovar/material tannarxi − sex ishbay haqi.
+
+Qoldiq har amalda qator qulfi (`SELECT … FOR UPDATE`) bilan o'zgaradi — bir vaqtdagi ikki chiqim qoldiqni manfiy qila olmaydi. Harakatlar o'chirilmaydi; tuzatish — alohida "Inventarizatsiya" harakati, sababi bilan.
+
+### Rollar va huquqlar
+
+Huquq = `modul.amal` (masalan `inventory.adjust`, `cost.view`, `finance.approve`). Har bir rolning standart to'plami `packages/core/src/permissions.ts` da; rahbar "Rollar va huquqlar" sahifasida o'zgartiradi (audit jurnaliga yoziladi). Rahbar huquqlari o'zgarmaydi, `roles.manage` faqat rahbarda. Server har bir so'rovda tekshiradi; menyudagi yashirish — faqat qulaylik.
+
+### Xodim kirishi
+
+- Rahbar "Xodimlar" bo'limida login va vaqtinchalik parol beradi → xodim birinchi kirishda o'z parolini o'rnatadi.
+- Parol: kamida 12 belgi, keng tarqalgan parollar va ism/login rad etiladi; scrypt bilan saqlanadi.
+- 5 marta noto'g'ri → 15 daqiqa blok (har safar ikki baravar, ko'pi bilan 24 soat), rahbarga xabar.
+- Rahbar, buxgalter, omborchi: Telegram'ga 6 xonali kod (ikkinchi bosqich). Telegram ulanmagan bo'lsa — faqat parol; ulashni tavsiya qilamiz.
+
+## Dizayn
+
+Asosiy rang logodan: `#119887` (AIRO concept). Admin panel: to'q yashil-feruza yon menyu (`#073f38`), feruza tugmalar; sayt ham shu ranglarda. Logo: `apps/admin/public/logo.png`, `apps/web/public/logo.png`.
 
 Mobil ilova `X-Client: mobile` sarlavhasi bilan kiradi va tokenlarni javob tanasida oladi (`Authorization: Bearer`). Sayt va CRM httpOnly cookie ishlatadi.
 
@@ -77,7 +112,9 @@ Mobil ilova `X-Client: mobile` sarlavhasi bilan kiradi va tokenlarni javob tanas
 - Rasm va PDF rejalarni tanish (neyron tarmoq), butun uyni 3D'da ko'rish (MVP-2)
 - Dizayn moduli: brif, konsepsiya, render tasdiqlash (MVP-2)
 - Xodimlar mobil ilovasi, push xabarlar (FCM)
-- Ishlab chiqarish va ombor, ta'mir moduli, telefoniya, analitika, AR, real render (V3)
-- Chek suratidan summani o'qish (OCR) va maosh/sdelka (bot v2)
+- Ta'mir moduli, telefoniya, kengaytirilgan analitika, AR, real render (V3)
+- 1C bilan integratsiya (rasmiy buxgalteriya va soliq 1C'da qoladi; tizim kirim/chiqim va sotuvlarni eksport qiladi)
+- Shtrix-kod/QR bilan ombor, bir nechta filial bo'yicha hisobot
+- Chek suratidan summani o'qish (OCR), botda ish haqi qoldig'ini ko'rish (bot v2)
 
 Xavfsizlik: [SECURITY.md](SECURITY.md).

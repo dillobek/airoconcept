@@ -18,6 +18,10 @@ const TEMPLATES: Record<string, string> = {
   task_assigned: "Yangi vazifa: {title}. Muddat: {due}",
   finance_approval: "Tasdiq kutilmoqda: {note} — {amount}. Bot: /tasdiq",
   daily_report: "{text}",
+  login_code: "AIRO concept CRM: kirish kodi {code}. Kodni hech kimga bermang.",
+  account_locked: "Xavfsizlik: {name} hisobiga ketma-ket noto'g'ri parol kiritildi, hisob {minutes} daqiqaga bloklandi.",
+  low_stock: "Omborda kam qoldi: {title}",
+  purchase_needed: "Xarid kerak (buyurtma #{orderNumber}): {title}",
 };
 
 function render(template: string, vars: Record<string, string | number | null | undefined>): string {
@@ -36,7 +40,8 @@ export class NotificationsService {
     if (!user || !user.isActive) return;
     const text = render(template, vars);
     for (const channel of channels) {
-      const row = await this.prisma.notification.create({ data: { userId, phone: user.phone, channel, template, payload: vars } });
+      // Kirish kodi bazaga yozilmaydi
+      const row = await this.prisma.notification.create({ data: { userId, phone: user.phone, channel, template, payload: template === "login_code" ? {} : vars } });
       try {
         if (channel === "SMS") {
           if (!user.phone) throw new Error("Telefon raqam bog'lanmagan");

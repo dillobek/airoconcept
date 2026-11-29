@@ -134,6 +134,12 @@ model User {
   /// Faqat CRM xodimlari uchun. Harflar kichik ko'rinishda saqlanadi.
   username   String?  @unique
   passwordHash String?
+  /// Ketma-ket xato kirishlar va bloklash muddati (parolni topishdan himoya)
+  failedLogins       Int       @default(0)
+  lockedUntil        DateTime?
+  /// Rahbar bergan vaqtinchalik parol — birinchi kirishda almashtirish shart
+  mustChangePassword Boolean   @default(false)
+  passwordChangedAt  DateTime?
   name       String
   role       Role     @default(CLIENT)
   isActive   Boolean  @default(true)
@@ -153,6 +159,8 @@ model User {
   financeEntries  FinanceEntry[]  @relation("FinanceCreator")
   approvedEntries FinanceEntry[]  @relation("FinanceApprover")
   auditLogs       AuditLog[]
+  workOrders      WorkOrder[]
+  payrollEntries  PayrollEntry[]  @relation("PayrollWorker")
 
   @@index([role, isActive])
 }
@@ -217,6 +225,9 @@ model Product {
   imageKeys      String[]
   isPublished    Boolean          @default(false)
   variants       ProductVariant[]
+  bom            BomLine[]
+  stockItem      StockItem?
+  workOrders     WorkOrder[]
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
@@ -310,6 +321,8 @@ model Order {
   payments           Payment[]
   tasks              Task[]
   financeEntries     FinanceEntry[]
+  workOrders         WorkOrder[]
+  reservations       StockReservation[]
   createdAt          DateTime             @default(now())
   updatedAt          DateTime             @updatedAt
 
@@ -469,4 +482,271 @@ model AuditLog {
 
   @@index([entity, entityId])
   @@index([actorId, createdAt])
+}
+
+
+// ============================================================
+// ERP: huquqlar, ombor, ta'minot, ishlab chiqarish, ish haqi
+// Miqdor — milli-birlikda Int (1 dona = 1000). Pul — tiyinda BigInt.
+// ============================================================
+
+/// Rol huquqlarini rahbar o'zgartirsa — shu yozuv standartning o'rnini bosadi
+model RolePermission {
+  role        Role     @id
+  permissions String[]
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+}
+
+enum StockUnit {
+  PCS
+  M2
+  M
+  KG
+  L
+  SHEET
+  SET
+}
+
+enum StockItemKind {
+  PRODUCT
+  RAW
+  CONSUMABLE
+}
+
+enum StockMoveType {
+  RECEIPT
+  ISSUE
+  TRANSFER
+  ADJUST
+  PRODUCTION_CONSUME
+  PRODUCTION_OUTPUT
+}
+
+enum ReservationStatus {
+  ACTIVE
+  ISSUED
+  RELEASED
+}
+
+enum PurchaseStatus {
+  DRAFT
+  ORDERED
+  PARTIAL
+  RECEIVED
+  CANCELLED
+}
+
+enum WorkStage {
+  PLANNED
+  CUTTING
+  EDGING
+  ASSEMBLY
+  FINISHING
+  QC
+  DONE
+}
+
+enum WorkOrderStatus {
+  ACTIVE
+  DONE
+  CANCELLED
+}
+
+enum PayrollKind {
+  EARNING
+  BONUS
+  ADVANCE
+  DEDUCTION
+  PAYOUT
+}
+
+model Warehouse {
+  id        String         @id @default(cuid())
+  name      String         @unique
+  address   String?
+  isActive  Boolean        @default(true)
+  isDefault Boolean        @default(false)
+  balances  StockBalance[]
+  createdAt DateTime       @default(now())
+}
+
+model StockItem {
+  id           String           @id @default(cuid())
+  sku          String           @unique
+  name         String
+  unit         StockUnit        @default(PCS)
+  kind         StockItemKind    @default(RAW)
+  /// Katalog mahsuloti bilan bog'lanish (tayyor mebel)
+  productId    String?          @unique
+  product      Product?         @relation(fields: [productId], references: [id])
+  avgCostTiyin BigInt           @default(0)
+  minQtyMilli  Int              @default(0)
+  isActive     Boolean          @default(true)
+  balances     StockBalance[]
+  moves        StockMove[]
+  bomLines     BomLine[]
+  purchaseLines PurchaseLine[]
+  reservations StockReservation[]
+  createdAt    DateTime         @default(now())
+}
+
+model StockBalance {
+  warehouseId   String
+  warehouse     Warehouse @relation(fields: [warehouseId], references: [id])
+  itemId        String
+  item          StockItem @relation(fields: [itemId], references: [id])
+  qtyMilli      Int       @default(0)
+  reservedMilli Int       @default(0)
+  updatedAt     DateTime  @updatedAt
+
+  @@id([warehouseId, itemId])
+}
+
+/// Har bir harakat o'zgarmas yozuv (tuzatish ham alohida harakat) — qoldiq tarixdan tiklanadi
+model StockMove {
+  id              String        @id @default(cuid())
+  type            StockMoveType
+  itemId          String
+  item            StockItem     @relation(fields: [itemId], references: [id])
+  fromWarehouseId String?
+  toWarehouseId   String?
+  qtyMilli        Int
+  unitCostTiyin   BigInt
+  orderId         String?
+  purchaseOrderId String?
+  workOrderId     String?
+  note            String        @default("")
+  createdById     String
+  createdAt       DateTime      @default(now())
+
+  @@index([itemId, createdAt])
+  @@index([orderId])
+}
+
+model StockReservation {
+  id          String            @id @default(cuid())
+  orderId     String
+  order       Order             @relation(fields: [orderId], references: [id])
+  itemId      String
+  item        StockItem         @relation(fields: [itemId], references: [id])
+  warehouseId String
+  qtyMilli    Int
+  /// Sexda yasalgan mahsulot broni (tannarx allaqachon material sarfida hisoblangan)
+  workOrderId String?
+  status      ReservationStatus @default(ACTIVE)
+  createdAt   DateTime          @default(now())
+
+  @@index([orderId, status])
+}
+
+model Supplier {
+  id        String          @id @default(cuid())
+  name      String
+  phone     String?
+  inn       String?
+  note      String          @default("")
+  isActive  Boolean         @default(true)
+  orders    PurchaseOrder[]
+  createdAt DateTime        @default(now())
+}
+
+model PurchaseOrder {
+  id          String         @id @default(cuid())
+  number      Int            @unique @default(autoincrement())
+  supplierId  String
+  supplier    Supplier       @relation(fields: [supplierId], references: [id])
+  warehouseId String
+  status      PurchaseStatus @default(DRAFT)
+  expectedAt  DateTime?
+  note        String         @default("")
+  createdById String
+  lines       PurchaseLine[]
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([status])
+}
+
+model PurchaseLine {
+  id            String        @id @default(cuid())
+  poId          String
+  po            PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  itemId        String
+  item          StockItem     @relation(fields: [itemId], references: [id])
+  qtyMilli      Int
+  priceTiyin    BigInt
+  receivedMilli Int           @default(0)
+}
+
+/// Mebel spetsifikatsiyasi: 1 dona mahsulot uchun materiallar
+model BomLine {
+  id        String    @id @default(cuid())
+  productId String
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  itemId    String
+  item      StockItem @relation(fields: [itemId], references: [id])
+  qtyMilli  Int
+
+  @@unique([productId, itemId])
+}
+
+model WorkOrder {
+  id                String           @id @default(cuid())
+  number            Int              @unique @default(autoincrement())
+  orderId           String?
+  order             Order?           @relation(fields: [orderId], references: [id])
+  productId         String
+  product           Product          @relation(fields: [productId], references: [id])
+  quantity          Int              @default(1)
+  stage             WorkStage        @default(PLANNED)
+  status            WorkOrderStatus  @default(ACTIVE)
+  assigneeId        String?
+  assignee          User?            @relation(fields: [assigneeId], references: [id])
+  warehouseId       String
+  materialCostTiyin BigInt           @default(0)
+  dueAt             DateTime?
+  materialsIssuedAt DateTime?
+  events            WorkOrderEvent[]
+  payroll           PayrollEntry[]
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@index([status, stage])
+}
+
+model WorkOrderEvent {
+  id          String    @id @default(cuid())
+  workOrderId String
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  fromStage   WorkStage
+  toStage     WorkStage
+  actorId     String?
+  createdAt   DateTime  @default(now())
+}
+
+/// Ishbay stavka: bosqich uchun, 1 dona mahsulotga
+model PieceRate {
+  stage     WorkStage @id
+  rateTiyin BigInt
+  updatedAt DateTime  @updatedAt
+}
+
+model PayrollEntry {
+  id          String      @id @default(cuid())
+  userId      String
+  user        User        @relation("PayrollWorker", fields: [userId], references: [id])
+  kind        PayrollKind
+  amountTiyin BigInt
+  workOrderId String?
+  workOrder   WorkOrder?  @relation(fields: [workOrderId], references: [id])
+  stage       WorkStage?
+  note        String      @default("")
+  createdById String?
+  isVoid      Boolean     @default(false)
+  createdAt   DateTime    @default(now())
+
+  /// Bitta bosqich uchun ikki marta haq yozilmasin
+  @@unique([workOrderId, stage, userId, kind])
+  @@index([userId, createdAt])
 }

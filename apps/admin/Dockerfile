@@ -14,6 +14,8 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /repo/apps/admin/.next/standalone ./
 COPY --from=build /repo/apps/admin/.next/static ./apps/admin/.next/static
+# Logo va boshqa statik fayllar (standalone ularni o'zi ko'chirmaydi)
+COPY --from=build /repo/apps/admin/public ./apps/admin/public
 USER node
 EXPOSE 3001
 CMD ["node", "apps/admin/server.js"]

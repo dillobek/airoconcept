@@ -43,6 +43,10 @@ async function main() {
     });
   }
   // eslint-disable-next-line no-console
+  // ERP: asosiy ombor (ishbay stavkalar 0 — rahbar "Ish haqi" bo'limida belgilaydi)
+  if (!(await prisma.warehouse.findFirst({ where: { isDefault: true } }))) {
+    await prisma.warehouse.create({ data: { name: "Asosiy ombor", isDefault: true } });
+  }
   console.log("Seed tayyor. Rahbar username:", username);
 }
 

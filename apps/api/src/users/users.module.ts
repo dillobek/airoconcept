@@ -7,6 +7,12 @@ import { InternalServiceGuard } from "../common/guards";
 import { SkipThrottle } from "@nestjs/throttler";
 import { AuditService } from "../common/audit";
 import { hashPassword } from "../auth/password";
+import { validatePassword } from "@ip/core";
+
+function assertPolicy(pw: string, ctx: { username?: string | null; name?: string | null }) {
+  const errors = validatePassword(pw, ctx);
+  if (errors.length) throw new BadRequestException({ message: "Parol talablarga mos emas", errors: errors.map((m) => ({ path: "password", message: m })) });
+}
 
 const StaffDto = z.object({
   name: z.string().trim().min(2).max(80),
@@ -45,8 +51,10 @@ export class StaffController {
   async create(@CurrentUser() actor: AuthUser, @Body(new ZodPipe(StaffDto)) dto: z.infer<typeof StaffDto>) {
     const phone = dto.phone ? normalizeUzPhone(dto.phone) : null;
     if (dto.phone && !phone) throw new BadRequestException("Telefon noto'g'ri");
+    assertPolicy(dto.password, { username: dto.username, name: dto.name });
+    // Rahbar bergan parol vaqtinchalik: xodim birinchi kirishda o'zi almashtiradi
     const user = await this.prisma.user.create({
-      data: { username: dto.username, passwordHash: await hashPassword(dto.password), phone, name: dto.name, role: dto.role, region: dto.region ?? null },
+      data: { username: dto.username, passwordHash: await hashPassword(dto.password), mustChangePassword: true, phone, name: dto.name, role: dto.role, region: dto.region ?? null },
       select: { id: true, name: true, username: true, phone: true, role: true },
     });
     await this.audit.record(actor.id, "staff.upsert", "user", user.id, { role: dto.role });
@@ -57,9 +65,10 @@ export class StaffController {
   async update(@CurrentUser() actor: AuthUser, @Param("id", new ZodPipe(z.string().cuid())) id: string, @Body(new ZodPipe(StaffPatch)) dto: z.infer<typeof StaffPatch>) {
     if (id === actor.id && (dto.role || dto.isActive === false)) throw new ForbiddenException("O'z rolingizni o'zgartira olmaysiz");
     const { password, ...safeDto } = dto;
+    if (password) assertPolicy(password, { username: dto.username ?? null, name: dto.name ?? null });
     const user = await this.prisma.user.update({
       where: { id },
-      data: { ...safeDto, ...(password ? { passwordHash: await hashPassword(password) } : {}) },
+      data: { ...safeDto, ...(password ? { passwordHash: await hashPassword(password), mustChangePassword: true, failedLogins: 0, lockedUntil: null } : {}) },
       select: { id: true, name: true, username: true, role: true, isActive: true, region: true },
     });
     if (dto.isActive === false || dto.role || dto.password || dto.username) {

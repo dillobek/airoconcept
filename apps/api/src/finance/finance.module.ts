@@ -190,8 +190,21 @@ export class FinanceService {
     ]);
     const revenue = tiyin(paid._sum.amountTiyin ?? 0n);
     const exp = expenses.map((e) => ({ category: e.category, amountTiyin: tiyin(e._sum.amountTiyin ?? 0n) }));
+    // ERP: ombordan chiqqan tovar/material tannarxi va sex ishbay haqi.
+    // Sexda yasalgan mahsulot yetkazilganda uning chiqimi qayta hisoblanmaydi (tannarxi = sarflangan material).
+    const [moves, labor] = await Promise.all([
+      this.prisma.stockMove.findMany({
+        where: { orderId: order.id, OR: [{ type: "PRODUCTION_CONSUME" }, { type: "ISSUE", workOrderId: null }] },
+        select: { qtyMilli: true, unitCostTiyin: true },
+      }),
+      this.prisma.payrollEntry.aggregate({ where: { isVoid: false, kind: "EARNING", workOrder: { orderId: order.id } }, _sum: { amountTiyin: true } }),
+    ]);
+    const cogs = tiyin(moves.reduce((s, m) => s + (BigInt(m.qtyMilli) * m.unitCostTiyin + 500n) / 1000n, 0n));
+    const laborT = tiyin(labor._sum.amountTiyin ?? 0n);
+    if (cogs) exp.push({ category: "COGS" as (typeof exp)[number]["category"], amountTiyin: cogs });
+    if (laborT) exp.push({ category: "LABOR" as (typeof exp)[number]["category"], amountTiyin: laborT });
     const totalExp = exp.reduce((s, e) => s + e.amountTiyin, 0);
-    return { number: order.number, status: order.status, revenueTiyin: revenue, expenses: exp, expenseTiyin: totalExp, profitTiyin: revenue - totalExp };
+    return { number: order.number, status: order.status, revenueTiyin: revenue, expenses: exp, expenseTiyin: totalExp, profitTiyin: revenue - totalExp, cogsTiyin: cogs, laborTiyin: laborT };
   }
 
   async dailyReport(user: AuthUser) {

@@ -16,7 +16,7 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
           // eslint-disable-next-line @next/next/no-img-element
           <img src={img} alt={p.name} style={{ width: "100%", maxHeight: 520, objectFit: "cover", borderRadius: 24 }} />
         ) : (
-          <div style={{ height: 420, borderRadius: 24, background: "#e9e5dd" }} aria-hidden="true" />
+          <div style={{ height: 420, borderRadius: 24, background: "#e4eeec" }} aria-hidden="true" />
         )}
       </div>
       <div style={{ flex: "1 1 360px", display: "flex", flexDirection: "column", gap: 14 }}>

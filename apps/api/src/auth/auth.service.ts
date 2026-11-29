@@ -15,7 +15,14 @@ import type { User } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { ENV, type Env } from "../config/env";
 import { SmsService } from "./sms.service";
-import { verifyPassword } from "./password";
+import { hashPassword, verifyPassword } from "./password";
+import { lockMinutes, validatePassword } from "@ip/core";
+import { NotificationsService } from "../notifications/notifications.module";
+
+/** Bu rollar uchun parol + Telegram kodi (ikkinchi bosqich) */
+const TWO_FACTOR_ROLES = new Set(["OWNER", "ACCOUNTANT", "WAREHOUSE"]);
+/** Foydalanuvchi topilmasa ham bir xil vaqt sarflanishi uchun (login borligini vaqt bo'yicha bilib bo'lmaydi) */
+const DUMMY_HASH = "scrypt$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 export const ACCESS_TTL_SECONDS = 15 * 60;
 export const REFRESH_TTL_SECONDS = 30 * 24 * 3600;
@@ -24,7 +31,7 @@ export interface IssuedTokens {
   accessToken: string;
   refreshToken: string;
   accessExpiresIn: number;
-  user: Pick<User, "id" | "name" | "phone" | "role">;
+  user: Pick<User, "id" | "name" | "phone" | "role" | "mustChangePassword">;
 }
 
 @Injectable()
@@ -33,6 +40,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly sms: SmsService,
+    private readonly notify: NotificationsService,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
@@ -117,14 +125,71 @@ export class AuthService {
     return this.issueTokens(user, randomUUID(), meta);
   }
 
-  /** CRM xodimlari uchun alohida, username + password orqali kirish. */
-  async loginStaff(username: string, password: string, meta: { ip: string; userAgent: string }): Promise<IssuedTokens> {
+  /**
+   * CRM xodimlari: username + parol. Himoya:
+   *  - 5 ta xato urinishdan keyin hisob bloklanadi (15 daqiqa, keyin ikki barobar), rahbarga xabar;
+   *  - rahbar, buxgalter, ombor mudiri uchun Telegram'ga keladigan ikkinchi kod;
+   *  - login mavjud-mavjud emasligini javob yoki vaqt bo'yicha bilib bo'lmaydi.
+   */
+  async loginStaff(username: string, password: string, meta: { ip: string; userAgent: string }): Promise<IssuedTokens | { twoFactorRequired: true; ticket: string }> {
     const normalized = username.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({ where: { username: normalized } });
-    if (!user || user.role === "CLIENT" || !user.isActive || !(await verifyPassword(password, user.passwordHash))) {
+    if (user?.lockedUntil && user.lockedUntil > new Date()) {
+      const min = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000);
+      throw new HttpException(`Hisob vaqtincha bloklangan. ${min} daqiqadan keyin urinib ko'ring`, HttpStatus.LOCKED);
+    }
+    const ok = await verifyPassword(password, user?.passwordHash ?? DUMMY_HASH);
+    if (!user || user.role === "CLIENT" || !user.isActive || !ok) {
+      if (user && user.role !== "CLIENT") {
+        const fails = user.failedLogins + 1;
+        const lock = lockMinutes(fails);
+        await this.prisma.user.update({
+          where: { id: user.id },
+          data: { failedLogins: fails, ...(lock ? { lockedUntil: new Date(Date.now() + lock * 60_000) } : {}) },
+        });
+        if (lock) await this.notify.toRole("OWNER", "account_locked", { name: user.name, minutes: lock }).catch(() => undefined);
+      }
       throw new UnauthorizedException("Username yoki parol noto'g'ri");
     }
+    if (user.failedLogins || user.lockedUntil) await this.prisma.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null } });
+
+    if (TWO_FACTOR_ROLES.has(user.role) && user.telegramId) {
+      const code = generateOtp();
+      const key = `2fa:${user.id}`;
+      await this.prisma.otpChallenge.updateMany({ where: { phone: key, consumedAt: null }, data: { consumedAt: new Date() } });
+      const ch = await this.prisma.otpChallenge.create({
+        data: { phone: key, purpose: "2fa", ip: meta.ip, codeHash: hashOtp(key, code, this.env.OTP_PEPPER), expiresAt: new Date(Date.now() + 180_000) },
+      });
+      await this.notify.toUser(user.id, "login_code", { code }, ["TELEGRAM"]);
+      return { twoFactorRequired: true, ticket: ch.id };
+    }
     return this.issueTokens(user, randomUUID(), meta);
+  }
+
+  /** Ikkinchi bosqich: Telegram'ga kelgan kod */
+  async verifyStaff2fa(ticket: string, code: string, meta: { ip: string; userAgent: string }): Promise<IssuedTokens> {
+    const ch = await this.prisma.otpChallenge.findUnique({ where: { id: ticket } });
+    if (!ch || ch.purpose !== "2fa" || ch.consumedAt || ch.expiresAt < new Date()) throw new UnauthorizedException("Kod muddati o'tgan. Qayta kiring");
+    const upd = await this.prisma.otpChallenge.updateMany({ where: { id: ch.id, attempts: { lt: OTP_POLICY.maxVerifyAttempts }, consumedAt: null }, data: { attempts: { increment: 1 } } });
+    if (upd.count === 0) throw new HttpException("Urinishlar tugadi. Qayta kiring", HttpStatus.TOO_MANY_REQUESTS);
+    if (!verifyOtpHash(ch.phone, code, ch.codeHash, this.env.OTP_PEPPER)) throw new UnauthorizedException("Kod noto'g'ri");
+    const consumed = await this.prisma.otpChallenge.updateMany({ where: { id: ch.id, consumedAt: null }, data: { consumedAt: new Date() } });
+    if (consumed.count === 0) throw new UnauthorizedException();
+    const user = await this.prisma.user.findUnique({ where: { id: ch.phone.slice(4) } });
+    if (!user || !user.isActive) throw new UnauthorizedException();
+    return this.issueTokens(user, randomUUID(), meta);
+  }
+
+  /** Parolni almashtirish: joriy parol talab qilinadi; barcha sessiyalar yopiladi */
+  async changePassword(userId: string, current: string, next: string): Promise<void> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user || user.role === "CLIENT" || !user.passwordHash) throw new UnauthorizedException();
+    if (!(await verifyPassword(current, user.passwordHash))) throw new UnauthorizedException("Joriy parol noto'g'ri");
+    const errors = validatePassword(next, { username: user.username, name: user.name });
+    if (await verifyPassword(next, user.passwordHash)) errors.push("Yangi parol eskisidan farq qilsin");
+    if (errors.length) throw new BadRequestException({ message: "Parol talablarga mos emas", errors: errors.map((m) => ({ path: "newPassword", message: m })) });
+    await this.prisma.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(next), mustChangePassword: false, passwordChangedAt: new Date() } });
+    await this.logoutAll(userId);
   }
 
   /** Refresh token rotatsiyasi. Eski token qayta ishlatilsa — butun "oila" bekor qilinadi (o'g'irlik belgisi). */
@@ -176,7 +241,7 @@ export class AuthService {
       accessToken,
       refreshToken,
       accessExpiresIn: ACCESS_TTL_SECONDS,
-      user: { id: user.id, name: user.name, phone: user.phone, role: user.role },
+      user: { id: user.id, name: user.name, phone: user.phone, role: user.role, mustChangePassword: user.mustChangePassword },
     };
   }
 }

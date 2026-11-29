@@ -10,7 +10,7 @@ export function ProductCard({ p }: { p: Product }) {
         // eslint-disable-next-line @next/next/no-img-element
         <img src={img} alt={p.name} style={{ width: "100%", height: 190, objectFit: "cover", borderRadius: 14 }} />
       ) : (
-        <div style={{ height: 190, borderRadius: 14, background: "#efebe4" }} aria-hidden="true" />
+        <div style={{ height: 190, borderRadius: 14, background: "#e4eeec" }} aria-hidden="true" />
       )}
       <div style={{ padding: "14px 6px 6px", display: "flex", flexDirection: "column", gap: 4, flex: 1 }}>
         <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>

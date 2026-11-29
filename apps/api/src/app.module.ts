@@ -21,6 +21,8 @@ import { UsersModule } from "./users/users.module";
 import { FinanceModule } from "./finance/finance.module";
 import { PaymentsModule } from "./payments/payments.module";
 import { FilesModule } from "./files/files.module";
+import { AccessModule, PermGuard } from "./access/access.module";
+import { ErpModule } from "./erp/erp.module";
 
 const env = loadEnv();
 
@@ -46,6 +48,7 @@ const env = loadEnv();
     AuditModule,
     NotificationsModule,
     AutomationModule,
+    AccessModule,
     AuthModule,
     CatalogModule,
     ProjectsModule,
@@ -55,11 +58,14 @@ const env = loadEnv();
     FinanceModule,
     PaymentsModule,
     FilesModule,
+    ErpModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    // Nozik huquqlar (module.action) — rollar matritsasi egasi tomonidan tahrirlanadi
+    { provide: APP_GUARD, useClass: PermGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
   ],

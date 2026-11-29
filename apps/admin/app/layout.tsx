@@ -3,7 +3,7 @@ import "./globals.css";
 import { Shell } from "@/components/Shell";
 
 export const metadata: Metadata = {
-  title: "CRM — [Brend nomi]",
+  title: "AIRO concept — ERP · CRM",
   robots: { index: false, follow: false },
 };
 

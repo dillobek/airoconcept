@@ -5,6 +5,7 @@ import { formatSom } from "@ip/core/money";
 import { nextStatuses, ORDER_STATUS_LABEL_UZ, type OrderStatus } from "@ip/core/order-state";
 import { api, ApiError } from "@/lib/api";
 import { useMe } from "@/components/Shell";
+import { OrderErp } from "@/components/OrderErp";
 
 interface Estimate { id: string; version: number; status: string; totalTiyin: number; depositTiyin: number; lines: { title: string; totalTiyin: number; quantityMilli: number }[]; createdAt: string }
 interface Order {
@@ -142,6 +143,8 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
           </table>
         )}
       </div>
+
+      <OrderErp orderId={o.id} />
 
       <div className="card">
         <strong>Tarix</strong>
