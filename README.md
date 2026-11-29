@@ -76,6 +76,9 @@ Koordinator ishini `packages/core/src/automation.ts` dagi qoidalar bajaradi. Rah
 | `/erp/suppliers`, `/erp/purchase-orders`, `.../:id/{order,receive,cancel}`, `/erp/purchase-suggestions` | `purchasing.*` |
 | `/erp/products`, `/erp/bom/:productId`, `/erp/work-orders`, `.../:id/{advance,assign,cancel}`, `/erp/orders/:id`, `/erp/orders/:id/reserve` | `production.*`, `orders.*` |
 | `/erp/payroll/{rates,balances,entries}`, `GET /erp/payroll/me` | `payroll.*` / har bir xodim o'zinikini |
+| `GET /coord/day`, `/coord/handoffs`, `/coord/risks`, `POST/PATCH /coord/events`, `/coord/vehicles`, `PATCH /coord/orders/:id/due` | `coordination.*` |
+| `GET /coord/mine`, `GET /erp/work-orders/mine`, `GET /erp/badges` | har bir xodim o'zinikini |
+| `GET /team/overview`, `PATCH /team/:id/leave` | `staff.manage`, `payroll.view` |
 
 ## ERP + CRM bitta tizim
 
@@ -89,6 +92,17 @@ Bitta baza, bitta API, bitta admin panel. Buyurtma (CRM) va ishlab chiqarish/omb
 6. Buyurtma foydasi = to'lovlar − xarajatlar − tovar/material tannarxi − sex ishbay haqi.
 
 Qoldiq har amalda qator qulfi (`SELECT … FOR UPDATE`) bilan o'zgaradi — bir vaqtdagi ikki chiqim qoldiqni manfiy qila olmaydi. Harakatlar o'chirilmaydi; tuzatish — alohida "Inventarizatsiya" harakati, sababi bilan.
+
+### Koordinator
+
+"Kun rejasi" — o'lchovchi, dizayner, montajchi, haydovchi va mashinalar bo'yicha soatlik jadval (08:00–19:00, Toshkent vaqti).
+
+- Bo'sh joyni bosish → yangi tadbir (o'lchov, dizayn, uchrashuv, yetkazish, montaj, ta'minot reysi). Xodimga Telegram xabar boradi.
+- Bir odam yoki mashina bir vaqtda ikki joyga tayinlansa — ogohlantirish ("Baribir saqlash" bilan ongli ravishda). Ta'tildagi xodimga tayinlab bo'lmaydi.
+- O'lchov tadbiri buyurtmaning o'lchov vaqti va o'lchovchisini yangilaydi, "Buyurtma berildi" → "O'lchov belgilandi".
+- "Bosqichlar orasida topshirish": holatida belgilangan muddatdan ko'p turgan buyurtmalar (masalan, tayyor mebel 24 soatdan beri yetkazishga rejalashtirilmagan).
+- "Muddat xavfi": buyurtma kartasida "Topshirish muddati" belgilangan buyurtmalar — sex kechikishi, xarid kutilishi yoki tadbirga odam yo'qligi hisobga olinadi.
+- Xodim telefonda "Mening kunim" sahifasida o'z tashriflari, sex topshiriqlari va hisobidagi pulni ko'radi, "Bajarildi" / "Keyingi bosqich" ni bosadi.
 
 ### Rollar va huquqlar
 

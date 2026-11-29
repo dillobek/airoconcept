@@ -8,6 +8,7 @@ import { AuditService } from "../common/audit";
 import { Perm, PermissionsService } from "../access/access.module";
 import { InventoryService } from "./inventory.service";
 import { ProductionService } from "./production.service";
+import { DashboardController } from "./dashboard.controller";
 
 const cuid = z.string().cuid();
 const qty = z.number().int().min(1).max(2_000_000_000);
@@ -286,6 +287,18 @@ export class ProductionController {
     return this.svc.setBom(productId, d.lines);
   }
 
+  /** Usta o'ziga biriktirilgan topshiriqlarni ko'radi (huquqsiz) */
+  @Get("work-orders/mine")
+  async mine(@CurrentUser() u: AuthUser) {
+    const rows = await this.prisma.workOrder.findMany({
+      where: { assigneeId: u.id, OR: [{ status: "ACTIVE" }, { status: "DONE", updatedAt: { gte: new Date(Date.now() - 86_400_000) } }] },
+      orderBy: [{ status: "asc" }, { dueAt: "asc" }],
+      take: 50,
+      include: { product: { select: { name: true } }, order: { select: { id: true, number: true } }, assignee: { select: { id: true, name: true } } },
+    });
+    return rows.map(woOut);
+  }
+
   /** Ustalar o'z topshiriqlarini ko'radi (huquqsiz ham) — filtr servisda emas, UI'da; ro'yxat sex uchun */
   @Perm("production.view") @Get("work-orders")
   async list(@Query("status") status?: string) {
@@ -400,37 +413,6 @@ export class PayrollController {
     if (!r.count) throw new NotFoundException();
     await this.audit.record(u.id, "payroll.void", "payrollEntry", id);
     return { id, isVoid: true };
-  }
-}
-
-// ======================= BOSH PANEL =======================
-@Controller("erp")
-export class DashboardController {
-  constructor(private readonly prisma: PrismaService, private readonly perms: PermissionsService) {}
-
-  @Perm("dashboard.view") @Get("dashboard")
-  async dashboard(@CurrentUser() u: AuthUser) {
-    const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
-    const [byStatus, wo, items, poOpen, overdueTasks, fin] = await Promise.all([
-      this.prisma.order.groupBy({ by: ["status"], _count: { _all: true } }),
-      this.prisma.workOrder.groupBy({ by: ["stage"], where: { status: "ACTIVE" }, _count: { _all: true } }),
-      this.prisma.stockItem.findMany({ where: { isActive: true, minQtyMilli: { gt: 0 } }, include: { balances: true } }),
-      this.prisma.purchaseOrder.count({ where: { status: { in: ["ORDERED", "PARTIAL"] } } }),
-      this.prisma.task.count({ where: { status: "OPEN", dueAt: { lt: new Date() } } }),
-      this.prisma.financeEntry.groupBy({ by: ["kind"], where: { status: "CONFIRMED", occurredAt: { gte: monthStart } }, _sum: { amountTiyin: true } }),
-    ]);
-    const showMoney = await this.perms.has(u, "finance.view");
-    const low = items.filter((i) => i.balances.reduce((s, b) => s + b.qtyMilli - b.reservedMilli, 0) < i.minQtyMilli).length;
-    return {
-      ordersByStatus: Object.fromEntries(byStatus.map((s) => [s.status, s._count._all])),
-      workOrdersByStage: Object.fromEntries(wo.map((s) => [s.stage, s._count._all])),
-      lowStockItems: low,
-      openPurchaseOrders: poOpen,
-      overdueTasks,
-      ...(showMoney
-        ? { monthIncomeTiyin: tiyin(fin.find((f) => f.kind === "INCOME")?._sum.amountTiyin ?? 0n), monthExpenseTiyin: tiyin(fin.find((f) => f.kind === "EXPENSE")?._sum.amountTiyin ?? 0n) }
-        : {}),
-    };
   }
 }
 

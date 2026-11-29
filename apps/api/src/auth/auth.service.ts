@@ -122,7 +122,7 @@ export class AuthService {
     const consumed = await this.prisma.otpChallenge.updateMany({ where: { id: challenge.id, consumedAt: null }, data: { consumedAt: new Date() } });
     if (consumed.count === 0) throw new UnauthorizedException("Kod allaqachon ishlatilgan");
 
-    return this.issueTokens(user, randomUUID(), meta);
+    return this.issueTokens(user, randomUUID(), meta, true);
   }
 
   /**
@@ -163,7 +163,7 @@ export class AuthService {
       await this.notify.toUser(user.id, "login_code", { code }, ["TELEGRAM"]);
       return { twoFactorRequired: true, ticket: ch.id };
     }
-    return this.issueTokens(user, randomUUID(), meta);
+    return this.issueTokens(user, randomUUID(), meta, true);
   }
 
   /** Ikkinchi bosqich: Telegram'ga kelgan kod */
@@ -177,7 +177,7 @@ export class AuthService {
     if (consumed.count === 0) throw new UnauthorizedException();
     const user = await this.prisma.user.findUnique({ where: { id: ch.phone.slice(4) } });
     if (!user || !user.isActive) throw new UnauthorizedException();
-    return this.issueTokens(user, randomUUID(), meta);
+    return this.issueTokens(user, randomUUID(), meta, true);
   }
 
   /** Parolni almashtirish: joriy parol talab qilinadi; barcha sessiyalar yopiladi */
@@ -221,7 +221,8 @@ export class AuthService {
     await this.prisma.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
   }
 
-  private async issueTokens(user: User, familyId: string, meta: { ip: string; userAgent: string }): Promise<IssuedTokens> {
+  private async issueTokens(user: User, familyId: string, meta: { ip: string; userAgent: string }, isLogin = false): Promise<IssuedTokens> {
+    if (isLogin) await this.prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
     const accessToken = await this.jwt.signAsync(
       { sub: user.id, role: user.role, phone: user.phone, typ: "access" },
       { secret: this.env.JWT_ACCESS_SECRET, expiresIn: ACCESS_TTL_SECONDS, algorithm: "HS256" },

@@ -33,6 +33,8 @@ const CreateOrderDto = z.object({
 const TransitionDto = z.object({ to: z.enum(ORDER_STATUSES), note: z.string().trim().max(500).optional() });
 const ListQuery = z.object({
   status: z.enum(ORDER_STATUSES).optional(),
+  /** Qidiruv: buyurtma raqami, mijoz ismi, telefon yoki manzil */
+  q: z.string().trim().max(60).optional(),
   page: z.coerce.number().int().min(1).max(1000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(30),
 });
@@ -118,6 +120,19 @@ export class OrdersService {
 
   async list(user: AuthUser, q: z.infer<typeof ListQuery>) {
     let where: Prisma.OrderWhereInput = q.status ? { status: q.status } : {};
+    if (q.q && user.role !== "CLIENT") {
+      const digits = q.q.replace(/\D/g, "");
+      const num = /^#?\d{1,9}$/.test(q.q) ? Number(digits) : null;
+      where = {
+        ...where,
+        OR: [
+          ...(num ? [{ number: num }] : []),
+          { address: { contains: q.q, mode: "insensitive" as const } },
+          { client: { name: { contains: q.q, mode: "insensitive" as const } } },
+          ...(digits.length >= 4 ? [{ client: { phone: { contains: digits } } }] : []),
+        ],
+      };
+    }
     if (user.role === "CLIENT") where = { ...where, clientId: user.id };
     else if (user.role === "MEASURER") where = { ...where, measurerId: user.id };
     else if (!FULL_ACCESS.has(user.role)) where = { ...where, tasks: { some: { assigneeId: user.id } } };
@@ -129,7 +144,7 @@ export class OrdersService {
         skip: (q.page - 1) * q.pageSize,
         take: q.pageSize,
         select: {
-          id: true, number: true, status: true, address: true, measurementAt: true, createdAt: true, updatedAt: true,
+          id: true, number: true, status: true, address: true, measurementAt: true, dueAt: true, createdAt: true, updatedAt: true,
           client: { select: { name: true, ...(user.role === "CLIENT" ? {} : { phone: true }) } },
           manager: { select: { id: true, name: true } },
           measurer: { select: { id: true, name: true } },

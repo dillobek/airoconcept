@@ -22,6 +22,8 @@ const TEMPLATES: Record<string, string> = {
   account_locked: "Xavfsizlik: {name} hisobiga ketma-ket noto'g'ri parol kiritildi, hisob {minutes} daqiqaga bloklandi.",
   low_stock: "Omborda kam qoldi: {title}",
   purchase_needed: "Xarid kerak (buyurtma #{orderNumber}): {title}",
+  event_assigned: "Yangi ish: {kind} — {when}. {title}. Manzil: {address}",
+  event_changed: "O'zgarish: {kind} — {when}. {title}",
 };
 
 function render(template: string, vars: Record<string, string | number | null | undefined>): string {

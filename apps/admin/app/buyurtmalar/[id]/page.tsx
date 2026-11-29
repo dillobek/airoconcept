@@ -4,7 +4,7 @@ import { use, useCallback, useEffect, useState } from "react";
 import { formatSom } from "@ip/core/money";
 import { nextStatuses, ORDER_STATUS_LABEL_UZ, type OrderStatus } from "@ip/core/order-state";
 import { api, ApiError } from "@/lib/api";
-import { useMe } from "@/components/Shell";
+import { useCan, useMe } from "@/components/Shell";
 import { OrderErp } from "@/components/OrderErp";
 
 interface Estimate { id: string; version: number; status: string; totalTiyin: number; depositTiyin: number; lines: { title: string; totalTiyin: number; quantityMilli: number }[]; createdAt: string }
@@ -17,6 +17,7 @@ interface Order {
   manager: { id: string; name: string } | null;
   measurer: { id: string; name: string } | null;
   measurementAt: string | null;
+  dueAt?: string | null;
   history: { from: string; to: string; note: string | null; createdAt: string }[];
   estimates: Estimate[];
   finance: { totalTiyin: number; depositTiyin: number; paidTiyin: number; balanceDueTiyin: number; depositPaid: boolean };
@@ -25,6 +26,7 @@ interface Order {
 export default function OrderPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const me = useMe();
+  const can = useCan();
   const [o, setO] = useState<Order | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,6 +74,20 @@ export default function OrderPage({ params }: { params: Promise<{ id: string }> 
           <div>Menejer: {o.manager?.name ?? "—"}</div>
           <div>O&apos;lchovchi: {o.measurer?.name ?? "—"}</div>
           <div>O&apos;lchov: {o.measurementAt ? new Date(o.measurementAt).toLocaleString("uz-UZ") : "—"}</div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6 }}>
+            <span>Topshirish muddati:</span>
+            {can("coordination.manage", "orders.manage") ? (
+              <input
+                type="date"
+                className="input"
+                style={{ height: 36, fontSize: 14 }}
+                value={o.dueAt ? new Date(new Date(o.dueAt).getTime() + 5 * 3600_000).toISOString().slice(0, 10) : ""}
+                onChange={(e) => run(() => api(`/coord/orders/${o.id}/due`, { method: "PATCH", body: { dueAt: e.target.value ? new Date(`${e.target.value}T18:00:00+05:00`).toISOString() : null } }))}
+              />
+            ) : (
+              <b>{o.dueAt ? new Date(o.dueAt).toLocaleDateString("uz-UZ") : "—"}</b>
+            )}
+          </label>
         </div>
         <div className="card">
           <strong>Hisob</strong>

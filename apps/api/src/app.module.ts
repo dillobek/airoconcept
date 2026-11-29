@@ -23,6 +23,8 @@ import { PaymentsModule } from "./payments/payments.module";
 import { FilesModule } from "./files/files.module";
 import { AccessModule, PermGuard } from "./access/access.module";
 import { ErpModule } from "./erp/erp.module";
+import { CoordinationModule } from "./coordination/coordination.module";
+import { TeamModule } from "./team/team.module";
 
 const env = loadEnv();
 
@@ -59,6 +61,8 @@ const env = loadEnv();
     PaymentsModule,
     FilesModule,
     ErpModule,
+    CoordinationModule,
+    TeamModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

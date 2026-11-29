@@ -28,6 +28,8 @@ export const PERMISSIONS = {
   "finance.approve": "Xarajatni tasdiqlash",
   "payroll.view": "Ish haqi: hammaniki",
   "payroll.manage": "Ish haqi: avans, to'lov, stavkalar",
+  "coordination.view": "Koordinator: kun rejasi va nazorat",
+  "coordination.manage": "Koordinator: tadbir rejalash, odam va mashina tayinlash",
   "staff.manage": "Xodimlarni boshqarish",
   "roles.manage": "Rollar va huquqlarni o'zgartirish",
   "automation.manage": "Avtomatik qoidalar",
@@ -39,6 +41,7 @@ export const ALL_PERMISSIONS = Object.keys(PERMISSIONS) as Permission[];
 export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
   { title: "Umumiy", items: ["dashboard.view"] },
   { title: "Savdo (CRM)", items: ["orders.view_all", "orders.manage", "estimates.manage", "estimates.discount_high", "catalog.manage"] },
+  { title: "Koordinator", items: ["coordination.view", "coordination.manage"] },
   { title: "Ombor", items: ["inventory.view", "inventory.move", "inventory.adjust", "inventory.settings"] },
   { title: "Ta'minot", items: ["purchasing.view", "purchasing.manage", "purchasing.receive"] },
   { title: "Ishlab chiqarish", items: ["production.view", "production.manage", "production.bom"] },
@@ -48,15 +51,15 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   OWNER: ALL_PERMISSIONS,
-  MANAGER: ["dashboard.view", "orders.view_all", "orders.manage", "estimates.manage", "catalog.manage", "inventory.view", "purchasing.view", "production.view", "finance.entry"],
+  MANAGER: ["dashboard.view", "orders.view_all", "orders.manage", "estimates.manage", "catalog.manage", "coordination.view", "coordination.manage", "inventory.view", "purchasing.view", "production.view", "finance.entry"],
   DESIGNER: ["estimates.manage", "inventory.view"],
   MEASURER: [],
   SUPPLY: ["inventory.view", "inventory.move", "purchasing.view", "purchasing.manage", "purchasing.receive", "catalog.manage", "finance.entry"],
-  PRODUCTION: ["production.view", "production.manage", "production.bom", "inventory.view"],
+  PRODUCTION: ["production.view", "production.manage", "production.bom", "inventory.view", "coordination.view"],
   WAREHOUSE: ["inventory.view", "inventory.move", "inventory.adjust", "purchasing.view", "purchasing.receive"],
   DRIVER: [],
   INSTALLER: [],
-  FOREMAN: ["inventory.view", "finance.entry"],
+  FOREMAN: ["inventory.view", "finance.entry", "coordination.view"],
   ACCOUNTANT: ["dashboard.view", "orders.view_all", "cost.view", "finance.view", "finance.entry", "payroll.view", "payroll.manage", "inventory.view", "purchasing.view"],
   CLIENT: [],
 };
