@@ -136,7 +136,7 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { username: normalized } });
     if (user?.lockedUntil && user.lockedUntil > new Date()) {
       const min = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60_000);
-      throw new HttpException(`Hisob vaqtincha bloklangan. ${min} daqiqadan keyin urinib ko'ring`, HttpStatus.LOCKED);
+      throw new HttpException(`Hisob vaqtincha bloklangan. ${min} daqiqadan keyin urinib ko'ring`, HttpStatus.LOCKED as number ?? 423);
     }
     const ok = await verifyPassword(password, user?.passwordHash ?? DUMMY_HASH);
     if (!user || user.role === "CLIENT" || !user.isActive || !ok) {
