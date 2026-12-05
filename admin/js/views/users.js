@@ -10,7 +10,7 @@ let me = null;
 const ctxPerms = () => me?.permissions || []; // { users, roles, permissions, defaults, meId }
 
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
-const SHORT = { crm: 'CRM', erp: 'ERP', coord: 'Koordinator', tasks: 'Vazifalar', 'purchases.approve': 'Xarid tasdig‘i', users: 'Xodimlar' };
+const SHORT = { crm: 'CRM', erp: 'ERP', coord: 'Koordinator', tasks: 'Vazifalar', 'purchases.approve': 'Xarid tasdig‘i', users: 'Xodimlar', settings: 'Sozlamalar' };
 
 /** Xavfsiz tasodifiy parol: 10 belgi, chalkash harflarsiz */
 function genPassword() {
