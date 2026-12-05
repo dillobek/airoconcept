@@ -243,9 +243,14 @@ metaSettingsRouter.put('/', async (req, res) => {
   for (const k of ['pageToken', 'adsToken', 'appSecret']) if (typeof b[k] === 'string' && b[k] && !b[k].includes('…') && !b[k].includes('•')) patch[k] = b[k];
   if (patch.version && !/^v\d{2}\.\d$/.test(patch.version)) return res.status(400).json({ error: 'Versiya formati: v26.0' });
   if (patch.adAccount !== undefined) patch.adAccount = String(patch.adAccount).replace(/^act_/, '').replace(/\D/g, '');
-  await saveMetaConfig(patch);
+  const cfg = await saveMetaConfig(patch);
   emit('settings.meta', { actor: req.user, details: Object.keys(patch).join(', '), scope: 'all' });
-  res.json({ ok: true });
+  // Sahifani ilova webhook'iga obuna qilish (aks holda xabarlar va Lead Ads kelmaydi)
+  let subscribed = null; let subscribeError = null;
+  if (cfg.messagingReady && (patch.pageToken || patch.pageId)) {
+    try { await subscribePage(cfg); subscribed = true; } catch (e) { subscribeError = e.message; }
+  }
+  res.json({ ok: true, subscribed, subscribeError });
 });
 
 metaSettingsRouter.delete('/:what', async (req, res) => {
@@ -256,10 +261,31 @@ metaSettingsRouter.delete('/:what', async (req, res) => {
   res.json({ ok: true });
 });
 
+const PAGE_FIELDS = 'messages,messaging_postbacks,message_echoes,leadgen';
+async function subscribePage(c) {
+  await graph(`${c.pageId}/subscribed_apps`, { method: 'POST', params: { subscribed_fields: PAGE_FIELDS } });
+}
+
+metaSettingsRouter.post('/subscribe', async (req, res) => {
+  const c = await getMetaConfig();
+  if (!c.messagingReady) return res.status(400).json({ error: 'Avval sahifa ID va tokenini kiriting' });
+  try { await subscribePage(c); res.json({ ok: true }); } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
 metaSettingsRouter.post('/test', async (req, res) => {
   const c = await getMetaConfig();
   const out = {};
-  if (c.messagingReady) { try { const p = await graph(c.pageId, { params: { fields: 'name' } }); out.page = p.name; } catch (e) { out.pageError = e.message; } }
+  if (c.messagingReady) {
+    try {
+      const p = await graph(c.pageId, { params: { fields: 'name,instagram_business_account{username}' } });
+      out.page = p.name;
+      if (p.instagram_business_account) out.instagram = `@${p.instagram_business_account.username || p.instagram_business_account.id}`;
+    } catch (e) { out.pageError = e.message; }
+    try {
+      const subs = await graph(`${c.pageId}/subscribed_apps`);
+      out.subscribed = (subs.data || []).length > 0;
+    } catch { out.subscribed = false; }
+  }
   if (c.adsReady) { try { const a = await graph(`act_${c.adAccount}`, { token: c.adsToken, params: { fields: 'name,currency' } }); out.adAccount = `${a.name} (${a.currency})`; } catch (e) { out.adsError = e.message; } }
   res.json(out);
 });

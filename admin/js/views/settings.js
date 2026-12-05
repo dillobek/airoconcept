@@ -130,7 +130,8 @@ export async function renderSettings(root, ctx) {
         <h2 class="sm">Meta qanday ulanadi</h2>
         <ol class="steps">
           <li><a href="https://developers.facebook.com/apps" target="_blank" rel="noopener">developers.facebook.com</a> da <b>Business</b> turidagi ilova yarating, <b>Messenger</b>, <b>Instagram</b> va <b>Marketing API</b> mahsulotlarini qo‘shing.</li>
-          <li><b>Webhooks</b>: yuqoridagi URL va verify token’ni kiriting. <code>page</code> uchun <code>messages</code> va <code>leadgen</code>, <code>instagram</code> uchun <code>messages</code> maydonlariga obuna bo‘ling.</li>
+          <li><b>Webhooks</b>: yuqoridagi URL va verify token’ni kiriting. <code>page</code> uchun <code>messages</code> va <code>leadgen</code>, <code>instagram</code> uchun <code>messages</code> maydonlariga obuna bo‘ling. Sahifaning o‘zi token saqlanganda avtomatik obuna qilinadi.</li>
+          <li>Ilovani <b>Live</b> rejimga o‘tkazing (maxfiylik siyosati: <code>${esc(location.origin)}/privacy</code>). Development rejimda faqat ilova rollaridagi odamlarning xabarlari keladi.</li>
           <li>Sahifa tokenini (<code>pages_messaging</code>, <code>instagram_manage_messages</code>, <code>leads_retrieval</code>) va App Secret’ni shu yerga kiriting.</li>
           <li>Reklama uchun Ad Account ID va <code>ads_read</code> + <code>ads_management</code> ruxsatli tokenni kiriting, keyin <b>Reklama</b> bo‘limida «Meta’dan yangilash» ni bosing.</li>
         </ol>
@@ -149,11 +150,15 @@ export async function renderSettings(root, ctx) {
     }
     for (const k of ['pageToken', 'appSecret', 'adsToken']) if (mf[k].value.trim()) body[k] = mf[k].value.trim();
     if (!Object.keys(body).length) return toast('O‘zgartirish yo‘q');
-    act(mf.querySelector('[type=submit]'), async () => { await api.put('/settings/meta', body); toast('Meta sozlamalari saqlandi'); ctx.refresh(); });
+    act(mf.querySelector('[type=submit]'), async () => {
+      const r = await api.put('/settings/meta', body);
+      toast(r.subscribeError ? `Saqlandi, lekin sahifani obuna qilib bo‘lmadi: ${r.subscribeError}` : r.subscribed ? 'Saqlandi va sahifa webhook’ga obuna qilindi ✅' : 'Meta sozlamalari saqlandi');
+      ctx.refresh();
+    });
   };
   root.querySelector('#meta-test')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
     const r = await api.post('/settings/meta/test');
-    const parts = [r.page && `Sahifa: ${r.page}`, r.pageError, r.adAccount && `Kabinet: ${r.adAccount}`, r.adsError].filter(Boolean);
+    const parts = [r.page && `Sahifa: ${r.page}`, r.instagram && `Instagram: ${r.instagram}`, r.subscribed === false && '⚠️ sahifa webhook’ga obuna emas', r.subscribed && 'obuna ✓', r.pageError, r.adAccount && `Kabinet: ${r.adAccount}`, r.adsError].filter(Boolean);
     toast(parts.join(' · ') || 'Tekshiradigan narsa yo‘q');
   }));
   root.querySelectorAll('[data-meta-del]').forEach((b) => (b.onclick = () => {
