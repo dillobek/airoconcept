@@ -69,20 +69,20 @@ export function taskView(t) {
 }
 
 /** Kassa qoldig'i: tranzaksiyalardan hisoblanadi */
-export function cashBalances() {
-  const rows = all('SELECT method, COALESCE(SUM(amount),0) AS s FROM transactions GROUP BY method');
+export async function cashBalances() {
+  const rows = (await all('SELECT method, COALESCE(SUM(amount),0) AS s FROM transactions GROUP BY method'));
   const r = { naqd: 0, karta: 0 };
   rows.forEach((x) => { r[x.method] = Number(x.s); });
   return r;
 }
 
 /** Joriy oy: savdo (kirim), xarajat, foyda, xarajat tarkibi */
-export function monthStats() {
+export async function monthStats() {
   const from = startOfMonth().toISOString();
-  const income = Number(get(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE date >= ? AND amount > 0 AND category = 'sotuv'`, from).s);
-  const expense = -Number(get(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE date >= ? AND amount < 0`, from).s);
-  const byCat = all(`SELECT category, -SUM(amount) s FROM transactions WHERE date >= ? AND amount < 0 GROUP BY category ORDER BY s DESC`, from);
-  const plan = Number(getSetting('month_plan', '250000000'));
+  const income = Number((await get(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE date >= ? AND amount > 0 AND category = 'sotuv'`, from)).s);
+  const expense = -Number((await get(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE date >= ? AND amount < 0`, from)).s);
+  const byCat = (await all(`SELECT category, -SUM(amount) s FROM transactions WHERE date >= ? AND amount < 0 GROUP BY category ORDER BY s DESC`, from));
+  const plan = Number((await getSetting('month_plan', '250000000')));
   return { income, expense, profit: income - expense, plan, byCat: byCat.map((c) => ({ ...c, s: Number(c.s) })) };
 }
 
@@ -90,13 +90,13 @@ export const CATEGORY_NAMES = {
   sotuv: 'Sotuv', xomashyo: 'Xomashyo', ish_haqi: 'Ish haqi', reklama: 'Reklama', xizmat: 'Xizmatlar', ijara: 'Ijara', boshlangich: 'Boshlang‘ich qoldiq', boshqa: 'Boshqa',
 };
 
-export function nextOrderNumber() {
-  const last = all('SELECT number FROM orders').map((o) => Number(String(o.number).replace(/\D/g, '')) || 0);
+export async function nextOrderNumber() {
+  const last = (await all('SELECT number FROM orders')).map((o) => Number(String(o.number).replace(/\D/g, '')) || 0);
   return `№${Math.max(0, ...last) + 1}`;
 }
 
-export function agentUser() {
-  return get(`SELECT id, name FROM users WHERE role = 'agent' LIMIT 1`) || { id: null, name: 'AI agent' };
+export async function agentUser() {
+  return (await get(`SELECT id, name FROM users WHERE role = 'agent' LIMIT 1`)) || { id: null, name: 'AI agent' };
 }
 
 export function mln(n) {

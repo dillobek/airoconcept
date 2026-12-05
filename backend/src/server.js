@@ -1,6 +1,6 @@
 import express from 'express';
 import { config } from './config.js';
-import { get } from './db/index.js';
+import { get, initSchema } from './db/index.js';
 import { requireAuth } from './auth.js';
 import crmRouter from './routes/crm.js';
 import erpRouter from './routes/erp.js';
@@ -20,7 +20,10 @@ app.use((req, res, next) => {
 });
 
 // ---------- API ----------
-app.get('/api/health', (req, res) => res.json({ ok: true, time: new Date().toISOString() }));
+app.get('/api/health', async (req, res) => {
+  await get('SELECT 1 AS ready');
+  res.json({ ok: true, time: new Date().toISOString() });
+});
 app.use('/api/auth', authRouter);
 app.use('/api/public', publicRouter);
 app.use('/api/bot', botRouter);
@@ -42,14 +45,16 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   res.status(status).json({ error: status >= 500 ? 'Serverda xatolik' : err.message });
 });
 
+await initSchema();
+
 // Baza bo'sh bo'lsa, ogohlantiramiz
-if (!get('SELECT id FROM users LIMIT 1')) {
+if (!(await get('SELECT id FROM users LIMIT 1'))) {
   console.warn('⚠ Bazada foydalanuvchi yo‘q. Avval demo ma’lumotlarni yuklang:  npm run seed');
 }
 
-app.listen(config.port, config.host, () => {
+app.listen(config.port, config.host, async () => {
   console.log(`✔ Airoconcept API:   http://localhost:${config.port}/api/health`);
   console.log(`✔ Admin panel:       http://localhost:${config.port}/admin`);
   console.log(`✔ Sayt (lid formasi): http://localhost:${config.port}/`);
-  startAgent(config.agentIntervalSec);
+  await startAgent(config.agentIntervalSec);
 });

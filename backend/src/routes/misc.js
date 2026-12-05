@@ -15,29 +15,29 @@ authRouter.post('/login', async (req, res) => {
   emit('auth.login', { actor: r.user, entity: 'user', entityId: r.user.id, scope: 'none' });
   res.json(r);
 });
-authRouter.get('/me', requireAuth, (req, res) => res.json(publicUser(req.user)));
+authRouter.get('/me', requireAuth, async (req, res) => res.json(publicUser(req.user)));
 
 // ---------- AI agent ----------
 export const agentRouter = Router();
 agentRouter.use(requireAuth);
-agentRouter.get('/suggestions', (req, res) => {
+agentRouter.get('/suggestions', async (req, res) => {
   const scopes = Object.keys(ACCESS).filter((s) => ACCESS[s].includes(req.user.role));
   const scope = req.query.scope && scopes.includes(req.query.scope) ? [req.query.scope] : scopes;
   if (!scope.length) return res.json([]);
-  res.json(all(`SELECT id, scope, kind, tone, text, action_label, created_at FROM suggestions WHERE status = 'pending' AND scope IN (${scope.map(() => '?').join(',')}) ORDER BY id`, ...scope));
+  res.json((await all(`SELECT id, scope, kind, tone, text, action_label, created_at FROM suggestions WHERE status = 'pending' AND scope IN (${scope.map(() => '?').join(',')}) ORDER BY id`, ...scope)));
 });
-agentRouter.post('/suggestions/:id/execute', (req, res) => res.json(execute(Number(req.params.id), req.user)));
-agentRouter.post('/suggestions/:id/dismiss', (req, res) => { dismiss(Number(req.params.id), req.user); res.json({ ok: true }); });
-agentRouter.get('/status', (req, res) => {
+agentRouter.post('/suggestions/:id/execute', async (req, res) => res.json((await execute(Number(req.params.id), req.user))));
+agentRouter.post('/suggestions/:id/dismiss', async (req, res) => { (await dismiss(Number(req.params.id), req.user)); res.json({ ok: true }); });
+agentRouter.get('/status', async (req, res) => {
   const day = new Date(); day.setHours(0, 0, 0, 0);
-  const actionsToday = get(`SELECT COUNT(*) c FROM suggestions WHERE status = 'done' AND resolved_at >= ?`, day.toISOString()).c;
-  const pending = get(`SELECT COUNT(*) c FROM suggestions WHERE status = 'pending'`).c;
-  const purchases = get(`SELECT COUNT(*) c FROM purchase_requests WHERE status = 'pending'`).c;
+  const actionsToday = (await get(`SELECT COUNT(*) c FROM suggestions WHERE status = 'done' AND resolved_at >= ?`, day.toISOString())).c;
+  const pending = (await get(`SELECT COUNT(*) c FROM suggestions WHERE status = 'pending'`)).c;
+  const purchases = (await get(`SELECT COUNT(*) c FROM purchase_requests WHERE status = 'pending'`)).c;
   res.json({ actionsToday: Number(actionsToday), pending: Number(pending), purchasesPending: Number(purchases) });
 });
-agentRouter.get('/audit', (req, res) => {
+agentRouter.get('/audit', async (req, res) => {
   if (req.user.role !== 'owner') return res.status(403).json({ error: 'Faqat rahbar uchun' });
-  res.json(all('SELECT * FROM audit_log ORDER BY id DESC LIMIT 100'));
+  res.json((await all('SELECT * FROM audit_log ORDER BY id DESC LIMIT 100')));
 });
 
 // ---------- Real vaqt (SSE) ----------
@@ -47,7 +47,7 @@ eventsRouter.get('/', requireAuth, sseHandler);
 // ---------- Sayt formasi (ochiq) ----------
 export const publicRouter = Router();
 const hits = new Map(); // oddiy rate-limit: IP bo'yicha daqiqada 5 ta
-publicRouter.post('/leads', (req, res) => {
+publicRouter.post('/leads', async (req, res) => {
   const ip = req.ip;
   const now = Date.now();
   const list = (hits.get(ip) || []).filter((t) => now - t < 60_000);
@@ -59,8 +59,8 @@ publicRouter.post('/leads', (req, res) => {
   const phone = String(b.phone || '').trim().slice(0, 30);
   const item = String(b.item || '').trim().slice(0, 200) || 'Saytdan so‘rov';
   if (!name || phone.replace(/\D/g, '').length < 9) return res.status(400).json({ error: 'Ism va telefon raqamini to‘g‘ri kiriting' });
-  const id = run(`INSERT INTO leads (name, phone, item, source, temp, stage) VALUES (?,?,?,?, 'warm', 'new')`,
-    name, phone, item, SOURCES.includes(b.source) ? b.source : 'Sayt').id;
+  const id = (await run(`INSERT INTO leads (name, phone, item, source, temp, stage) VALUES (?,?,?,?, 'warm', 'new')`,
+    name, phone, item, SOURCES.includes(b.source) ? b.source : 'Sayt')).id;
   emit('lead.created', { actor: { id: null, name: 'Sayt' }, entity: 'lead', entityId: id, details: name, scope: 'crm', message: `Saytdan yangi lid: ${name}` });
   res.status(201).json({ ok: true });
 });
@@ -70,55 +70,55 @@ export const botRouter = Router();
 botRouter.use(requireBot);
 
 // Telefon raqami orqali xodimni Telegram'ga bog'lash
-botRouter.post('/link', (req, res) => {
+botRouter.post('/link', async (req, res) => {
   const digits = String(req.body?.phone || '').replace(/\D/g, '').slice(-9);
-  const u = all('SELECT * FROM users WHERE active = 1 AND phone IS NOT NULL').find((x) => x.phone.replace(/\D/g, '').slice(-9) === digits);
+  const u = (await all('SELECT * FROM users WHERE active = 1 AND phone IS NOT NULL')).find((x) => x.phone.replace(/\D/g, '').slice(-9) === digits);
   if (!u) return res.status(404).json({ error: 'Bu raqam tizimda topilmadi. Rahbarga murojaat qiling.' });
-  run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ?', String(req.body.telegramId));
-  run('UPDATE users SET telegram_id = ? WHERE id = ?', String(req.body.telegramId), u.id);
+  (await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ?', String(req.body.telegramId)));
+  (await run('UPDATE users SET telegram_id = ? WHERE id = ?', String(req.body.telegramId), u.id));
   res.json({ id: u.id, name: u.name, role: u.role, title: u.title });
 });
 
-const byTg = (req, res) => {
-  const u = get('SELECT * FROM users WHERE telegram_id = ? AND active = 1', String(req.params.tg || req.body?.telegramId || ''));
+const byTg = async (req, res) => {
+  const u = (await get('SELECT * FROM users WHERE telegram_id = ? AND active = 1', String(req.params.tg || req.body?.telegramId || '')));
   if (!u) { res.status(404).json({ error: 'Avval /start bosib, telefon raqamingizni yuboring' }); return null; }
   return u;
 };
 
-botRouter.get('/:tg/tasks', (req, res) => {
-  const u = byTg(req, res); if (!u) return;
-  const tasks = all(`SELECT t.*, o.number AS order_number, o.client_name FROM tasks t LEFT JOIN orders o ON o.id = t.order_id
-    WHERE t.assignee_id = ? AND t.done = 0 ORDER BY t.due_at LIMIT 15`, u.id).map(taskView);
+botRouter.get('/:tg/tasks', async (req, res) => {
+  const u = (await byTg(req, res)); if (!u) return;
+  const tasks = (await all(`SELECT t.*, o.number AS order_number, o.client_name FROM tasks t LEFT JOIN orders o ON o.id = t.order_id
+    WHERE t.assignee_id = ? AND t.done = 0 ORDER BY t.due_at LIMIT 15`, u.id)).map(taskView);
   res.json({ user: { name: u.name, role: u.role }, tasks });
 });
 
-botRouter.post('/:tg/tasks/:id/done', (req, res) => {
-  const u = byTg(req, res); if (!u) return;
-  const t = get('SELECT * FROM tasks WHERE id = ? AND assignee_id = ?', req.params.id, u.id);
+botRouter.post('/:tg/tasks/:id/done', async (req, res) => {
+  const u = (await byTg(req, res)); if (!u) return;
+  const t = (await get('SELECT * FROM tasks WHERE id = ? AND assignee_id = ?', req.params.id, u.id));
   if (!t) return res.status(404).json({ error: 'Vazifa topilmadi' });
-  run('UPDATE tasks SET done = 1, done_at = ? WHERE id = ?', nowIso(), t.id);
+  (await run('UPDATE tasks SET done = 1, done_at = ? WHERE id = ?', nowIso(), t.id));
   emit('task.done', { actor: u, entity: 'task', entityId: t.id, details: `${t.title} (Telegram)`, scope: 'coord', message: `${u.name}: «${t.title}» bajarildi` });
   res.json({ ok: true });
 });
 
 // Rahbar uchun: kunlik hisobot va tasdiq kutayotgan xaridlar
-botRouter.get('/:tg/owner', (req, res) => {
-  const u = byTg(req, res); if (!u) return;
+botRouter.get('/:tg/owner', async (req, res) => {
+  const u = (await byTg(req, res)); if (!u) return;
   if (u.role !== 'owner') return res.status(403).json({ error: 'Faqat rahbar uchun' });
   const day = new Date(); day.setHours(0, 0, 0, 0);
-  const income = Number(get(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE date >= ? AND amount > 0 AND category = 'sotuv'`, day.toISOString()).s);
-  const expense = -Number(get(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE date >= ? AND amount < 0`, day.toISOString()).s);
-  const leads = Number(get(`SELECT COUNT(*) c FROM leads WHERE created_at >= ?`, day.toISOString()).c);
+  const income = Number((await get(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE date >= ? AND amount > 0 AND category = 'sotuv'`, day.toISOString())).s);
+  const expense = -Number((await get(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE date >= ? AND amount < 0`, day.toISOString())).s);
+  const leads = Number((await get(`SELECT COUNT(*) c FROM leads WHERE created_at >= ?`, day.toISOString())).c);
   res.json({
-    report: `📊 Bugun: ${leads} ta yangi lid, kirim ${mln(income)}, chiqim ${mln(expense)} so‘m.\n🧭 ${summary().text}`,
-    purchases: all(`SELECT id, title, text, sum FROM purchase_requests WHERE status = 'pending'`),
+    report: `📊 Bugun: ${leads} ta yangi lid, kirim ${mln(income)}, chiqim ${mln(expense)} so‘m.\n🧭 ${(await summary()).text}`,
+    purchases: (await all(`SELECT id, title, text, sum FROM purchase_requests WHERE status = 'pending'`)),
   });
 });
 
-botRouter.post('/:tg/purchases/:id/:decision', (req, res) => {
-  const u = byTg(req, res); if (!u) return;
+botRouter.post('/:tg/purchases/:id/:decision', async (req, res) => {
+  const u = (await byTg(req, res)); if (!u) return;
   if (u.role !== 'owner') return res.status(403).json({ error: 'Faqat rahbar tasdiqlaydi' });
-  const ok = req.params.decision === 'approve' ? approvePurchase(Number(req.params.id), u) : rejectPurchase(Number(req.params.id), u);
+  const ok = req.params.decision === 'approve' ? (await approvePurchase(Number(req.params.id), u)) : (await rejectPurchase(Number(req.params.id), u));
   if (!ok) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
   res.json({ ok: true });
 });

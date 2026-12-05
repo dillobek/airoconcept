@@ -5,7 +5,7 @@ Buyurtmaga mebel ishlab chiqaruvchi biznes uchun boshqaruv tizimi. Hamma narsa J
 | Qism | Papka | Texnologiya |
 |---|---|---|
 | Backend + REST API | `backend/` | Node.js 22+, Express 5, JWT, rollar (RBAC) |
-| Ma'lumotlar bazasi | `backend/data/airoconcept.db` | SQLite (Node'ga o'rnatilgan `node:sqlite`, qo'shimcha o'rnatish shart emas) |
+| Ma'lumotlar bazasi | PostgreSQL 16+ | `DATABASE_URL` orqali ulanadi; ma'lumotlar Git checkout'dan tashqarida saqlanadi |
 | AI agent | `backend/src/agent/brain.js` | Tizimni kuzatadi, tavsiya beradi, tasdiqlansa bajaradi |
 | Real vaqt | `/api/events` | Server-Sent Events: o'zgarish bo'lsa, panel o'zi yangilanadi |
 | Admin panel | `admin/` | Oddiy JS (ES modullar), build kerak emas |
@@ -14,11 +14,11 @@ Buyurtmaga mebel ishlab chiqaruvchi biznes uchun boshqaruv tizimi. Hamma narsa J
 
 ## Ishga tushirish (Windows / macOS / Linux)
 
-Kerak: **Node.js 22.13 yoki undan yangi** (tavsiya: Node 24 LTS) — https://nodejs.org
+Kerak: **Node.js 22.13 yoki undan yangi** va **PostgreSQL 16+**. `backend/.env.example` ni `backend/.env` ga ko'chirib, `DATABASE_URL` ni sozlang.
 
 ```bash
 cd C:\Users\user\Desktop\airoconcept
-npm run setup      # paketlarni o'rnatadi va demo ma'lumotlarni bazaga yozadi
+npm run setup      # paketlarni o'rnatadi va bo'sh bazaga demo ma'lumotlarni yozadi
 npm run dev        # serverni ishga tushiradi
 ```
 
@@ -37,7 +37,7 @@ Keyin brauzerda:
 | hisob@airoconcept.uz | Buxgalter | ERP (xaridni faqat rahbar tasdiqlaydi) |
 | koordinator@airoconcept.uz | Koordinator | Koordinator |
 
-Demo ma'lumotlarni boshlang'ich holatga qaytarish: `npm run seed` (bazadagi hamma narsa o'chadi).
+`npm run seed` faqat bo'sh bazada ishlaydi; mavjud ma'lumotlarni o'chirmaydi.
 
 > `sir.airoconcept.uz` dagi production hisoblari demo parollardan foydalanmaydi. Server ma'lumotlarini saqlash va GitHub'dan avtomatik yangilash tartibi `deploy/README.md` da yozilgan.
 
@@ -60,7 +60,7 @@ airoconcept/
 │  ├─ src/events.js            Hodisalar, audit log, real vaqt (SSE)
 │  ├─ src/agent/brain.js       AI agent: kuzatish → tavsiya → bajarish
 │  ├─ src/routes/              crm.js, erp.js, coord.js, misc.js (auth, agent, sayt, bot)
-│  └─ src/db/                  schema.sql, index.js, seed.js (demo ma'lumotlar)
+│  └─ src/db/                  PostgreSQL sxemasi, ulanish va demo ma'lumotlar
 ├─ admin/                      Boshqaruv paneli (login + 3 panel)
 ├─ frontend/                   Mijozlar uchun sayt va lid formasi
 └─ bot/                        Telegram bot
@@ -108,5 +108,4 @@ POST  /api/public/leads                    saytdan lid (ochiq)
 
 - `backend/.env` da `JWT_SECRET` va `BOT_API_KEY` ni uzun tasodifiy qiymatga almashtiring, `NODE_ENV=production`.
 - Demo parollarni o'zgartiring yoki demo hisoblarni o'chiring.
-- Nginx + HTTPS orqasiga qo'ying, `backend/data/` papkasini muntazam zaxiralang.
-- Ko'p foydalanuvchi va katta hajm uchun PostgreSQL'ga o'tkazish: SQL so'rovlar `backend/src/db/` va route fayllarida jamlangan.
+- Nginx + HTTPS orqasiga qo'ying va PostgreSQL bazasini muntazam zaxiralang.

@@ -11,78 +11,78 @@ r.use(requireSection('erp'));
 const METHODS = ['naqd', 'karta'];
 const CATEGORIES = Object.keys(CATEGORY_NAMES);
 
-r.get('/overview', (req, res) => {
-  const orders = all(`SELECT * FROM orders ORDER BY CASE stage WHEN 'closed' THEN 1 ELSE 0 END, created_at DESC, id DESC`).map(orderView);
+r.get('/overview', async (req, res) => {
+  const orders = (await all(`SELECT * FROM orders ORDER BY CASE stage WHEN 'closed' THEN 1 ELSE 0 END, created_at DESC, id DESC`)).map(orderView);
   const open = orders.filter((o) => o.rest > 0);
   res.json({
-    cash: cashBalances(),
-    month: monthStats(),
+    cash: (await cashBalances()),
+    month: (await monthStats()),
     debt: { total: open.reduce((a, o) => a + o.rest, 0), overdueCount: open.filter((o) => o.overdue).length },
     orders,
     orderStages: ORDER_STAGES,
-    transactions: all(`SELECT t.*, u.name AS created_by_name FROM transactions t LEFT JOIN users u ON u.id = t.created_by WHERE category != 'boshlangich' ORDER BY date DESC, id DESC LIMIT 8`),
-    stock: all(`SELECT * FROM stock_items ORDER BY CAST(qty AS REAL) / max_qty`),
-    purchases: all(`SELECT p.*, u.name AS decided_by_name FROM purchase_requests p LEFT JOIN users u ON u.id = p.decided_by ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 4`),
+    transactions: (await all(`SELECT t.*, u.name AS created_by_name FROM transactions t LEFT JOIN users u ON u.id = t.created_by WHERE category != 'boshlangich' ORDER BY date DESC, id DESC LIMIT 8`)),
+    stock: (await all(`SELECT * FROM stock_items ORDER BY CAST(qty AS REAL) / max_qty`)),
+    purchases: (await all(`SELECT p.*, u.name AS decided_by_name FROM purchase_requests p LEFT JOIN users u ON u.id = p.decided_by ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 4`)),
     categories: CATEGORY_NAMES,
   });
 });
 
 // Kirim / chiqim
-r.post('/transactions', (req, res) => {
+r.post('/transactions', async (req, res) => {
   const b = req.body || {};
   const amount = Math.round(Number(b.amount));
   if (!b.title?.trim() || !amount) return res.status(400).json({ error: 'Izoh va summa majburiy' });
   if (!METHODS.includes(b.method)) return res.status(400).json({ error: 'To‘lov turi noto‘g‘ri' });
   const category = CATEGORIES.includes(b.category) ? b.category : (amount > 0 ? 'sotuv' : 'boshqa');
-  const id = run(`INSERT INTO transactions (date, title, method, amount, category, created_by) VALUES (?,?,?,?,?,?)`,
-    nowIso(), b.title.trim(), b.method, amount, category, req.user.id).id;
+  const id = (await run(`INSERT INTO transactions (date, title, method, amount, category, created_by) VALUES (?,?,?,?,?,?)`,
+    nowIso(), b.title.trim(), b.method, amount, category, req.user.id)).id;
   emit(amount > 0 ? 'cash.income' : 'cash.expense', { actor: req.user, entity: 'transaction', entityId: id, details: `${amount} ${b.method}`, scope: 'erp' });
   res.status(201).json({ id });
 });
 
 // Buyurtma bo'yicha to'lov qabul qilish -> kassa + buyurtma + savdo
-r.post('/orders/:id/payments', (req, res) => {
-  const o = get('SELECT * FROM orders WHERE id = ?', req.params.id);
+r.post('/orders/:id/payments', async (req, res) => {
+  const o = (await get('SELECT * FROM orders WHERE id = ?', req.params.id));
   if (!o) return res.status(404).json({ error: 'Buyurtma topilmadi' });
   const rest = o.total - o.paid;
   const amount = Math.min(Math.round(Number(req.body?.amount) || 0), rest);
   const method = METHODS.includes(req.body?.method) ? req.body.method : 'karta';
   if (amount <= 0) return res.status(400).json({ error: 'Summa noto‘g‘ri yoki qarz yo‘q' });
-  tx(() => {
-    run('UPDATE orders SET paid = paid + ? WHERE id = ?', amount, o.id);
-    run(`INSERT INTO transactions (date, title, method, amount, category, order_id, created_by) VALUES (?,?,?,?,'sotuv',?,?)`,
-      nowIso(), `To‘lov — ${o.number} ${o.client_name}`, method, amount, o.id, req.user.id);
+  (await tx(async () => {
+    (await run('UPDATE orders SET paid = paid + ? WHERE id = ?', amount, o.id));
+    (await run(`INSERT INTO transactions (date, title, method, amount, category, order_id, created_by) VALUES (?,?,?,?,'sotuv',?,?)`,
+      nowIso(), `To‘lov — ${o.number} ${o.client_name}`, method, amount, o.id, req.user.id));
     // qarz yopilsa, eslatish vazifalari ham yopiladi
-    if (amount === rest) run(`UPDATE tasks SET done = 1, done_at = ? WHERE order_id = ? AND done = 0 AND title LIKE 'Qoldiq%'`, nowIso(), o.id);
-  });
+    if (amount === rest) (await run(`UPDATE tasks SET done = 1, done_at = ? WHERE order_id = ? AND done = 0 AND title LIKE 'Qoldiq%'`, nowIso(), o.id));
+  }));
   emit('payment.received', { actor: req.user, entity: 'order', entityId: o.id, details: `${amount} ${method}`, scope: 'all' });
-  res.json(orderView(get('SELECT * FROM orders WHERE id = ?', o.id)));
+  res.json(orderView((await get('SELECT * FROM orders WHERE id = ?', o.id))));
 });
 
 // Buyurtma bosqichini o'zgartirish
-r.patch('/orders/:id', (req, res) => {
-  const o = get('SELECT * FROM orders WHERE id = ?', req.params.id);
+r.patch('/orders/:id', async (req, res) => {
+  const o = (await get('SELECT * FROM orders WHERE id = ?', req.params.id));
   if (!o) return res.status(404).json({ error: 'Buyurtma topilmadi' });
   const stage = ORDER_STAGES.some((s) => s.id === req.body?.stage) ? req.body.stage : o.stage;
-  run('UPDATE orders SET stage = ? WHERE id = ?', stage, o.id);
+  (await run('UPDATE orders SET stage = ? WHERE id = ?', stage, o.id));
   emit('order.stage_changed', { actor: req.user, entity: 'order', entityId: o.id, details: `${o.stage} -> ${stage}`, scope: 'all' });
-  res.json(orderView(get('SELECT * FROM orders WHERE id = ?', o.id)));
+  res.json(orderView((await get('SELECT * FROM orders WHERE id = ?', o.id))));
 });
 
 // Xarid so'rovi: faqat rahbar tasdiqlaydi (pul chiqimi)
-r.post('/purchases/:id/approve', requireRole('owner'), (req, res) => {
-  if (!approvePurchase(Number(req.params.id), req.user, req.body?.method)) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
+r.post('/purchases/:id/approve', requireRole('owner'), async (req, res) => {
+  if (!(await approvePurchase(Number(req.params.id), req.user, req.body?.method))) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
   res.json({ ok: true });
 });
 
-r.post('/purchases/:id/reject', requireRole('owner'), (req, res) => {
-  if (!rejectPurchase(Number(req.params.id), req.user)) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
+r.post('/purchases/:id/reject', requireRole('owner'), async (req, res) => {
+  if (!(await rejectPurchase(Number(req.params.id), req.user))) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
   res.json({ ok: true });
 });
 
 // Excel (CSV) eksport
-r.get('/export/orders.csv', (req, res) => {
-  const rows = all('SELECT * FROM orders ORDER BY id').map(orderView);
+r.get('/export/orders.csv', async (req, res) => {
+  const rows = (await all('SELECT * FROM orders ORDER BY id')).map(orderView);
   const head = ['Buyurtma', 'Mijoz', 'Telefon', 'Mahsulot', 'Bosqich', 'Umumiy', 'To‘langan', 'Qoldiq', 'Muddat'];
   const lines = [head, ...rows.map((o) => [o.number, o.client_name, o.client_phone || '', o.item, o.stageName, o.total, o.paid, o.rest, (o.due_date || '').slice(0, 10)])];
   const csv = lines.map((l) => l.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');

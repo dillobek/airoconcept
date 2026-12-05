@@ -26,10 +26,10 @@ export function sseHandler(req, res) {
 
 /** Har bir muhim harakat audit log'ga yoziladi (odam ham, agent ham) */
 export function audit(actor, action, entity = null, entityId = null, details = null) {
-  run(
+  void run(
     'INSERT INTO audit_log (actor_id, actor_name, action, entity, entity_id, details) VALUES (?, ?, ?, ?, ?, ?)',
     actor?.id ?? null, actor?.name ?? 'tizim', action, entity, entityId, details ? String(details) : null,
-  );
+  ).catch((error) => console.error('[audit]', error));
 }
 
 /**

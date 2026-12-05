@@ -16,7 +16,7 @@ export function publicUser(u) {
 }
 
 export async function login(email, password) {
-  const u = get('SELECT * FROM users WHERE email = ? AND active = 1', String(email || '').trim().toLowerCase());
+  const u = (await get('SELECT * FROM users WHERE email = ? AND active = 1', String(email || '').trim().toLowerCase()));
   if (!u || !u.password_hash) return null;
   const ok = await bcrypt.compare(String(password || ''), u.password_hash);
   if (!ok) return null;
@@ -24,19 +24,20 @@ export async function login(email, password) {
   return { token, user: publicUser(u) };
 }
 
-export function requireAuth(req, res, next) {
+export async function requireAuth(req, res, next) {
   const header = req.get('authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : req.query.token; // SSE uchun ?token=
   if (!token) return res.status(401).json({ error: 'Tizimga kiring' });
+  let payload;
   try {
-    const p = jwt.verify(token, config.jwtSecret);
-    const u = get('SELECT * FROM users WHERE id = ? AND active = 1', p.sub);
-    if (!u) return res.status(401).json({ error: 'Foydalanuvchi topilmadi' });
-    req.user = u;
-    next();
+    payload = jwt.verify(token, config.jwtSecret);
   } catch {
-    res.status(401).json({ error: 'Sessiya tugagan, qayta kiring' });
+    return res.status(401).json({ error: 'Sessiya tugagan, qayta kiring' });
   }
+  const u = await get('SELECT * FROM users WHERE id = ? AND active = 1', payload.sub);
+  if (!u) return res.status(401).json({ error: 'Foydalanuvchi topilmadi' });
+  req.user = u;
+  next();
 }
 
 export const requireRole = (...roles) => (req, res, next) =>

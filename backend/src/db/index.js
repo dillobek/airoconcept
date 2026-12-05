@@ -1,43 +1,58 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import pg from 'pg';
 import { config } from '../config.js';
 
-fs.mkdirSync(path.dirname(config.dbFile), { recursive: true });
+const { Pool, types } = pg;
+types.setTypeParser(20, Number); // Monetary BIGINT values stay numeric in API responses.
 
-export const db = new DatabaseSync(config.dbFile);
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+if (!config.databaseUrl) throw new Error('DATABASE_URL is required');
+export const pool = new Pool({ connectionString: config.databaseUrl, max: 10, connectionTimeoutMillis: 5000 });
+pool.on('error', (error) => console.error('[postgres] idle client error', error));
+const transaction = new AsyncLocalStorage();
 
-const schema = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'schema.sql'), 'utf8');
-db.exec(schema);
+function placeholders(sql) {
+  let index = 0;
+  return sql.replace(/\?/g, () => `$${++index}`);
+}
 
-// node:sqlite null-prototype obyekt qaytaradi — oddiy obyektga aylantiramiz
-const plain = (r) => (r ? { ...r } : r);
+async function query(sql, params = []) {
+  return (transaction.getStore() || pool).query(placeholders(sql), params);
+}
 
-export const all = (sql, ...params) => db.prepare(sql).all(...params).map(plain);
-export const get = (sql, ...params) => plain(db.prepare(sql).get(...params));
-export const run = (sql, ...params) => {
-  const r = db.prepare(sql).run(...params);
-  return { id: Number(r.lastInsertRowid), changes: Number(r.changes) };
-};
+export async function initSchema() {
+  const schema = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'schema.sql'), 'utf8');
+  await pool.query(schema);
+}
 
-/** Bir nechta yozuvni bitta tranzaksiyada bajarish */
-export function tx(fn) {
-  db.exec('BEGIN');
+export async function all(sql, ...params) { return (await query(sql, params)).rows; }
+export async function get(sql, ...params) { return (await query(sql, params)).rows[0] || null; }
+export async function run(sql, ...params) {
+  const insert = /^\s*INSERT\s+INTO\s+(\w+)/i.exec(sql);
+  const returnsId = insert && insert[1].toLowerCase() !== 'settings' && !/\bRETURNING\b/i.test(sql);
+  const result = await query(returnsId ? `${sql} RETURNING id` : sql, params);
+  return { id: result.rows[0]?.id ?? null, changes: result.rowCount };
+}
+
+export async function tx(fn) {
+  const client = await pool.connect();
   try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
+    await client.query('BEGIN');
+    const value = await transaction.run(client, fn);
+    await client.query('COMMIT');
+    return value;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
   }
 }
 
 export const nowIso = () => new Date().toISOString();
-
-export function getSetting(key, fallback = null) {
-  const row = get('SELECT value FROM settings WHERE key = ?', key);
+export async function getSetting(key, fallback = null) {
+  const row = await get('SELECT value FROM settings WHERE key = ?', key);
   return row ? row.value : fallback;
 }
