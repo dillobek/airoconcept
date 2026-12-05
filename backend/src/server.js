@@ -5,6 +5,7 @@ import { requireAuth } from './auth.js';
 import crmRouter from './routes/crm.js';
 import erpRouter from './routes/erp.js';
 import coordRouter from './routes/coord.js';
+import usersRouter from './routes/users.js';
 import { authRouter, agentRouter, eventsRouter, publicRouter, botRouter } from './routes/misc.js';
 import { startAgent } from './agent/brain.js';
 
@@ -32,6 +33,7 @@ app.use('/api/agent', agentRouter);
 app.use('/api/crm', requireAuth, crmRouter);
 app.use('/api/erp', requireAuth, erpRouter);
 app.use('/api/coord', requireAuth, coordRouter);
+app.use('/api/users', requireAuth, usersRouter);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint topilmadi' }));
 
 // ---------- Statik: admin panel va sayt ----------

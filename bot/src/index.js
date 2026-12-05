@@ -24,9 +24,9 @@ async function call(method, path, body) {
 const bot = new Bot(TOKEN);
 const money = (n) => Math.round(n).toLocaleString('ru-RU').replace(/ /g, ' ');
 
-const menu = (role) => {
+const menu = (canApprove) => {
   const k = new Keyboard().text('📋 Vazifalarim');
-  if (role === 'owner') k.text('📊 Hisobot');
+  if (canApprove) k.text('📊 Hisobot');
   return k.resized();
 };
 
@@ -40,7 +40,7 @@ bot.on('message:contact', async (ctx) => {
   if (c.user_id !== ctx.from.id) return ctx.reply('Iltimos, o‘zingizning raqamingizni yuboring.');
   try {
     const u = await call('POST', '/link', { phone: c.phone_number, telegramId: String(ctx.from.id) });
-    await ctx.reply(`✅ ${u.name}, siz ulandingiz (${u.title || u.role}).`, { reply_markup: menu(u.role) });
+    await ctx.reply(`✅ ${u.name}, siz ulandingiz (${u.title || u.role}).`, { reply_markup: menu(u.canApprove) });
   } catch (e) {
     await ctx.reply(`❌ ${e.message}`);
   }

@@ -24,6 +24,10 @@ export const icons = {
   bell: svg('<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4"/>', 'width="18" height="18"'),
   spark: svg('<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>', 'width="18" height="18"'),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 'width="14" height="14" stroke="#fff" stroke-width="3"'),
+  team: svg('<circle cx="12" cy="7.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-6 7-6s6.2 2.4 7 6"/><path d="M19 8.5h4M21 6.5v4"/>'),
+  list: svg('<path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1.2 1.2L6.8 5M3.5 12l1.2 1.2 2.1-2.2M3.5 18l1.2 1.2 2.1-2.2"/>'),
+  key: svg('<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>', 'width="16" height="16"'),
+  edit: svg('<path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/>', 'width="16" height="16"'),
   download: svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', 'width="16" height="16"'),
 };
 

@@ -34,12 +34,15 @@ async function seed() {
     await user('sales2', 'Nigora S.', 'sales', 'Sotuv menejeri', 'NS', 'sotuv2@airoconcept.uz', '+998901000003');
     await user('acc', 'Gulchehra H.', 'accountant', 'Buxgalter', 'GH', 'hisob@airoconcept.uz', '+998901000004');
     await user('coord', 'Farhod R.', 'coordinator', 'Koordinator', 'FR', 'koordinator@airoconcept.uz', '+998901000005');
-    await user('bobur', 'Bobur', 'worker', 'Sex ustasi', 'BO', null, '+998901000011');
+    await user('bobur', 'Bobur', 'worker', 'Sex ustasi', 'BO', 'bobur', '+998901000011');
     await user('madina', 'Madina', 'worker', 'Dizayner', 'MA', null, '+998901000012');
     await user('ravshan', 'Ravshan', 'worker', 'O‘rnatuvchi usta', 'RA', null, '+998901000013');
     await user('akmal', 'Akmal', 'worker', 'O‘lchovchi', 'AK', null, '+998901000014');
     await user('sherzod', 'Sherzod', 'worker', 'Haydovchi', 'SH', null, '+998901000015');
     await user('agent', 'AI agent', 'agent', 'AI agent', 'AI', null, null);
+    // ishdan ketgan xodim — faolsizlantirilgan (kira olmaydi)
+    await user('old', 'Jahongir T.', 'sales', 'Sotuv menejeri', 'JT', 'jahongir', '+998901000020');
+    await run('UPDATE users SET active = 0 WHERE id = ?', U.old);
 
     // ---------- Lidlar ----------
     const L = {};
@@ -138,4 +141,5 @@ console.log('   ega@airoconcept.uz          — Rahbar (hamma panellar)');
 console.log('   sotuv@airoconcept.uz        — Sotuv menejeri (CRM)');
 console.log('   hisob@airoconcept.uz        — Buxgalter (ERP)');
 console.log('   koordinator@airoconcept.uz  — Koordinator');
+console.log('   bobur                       — Ishchi (Mening vazifalarim)');
 process.exit(0);

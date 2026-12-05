@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, get, run, tx, nowIso } from '../db/index.js';
-import { requireSection, requireRole } from '../auth.js';
+import { requireSection, requirePerm } from '../auth.js';
 import { emit } from '../events.js';
 import { approvePurchase, rejectPurchase } from './purchase-actions.js';
 import { orderView, cashBalances, monthStats, CATEGORY_NAMES, ORDER_STAGES } from '../domain.js';
@@ -70,12 +70,12 @@ r.patch('/orders/:id', async (req, res) => {
 });
 
 // Xarid so'rovi: faqat rahbar tasdiqlaydi (pul chiqimi)
-r.post('/purchases/:id/approve', requireRole('owner'), async (req, res) => {
+r.post('/purchases/:id/approve', requirePerm('purchases.approve'), async (req, res) => {
   if (!(await approvePurchase(Number(req.params.id), req.user, req.body?.method))) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
   res.json({ ok: true });
 });
 
-r.post('/purchases/:id/reject', requireRole('owner'), async (req, res) => {
+r.post('/purchases/:id/reject', requirePerm('purchases.approve'), async (req, res) => {
   if (!(await rejectPurchase(Number(req.params.id), req.user))) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
   res.json({ ok: true });
 });

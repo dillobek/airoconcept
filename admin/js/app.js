@@ -3,6 +3,8 @@ import { esc, icons, toast, logoutIcon } from './ui.js';
 import { renderCrm, crmMeta } from './views/crm.js';
 import { renderErp, erpMeta } from './views/erp.js';
 import { renderCoord, coordMeta } from './views/koordinator.js';
+import { renderMyTasks, myTasksMeta } from './views/my-tasks.js';
+import { renderUsers, usersMeta } from './views/users.js';
 
 const root = document.getElementById('root');
 
@@ -11,6 +13,8 @@ const ROUTES = {
   crm: { section: 'crm', render: renderCrm, meta: crmMeta, icon: icons.crm },
   erp: { section: 'erp', render: renderErp, meta: erpMeta, icon: icons.erp },
   koordinator: { section: 'coord', render: renderCoord, meta: coordMeta, icon: icons.coord },
+  vazifalarim: { section: 'tasks', render: renderMyTasks, meta: myTasksMeta, icon: icons.list },
+  xodimlar: { section: 'users', render: renderUsers, meta: usersMeta, icon: icons.team },
 };
 
 let me = null;
@@ -24,7 +28,9 @@ const DEMO = [
   ['sotuv@airoconcept.uz', 'Sotuv menejeri', 'CRM'],
   ['hisob@airoconcept.uz', 'Buxgalter', 'ERP'],
   ['koordinator@airoconcept.uz', 'Koordinator', 'Nazorat'],
+  ['bobur', 'Ishchi (Bobur)', 'Mening vazifalarim'],
 ];
+const showDemo = ['localhost', '127.0.0.1'].includes(location.hostname);
 
 function renderLogin(error = '') {
   events?.close(); events = null; me = null;
@@ -35,21 +41,21 @@ function renderLogin(error = '') {
       <h1>Tizimga kirish</h1>
       <p>CRM, ERP va Koordinator — AI agent boshqaruvida</p>
       ${error ? `<div class="login-error">${esc(error)}</div>` : ''}
-      <label class="field" for="email">Email<input id="email" name="email" type="email" required autocomplete="username" placeholder="ism@airoconcept.uz"></label>
+      <label class="field" for="login">Login, email yoki telefon<input id="login" name="login" required autocomplete="username" placeholder="ism@airoconcept.uz"></label>
       <label class="field" for="password">Parol<input id="password" name="password" type="password" required autocomplete="current-password"></label>
       <button class="btn primary" type="submit">Kirish</button>
-      <p style="font-size:12px">Demo hisoblar (parol: <b>demo1234</b>):</p>
-      <div class="demo-users">${DEMO.map(([e, r, s]) => `<button type="button" data-email="${e}"><b>${r}</b>${s}</button>`).join('')}</div>
+      ${showDemo ? `<p style="font-size:12px">Demo hisoblar (parol: <b>demo1234</b>):</p>
+      <div class="demo-users">${DEMO.map(([e, r, s]) => `<button type="button" data-email="${e}"><b>${r}</b>${s}</button>`).join('')}</div>` : ''}
     </form>
   </div>`;
   const form = document.getElementById('login-form');
-  form.querySelectorAll('[data-email]').forEach((b) => (b.onclick = () => { form.email.value = b.dataset.email; form.password.value = 'demo1234'; form.requestSubmit(); }));
+  form.querySelectorAll('[data-email]').forEach((b) => (b.onclick = () => { form.login.value = b.dataset.email; form.password.value = 'demo1234'; form.requestSubmit(); }));
   form.onsubmit = async (e) => {
     e.preventDefault();
     const btn = form.querySelector('[type=submit]');
     btn.disabled = true;
     try {
-      const r = await api.post('/auth/login', { email: form.email.value, password: form.password.value });
+      const r = await api.post('/auth/login', { login: form.login.value, password: form.password.value });
       token.set(r.token);
       me = r.user;
       startApp();
@@ -61,7 +67,7 @@ function renderLogin(error = '') {
 
 // ---------------- Ilova qobig'i ----------------
 function allowedRoutes() {
-  return Object.entries(ROUTES).filter(([, r]) => me.sections.includes(r.section));
+  return Object.entries(ROUTES).filter(([, r]) => me.permissions.includes(r.section));
 }
 
 function currentKey() {
@@ -91,7 +97,7 @@ async function renderRoute() {
   rendering = true;
   try {
     const key = currentKey();
-    if (!key) { root.innerHTML = '<div class="login"><div class="login-card"><h1>Panel yo‘q</h1><p>Sizning rolingiz uchun panel ochilmagan.</p></div></div>'; return; }
+    if (!key) { root.innerHTML = '<div class="login"><div class="login-card"><h1>Panel yo‘q</h1><p>Sizga hali hech qaysi bo‘limga ruxsat berilmagan. Rahbarga murojaat qiling.</p><button class="btn" id="logout">Chiqish</button></div></div>'; return; }
     if (location.hash !== `#/${key}`) history.replaceState(null, '', `#/${key}`);
     const r = ROUTES[key];
     document.getElementById('main-nav').innerHTML = allowedRoutes().map(([k, v]) =>
@@ -146,6 +152,14 @@ function startApp() {
     if (ev.message && ev.by !== me?.name) toast(ev.message);
     clearTimeout(t);
     t = setTimeout(renderRoute, 250); // bir nechta hodisani bittaga yig'amiz
+  }, async (ev) => {
+    // rahbar mening ruxsatlarimni o'zgartirdi yoki faolsizlantirdi
+    if (ev.userId !== me?.id) return;
+    try {
+      me = await api.get('/auth/me');
+      toast('Ruxsatlaringiz yangilandi');
+      renderShell(); renderRoute();
+    } catch { /* 401 -> login oynasi */ }
   });
 }
 

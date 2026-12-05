@@ -54,7 +54,7 @@ export async function renderCoord(root, ctx) {
             <p>${esc(t.text)}</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn brand sm" data-tip="${t.id}">${esc(t.action_label)}</button><button class="btn ghost-dark sm" data-later="${t.id}">Keyinroq</button></div>
           </div>`).join('')}
-        ${d.summary.purchasesPending && ctx.me.sections.includes('erp') ? '<a class="btn ghost-dark sm" href="#/erp" style="align-self:flex-start">ERP’ga o‘tish</a>' : ''}
+        ${d.summary.purchasesPending && ctx.me.permissions.includes('erp') ? '<a class="btn ghost-dark sm" href="#/erp" style="align-self:flex-start">ERP’ga o‘tish</a>' : ''}
       </section>
 
       <section class="card">

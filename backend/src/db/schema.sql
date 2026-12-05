@@ -11,7 +11,11 @@ CREATE TABLE IF NOT EXISTS users (
   title         TEXT,
   initials      TEXT,
   telegram_id   TEXT UNIQUE,
+  permissions   TEXT,                   -- JSON: ["crm","tasks",...]; bo'sh bo'lsa rol bo'yicha standart
   active        INTEGER NOT NULL DEFAULT 1,
+  token_version INTEGER NOT NULL DEFAULT 0,
+  last_login_at TEXT,
+  created_by    INTEGER,
   created_at    TEXT NOT NULL DEFAULT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 );
 
@@ -133,3 +137,9 @@ CREATE INDEX IF NOT EXISTS idx_leads_stage ON leads(stage);
 CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date);
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_at);
 CREATE INDEX IF NOT EXISTS idx_sugg_status ON suggestions(status, scope);
+
+-- Migratsiya: mavjud bazaga xodimlar boshqaruvi ustunlari
+ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_by INTEGER;

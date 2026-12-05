@@ -1,7 +1,7 @@
 // Auth, agent tavsiyalari, sayt formasi, Telegram bot uchun endpointlar
 import { Router } from 'express';
 import { all, get, run, nowIso } from '../db/index.js';
-import { login, requireAuth, requireBot, publicUser, ACCESS } from '../auth.js';
+import { login, requireAuth, requireBot, publicUser, hasPerm, SCOPES } from '../auth.js';
 import { emit, sseHandler } from '../events.js';
 import { execute, dismiss, summary } from '../agent/brain.js';
 import { SOURCES, taskView, mln } from '../domain.js';
@@ -10,8 +10,8 @@ import { approvePurchase, rejectPurchase } from './purchase-actions.js';
 // ---------- Auth ----------
 export const authRouter = Router();
 authRouter.post('/login', async (req, res) => {
-  const r = await login(req.body?.email, req.body?.password);
-  if (!r) return res.status(401).json({ error: 'Email yoki parol noto‘g‘ri' });
+  const r = await login(req.body?.login ?? req.body?.email, req.body?.password);
+  if (r.error) return res.status(401).json({ error: r.error });
   emit('auth.login', { actor: r.user, entity: 'user', entityId: r.user.id, scope: 'none' });
   res.json(r);
 });
@@ -21,7 +21,7 @@ authRouter.get('/me', requireAuth, async (req, res) => res.json(publicUser(req.u
 export const agentRouter = Router();
 agentRouter.use(requireAuth);
 agentRouter.get('/suggestions', async (req, res) => {
-  const scopes = Object.keys(ACCESS).filter((s) => ACCESS[s].includes(req.user.role));
+  const scopes = SCOPES.filter((s) => hasPerm(req.user, s));
   const scope = req.query.scope && scopes.includes(req.query.scope) ? [req.query.scope] : scopes;
   if (!scope.length) return res.json([]);
   res.json((await all(`SELECT id, scope, kind, tone, text, action_label, created_at FROM suggestions WHERE status = 'pending' AND scope IN (${scope.map(() => '?').join(',')}) ORDER BY id`, ...scope)));
@@ -36,7 +36,7 @@ agentRouter.get('/status', async (req, res) => {
   res.json({ actionsToday: Number(actionsToday), pending: Number(pending), purchasesPending: Number(purchases) });
 });
 agentRouter.get('/audit', async (req, res) => {
-  if (req.user.role !== 'owner') return res.status(403).json({ error: 'Faqat rahbar uchun' });
+  if (!hasPerm(req.user, 'users')) return res.status(403).json({ error: 'Faqat rahbar uchun' });
   res.json((await all('SELECT * FROM audit_log ORDER BY id DESC LIMIT 100')));
 });
 
@@ -76,7 +76,7 @@ botRouter.post('/link', async (req, res) => {
   if (!u) return res.status(404).json({ error: 'Bu raqam tizimda topilmadi. Rahbarga murojaat qiling.' });
   (await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ?', String(req.body.telegramId)));
   (await run('UPDATE users SET telegram_id = ? WHERE id = ?', String(req.body.telegramId), u.id));
-  res.json({ id: u.id, name: u.name, role: u.role, title: u.title });
+  res.json({ id: u.id, name: u.name, role: u.role, title: u.title, canApprove: hasPerm(u, 'purchases.approve') });
 });
 
 const byTg = async (req, res) => {
@@ -104,7 +104,7 @@ botRouter.post('/:tg/tasks/:id/done', async (req, res) => {
 // Rahbar uchun: kunlik hisobot va tasdiq kutayotgan xaridlar
 botRouter.get('/:tg/owner', async (req, res) => {
   const u = (await byTg(req, res)); if (!u) return;
-  if (u.role !== 'owner') return res.status(403).json({ error: 'Faqat rahbar uchun' });
+  if (!hasPerm(u, 'purchases.approve')) return res.status(403).json({ error: 'Faqat rahbar uchun' });
   const day = new Date(); day.setHours(0, 0, 0, 0);
   const income = Number((await get(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE date >= ? AND amount > 0 AND category = 'sotuv'`, day.toISOString())).s);
   const expense = -Number((await get(`SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE date >= ? AND amount < 0`, day.toISOString())).s);
@@ -117,7 +117,7 @@ botRouter.get('/:tg/owner', async (req, res) => {
 
 botRouter.post('/:tg/purchases/:id/:decision', async (req, res) => {
   const u = (await byTg(req, res)); if (!u) return;
-  if (u.role !== 'owner') return res.status(403).json({ error: 'Faqat rahbar tasdiqlaydi' });
+  if (!hasPerm(u, 'purchases.approve')) return res.status(403).json({ error: 'Xaridni tasdiqlashga ruxsatingiz yo‘q' });
   const ok = req.params.decision === 'approve' ? (await approvePurchase(Number(req.params.id), u)) : (await rejectPurchase(Number(req.params.id), u));
   if (!ok) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
   res.json({ ok: true });

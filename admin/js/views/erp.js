@@ -8,7 +8,7 @@ const fmtDate = (iso) => new Date(iso).toLocaleDateString('ru-RU', { day: '2-dig
 export async function renderErp(root, ctx) {
   const [d, tips] = await Promise.all([api.get('/erp/overview'), api.get('/agent/suggestions?scope=erp')]);
   const { cash, month, debt } = d;
-  const isOwner = ctx.me.role === 'owner';
+  const isOwner = ctx.me.permissions.includes('purchases.approve');
   const topCats = month.byCat.slice(0, 2).map((c) => `${d.categories[c.category] || c.category} ${pct(c.s, month.expense)}%`).join(' · ');
   const pending = d.purchases.filter((p) => p.status === 'pending');
   const recent = d.purchases.filter((p) => p.status !== 'pending').slice(0, 1);
@@ -72,7 +72,7 @@ export async function renderErp(root, ctx) {
             <div class="sum-row"><span>Summa</span><b>${money(p.sum)} so‘m</b></div>
             ${isOwner
               ? `<div style="display:flex;gap:8px"><button class="btn primary block" data-approve="${p.id}">Tasdiqlash</button><button class="btn block" data-reject="${p.id}">Rad etish</button></div>`
-              : '<div class="result no">Pul chiqimi — faqat rahbar tasdiqlaydi.</div>'}
+              : '<div class="result no">Pul chiqimini tasdiqlash huquqi rahbarda.</div>'}
           </div>`).join('')}
         ${!pending.length && recent.length ? `<div class="result ${recent[0].status === 'approved' ? 'ok' : 'no'}">${esc(recent[0].title)}: ${recent[0].status === 'approved' ? 'tasdiqlangan' : 'rad etilgan'}${recent[0].decided_by_name ? ` (${esc(recent[0].decided_by_name)})` : ''}.</div>` : ''}
         ${!pending.length && !recent.length ? '<p class="muted" style="margin:0;font-size:13px">Agent omborni kuzatmoqda.</p>' : ''}

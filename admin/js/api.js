@@ -49,9 +49,10 @@ export const api = {
   },
 
   /** Real vaqt hodisalari (SSE) */
-  events(onChange) {
+  events(onChange, onAccount) {
     const es = new EventSource(`${API}/events?token=${encodeURIComponent(token.get() || '')}`);
     es.addEventListener('change', (e) => { try { onChange(JSON.parse(e.data)); } catch { /* */ } });
+    es.addEventListener('account', (e) => { try { onAccount?.(JSON.parse(e.data)); } catch { /* */ } });
     return es;
   },
 };

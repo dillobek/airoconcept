@@ -5,7 +5,7 @@
 import { all, get, run, tx, nowIso } from '../db/index.js';
 import { bus, broadcast, emit } from '../events.js';
 import { waitingDays, orderView, taskView, nextOrderNumber, agentUser, mln, startOfToday, LEAD_STAGES } from '../domain.js';
-import { ACCESS } from '../auth.js';
+import { hasPerm } from '../auth.js';
 
 const HOUR = 3_600_000;
 
@@ -140,7 +140,7 @@ export async function execute(id, user) {
   const s = (await get('SELECT * FROM suggestions WHERE id = ?', id));
   if (!s) throw httpError(404, 'Tavsiya topilmadi');
   if (s.status !== 'pending') throw httpError(409, 'Bu tavsiya allaqachon hal qilingan');
-  if (!ACCESS[s.scope].includes(user.role)) throw httpError(403, 'Bu tavsiyani bajarishga ruxsatingiz yo‘q');
+  if (!hasPerm(user, s.scope)) throw httpError(403, 'Bu tavsiyani bajarishga ruxsatingiz yo‘q');
   const p = JSON.parse(s.payload || '{}');
   const agent = (await agentUser());
   let message = 'Bajarildi';

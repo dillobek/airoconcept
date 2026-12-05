@@ -36,6 +36,10 @@ Keyin brauzerda:
 | sotuv@airoconcept.uz | Sotuv menejeri | CRM |
 | hisob@airoconcept.uz | Buxgalter | ERP (xaridni faqat rahbar tasdiqlaydi) |
 | koordinator@airoconcept.uz | Koordinator | Koordinator |
+| bobur | Ishchi | Mening vazifalarim |
+| jahongir | Sotuv (faolsizlantirilgan) | Kira olmaydi — faolsizlantirishni sinash uchun |
+
+Kirishda login, email yoki telefon raqami ishlatiladi.
 
 `npm run seed` faqat bo'sh bazada ishlaydi; mavjud ma'lumotlarni o'chirmaydi.
 
@@ -48,6 +52,17 @@ Keyin brauzerda:
 3. Backend ishlab turgan holda alohida oynada: `npm run bot`
 4. Botda /start → telefon raqamini yuboring. Demo raqamlar: rahbar `+998901000001`, Bobur (sex) `+998901000011`, Akmal (o'lchovchi) `+998901000014`.
 
+## Xodimlar va ruxsatlar
+
+Rahbar **Xodimlar** bo'limida:
+
+- yangi xodim qo'shadi: ism, lavozim, rol, telefon, login va parol (parolni tizim o'zi yaratib beradi, nusxa olish tugmasi bor);
+- har bir xodimga alohida ruxsat beradi: CRM, ERP, Koordinator, Mening vazifalarim, Xarid tasdig'i, Xodimlar boshqaruvi (rol tanlanganda standart ruxsatlar taklif qilinadi);
+- parolni almashtiradi yoki logini yo'q ishchiga login-parol beradi;
+- xodimni **faolsizlantiradi / faollashtiradi**. Faolsizlantirilgan xodim kira olmaydi, ochiq sessiyalari darhol yopiladi, Telegram bot ham ishlamaydi. Ma'lumotlari, vazifalari va tarixi saqlanib qoladi.
+
+Himoya: rahbar o'zini faolsizlantira olmaydi, tizimda kamida bitta faol rahbar qoladi, parol almashtirilsa eski sessiyalar bekor bo'ladi, har bir o'zgarish audit log'ga yoziladi. Mavjud bazaga kerakli ustunlar server ishga tushganda avtomatik qo'shiladi (`schema.sql` oxiridagi migratsiya).
+
 ## Tuzilishi
 
 ```
@@ -59,9 +74,9 @@ airoconcept/
 │  ├─ src/domain.js            Biznes qoidalari (kechikish, qarz, kassa, oy natijasi)
 │  ├─ src/events.js            Hodisalar, audit log, real vaqt (SSE)
 │  ├─ src/agent/brain.js       AI agent: kuzatish → tavsiya → bajarish
-│  ├─ src/routes/              crm.js, erp.js, coord.js, misc.js (auth, agent, sayt, bot)
+│  ├─ src/routes/              crm.js, erp.js, coord.js, users.js, misc.js (auth, agent, sayt, bot)
 │  └─ src/db/                  PostgreSQL sxemasi, ulanish va demo ma'lumotlar
-├─ admin/                      Boshqaruv paneli (login + 3 panel)
+├─ admin/                      Boshqaruv paneli: CRM, ERP, Koordinator, Mening vazifalarim, Xodimlar
 ├─ frontend/                   Mijozlar uchun sayt va lid formasi
 └─ bot/                        Telegram bot
 ```
@@ -99,6 +114,11 @@ GET   /api/erp/export/orders.csv           Excel uchun eksport
 GET   /api/coord/overview                  bosqichlar, vazifalar, yuklama, agent xulosasi
 POST  /api/coord/tasks                     vazifa berish
 PATCH /api/coord/tasks/:id                 {done: true}
+GET   /api/coord/my-tasks                  xodimning o'z vazifalari
+GET   /api/users                           xodimlar ro'yxati, rollar, ruxsatlar
+POST  /api/users                           xodim yaratish {name, title, role, phone, login, password, permissions}
+PATCH /api/users/:id                       tahrirlash, ruxsatlar, {active: false|true}
+POST  /api/users/:id/password              parol berish / almashtirish
 GET   /api/agent/suggestions               agent tavsiyalari
 POST  /api/agent/suggestions/:id/execute   tavsiyani bajarish
 POST  /api/public/leads                    saytdan lid (ochiq)

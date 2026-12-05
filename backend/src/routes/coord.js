@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, get, run, nowIso } from '../db/index.js';
-import { requireSection } from '../auth.js';
+import { requireSection, hasPerm } from '../auth.js';
 import { emit } from '../events.js';
 import { ORDER_STAGES, taskView, startOfToday } from '../domain.js';
 import { summary } from '../agent/brain.js';
@@ -42,7 +42,7 @@ r.get('/overview', requireSection('coord'), async (req, res) => {
 
 // Vazifa berish: rahbar va koordinator (sotuv menejeri ham o'ziga/xodimga bera oladi)
 r.post('/tasks', async (req, res) => {
-  if (!['owner', 'coordinator', 'sales'].includes(req.user.role)) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+  if (!hasPerm(req.user, 'coord') && !hasPerm(req.user, 'crm')) return res.status(403).json({ error: 'Ruxsat yo‘q' });
   const b = req.body || {};
   if (!b.title?.trim()) return res.status(400).json({ error: 'Vazifa matni majburiy' });
   const assignee = (await get('SELECT id, name FROM users WHERE id = ? AND active = 1', b.assigneeId));
@@ -58,7 +58,7 @@ r.patch('/tasks/:id', async (req, res) => {
   const t = (await get('SELECT * FROM tasks WHERE id = ?', req.params.id));
   if (!t) return res.status(404).json({ error: 'Vazifa topilmadi' });
   const isOwnTask = t.assignee_id === req.user.id;
-  if (!['owner', 'coordinator'].includes(req.user.role) && !isOwnTask) return res.status(403).json({ error: 'Ruxsat yo‘q' });
+  if (!hasPerm(req.user, 'coord') && !isOwnTask) return res.status(403).json({ error: 'Ruxsat yo‘q' });
   const done = req.body?.done ? 1 : 0;
   (await run('UPDATE tasks SET done = ?, done_at = ? WHERE id = ?', done, done ? nowIso() : null, t.id));
   emit(done ? 'task.done' : 'task.reopened', { actor: req.user, entity: 'task', entityId: t.id, details: t.title, scope: 'coord' });
@@ -67,10 +67,18 @@ r.patch('/tasks/:id', async (req, res) => {
 
 // Vazifa berish oynasi uchun: xodimlar va ochiq buyurtmalar
 r.get('/options', async (req, res) => {
+  if (!hasPerm(req.user, 'coord') && !hasPerm(req.user, 'crm')) return res.status(403).json({ error: 'Ruxsat yo‘q' });
   res.json({
     users: (await all(`SELECT id, name, title, role FROM users WHERE active = 1 AND role != 'agent' ORDER BY CASE role WHEN 'worker' THEN 0 ELSE 1 END, name`)),
     orders: (await all(`SELECT id, number, client_name FROM orders WHERE stage != 'closed' ORDER BY id DESC`)),
   });
+});
+
+// Mening vazifalarim: har bir xodim o'z vazifalarini ko'radi
+r.get('/my-tasks', requireSection('tasks'), async (req, res) => {
+  const today = startOfToday().toISOString();
+  const tasks = (await all(`${TASK_SQL} WHERE t.assignee_id = ? AND (t.done = 0 OR t.done_at >= ?) ORDER BY t.done, t.due_at`, req.user.id, today)).map(taskView);
+  res.json({ tasks });
 });
 
 export default r;

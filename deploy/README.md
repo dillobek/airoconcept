@@ -7,3 +7,5 @@
 The Telegram bot needs a BotFather token and is not started by the web service.
 
 The live virtual host is `/etc/nginx/sites-available/sir.airoconcept.uz`; Certbot manages its HTTPS certificate and renewal. DNS for `sir.airoconcept.uz` points to the server before certificate issuance.
+
+Employees use `https://my.airoconcept.uz/`, which redirects to the admin login. Its Nginx virtual host is in `my.airoconcept.uz.nginx` and uses the existing `airoconcept.uz` certificate covering the `my` subdomain.
