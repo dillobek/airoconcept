@@ -1,0 +1,55 @@
+import express from 'express';
+import { config } from './config.js';
+import { get } from './db/index.js';
+import { requireAuth } from './auth.js';
+import crmRouter from './routes/crm.js';
+import erpRouter from './routes/erp.js';
+import coordRouter from './routes/coord.js';
+import { authRouter, agentRouter, eventsRouter, publicRouter, botRouter } from './routes/misc.js';
+import { startAgent } from './agent/brain.js';
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '200kb' }));
+
+// Oddiy xavfsizlik sarlavhalari
+app.use((req, res, next) => {
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' });
+  next();
+});
+
+// ---------- API ----------
+app.get('/api/health', (req, res) => res.json({ ok: true, time: new Date().toISOString() }));
+app.use('/api/auth', authRouter);
+app.use('/api/public', publicRouter);
+app.use('/api/bot', botRouter);
+app.use('/api/events', eventsRouter);
+app.use('/api/agent', agentRouter);
+app.use('/api/crm', requireAuth, crmRouter);
+app.use('/api/erp', requireAuth, erpRouter);
+app.use('/api/coord', requireAuth, coordRouter);
+app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint topilmadi' }));
+
+// ---------- Statik: admin panel va sayt ----------
+app.use('/admin', express.static(config.adminDir, { extensions: ['html'] }));
+app.use('/', express.static(config.frontendDir, { extensions: ['html'] }));
+
+// ---------- Xatolar ----------
+app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  const status = err.status || 500;
+  if (status >= 500) console.error(err);
+  res.status(status).json({ error: status >= 500 ? 'Serverda xatolik' : err.message });
+});
+
+// Baza bo'sh bo'lsa, ogohlantiramiz
+if (!get('SELECT id FROM users LIMIT 1')) {
+  console.warn('⚠ Bazada foydalanuvchi yo‘q. Avval demo ma’lumotlarni yuklang:  npm run seed');
+}
+
+app.listen(config.port, config.host, () => {
+  console.log(`✔ Airoconcept API:   http://localhost:${config.port}/api/health`);
+  console.log(`✔ Admin panel:       http://localhost:${config.port}/admin`);
+  console.log(`✔ Sayt (lid formasi): http://localhost:${config.port}/`);
+  startAgent(config.agentIntervalSec);
+});

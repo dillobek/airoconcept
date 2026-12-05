@@ -1,0 +1,231 @@
+// AI agent: tizimni kuzatadi -> tavsiya/so'rov yaratadi -> tasdiqlansa bajaradi.
+// Hozir qoidalar asosida ishlaydi (internetsiz, bepul). Keyin LLM (Claude/GPT) ulansa,
+// matnlarni yozish va qaror qabul qilish shu yerga qo'shiladi — harakatlar baribir
+// shu execute() orqali, rollar va audit bilan cheklangan holda bajariladi.
+import { all, get, run, tx, nowIso } from '../db/index.js';
+import { bus, broadcast, emit } from '../events.js';
+import { waitingDays, orderView, taskView, nextOrderNumber, agentUser, mln, startOfToday, LEAD_STAGES } from '../domain.js';
+import { ACCESS } from '../auth.js';
+
+const HOUR = 3_600_000;
+
+function exists(dedupKey) {
+  return get(
+    `SELECT id FROM suggestions WHERE dedup_key = ? AND (
+       status = 'pending'
+       OR (status = 'dismissed' AND resolved_at > ?)
+       OR (status = 'done' AND resolved_at > ?))`,
+    dedupKey, new Date(Date.now() - 24 * HOUR).toISOString(), new Date(Date.now() - 72 * HOUR).toISOString(),
+  );
+}
+
+function suggest(s) {
+  if (exists(s.dedup_key)) return false;
+  run(
+    `INSERT INTO suggestions (scope, kind, tone, text, action_label, action_type, payload, dedup_key) VALUES (?,?,?,?,?,?,?,?)`,
+    s.scope, s.kind, s.tone, s.text, s.action_label, s.action_type, JSON.stringify(s.payload || {}), s.dedup_key,
+  );
+  return true;
+}
+
+const workerByTitle = (word) => get(`SELECT * FROM users WHERE role = 'worker' AND active = 1 AND title LIKE ? LIMIT 1`, `%${word}%`);
+const at = (dayOffset, h, m = 0) => { const d = startOfToday(); d.setDate(d.getDate() + dayOffset); d.setHours(h, m, 0, 0); return d.toISOString(); };
+
+/** Sharti endi to'g'ri bo'lmagan tavsiyalarni yopish (masalan, vazifa allaqachon bajarilgan) */
+function cleanup() {
+  let n = 0;
+  for (const s of all(`SELECT * FROM suggestions WHERE status = 'pending'`)) {
+    const p = JSON.parse(s.payload || '{}');
+    let valid = true;
+    if (s.action_type === 'reply_lead') {
+      const l = get('SELECT * FROM leads WHERE id = ?', p.leadId);
+      valid = !!l && waitingDays(l) >= 1;
+    } else if (s.action_type === 'book_measure') {
+      valid = !!get(`SELECT id FROM leads WHERE id = ? AND stage = 'contacted'`, p.leadId);
+    } else if (s.action_type === 'create_order') {
+      valid = !!get(`SELECT id FROM leads WHERE id = ? AND stage = 'contract'`, p.leadId) && !get('SELECT id FROM orders WHERE lead_id = ?', p.leadId);
+    } else if (s.action_type === 'remind_debt') {
+      const o = get('SELECT * FROM orders WHERE id = ?', p.orderId);
+      valid = !!o && orderView(o).overdue && !get(`SELECT id FROM tasks WHERE order_id = ? AND done = 0 AND title LIKE 'Qoldiq%'`, o.id);
+    } else if (s.action_type === 'nudge_task') {
+      valid = !!get('SELECT id FROM tasks WHERE id = ? AND done = 0 AND due_at < ?', p.taskId, startOfToday().toISOString());
+    }
+    if (!valid) { run(`UPDATE suggestions SET status = 'done', resolved_at = ? WHERE id = ?`, nowIso(), s.id); n++; }
+  }
+  return n;
+}
+
+/** Tizimni ko'zdan kechirish: yangi tavsiyalar va xarid so'rovlari */
+export function scan() {
+  const agent = agentUser();
+  const cleaned = cleanup();
+  let created = 0;
+
+  // 1) Javobsiz qolgan lidlar
+  for (const l of all(`SELECT * FROM leads WHERE stage IN ('new','contacted')`)) {
+    const d = waitingDays(l);
+    if (d >= 1 && suggest({
+      scope: 'crm', kind: 'JAVOB KUTILMOQDA', tone: 'red',
+      text: `${l.name} ${d} kundan beri javob olmadi. «${l.item}» bo‘yicha javob qoralamasi tayyor.`,
+      action_label: 'Yuborish', action_type: 'reply_lead', payload: { leadId: l.id }, dedup_key: `reply:${l.id}:${l.last_contact_at || l.created_at}`,
+    })) created++;
+  }
+
+  // 2) Issiq lid -> o'lchovga yozish
+  for (const l of all(`SELECT * FROM leads WHERE stage = 'contacted' AND temp = 'hot'`)) {
+    if (suggest({
+      scope: 'crm', kind: 'ISSIQ LID', tone: 'orange',
+      text: `${l.name} — issiq lid («${l.item}»). Ertaga o‘lchovga yozib qo‘yishni tavsiya qilaman.`,
+      action_label: 'O‘lchovga yozish', action_type: 'book_measure', payload: { leadId: l.id }, dedup_key: `measure:${l.id}`,
+    })) created++;
+  }
+
+  // 3) Shartnoma bosqichidagi, lekin buyurtmasi ochilmagan lidlar
+  for (const l of all(`SELECT l.* FROM leads l LEFT JOIN orders o ON o.lead_id = l.id WHERE l.stage = 'contract' AND o.id IS NULL`)) {
+    if (suggest({
+      scope: 'crm', kind: 'SHARTNOMA', tone: 'green',
+      text: `${l.name} bilan shartnoma tuzildi (${mln(l.sum)} so‘m). ERP’da buyurtma ochib, loyiha vazifasini dizaynerga beraymi?`,
+      action_label: 'Buyurtma ochish', action_type: 'create_order', payload: { leadId: l.id }, dedup_key: `order:${l.id}`,
+    })) created++;
+  }
+
+  // 4) Omborda kam qolgan material -> xarid so'rovi (egasining tasdig'iga)
+  for (const s of all(`SELECT * FROM stock_items WHERE qty < min_qty`)) {
+    const pending = get(`SELECT id FROM purchase_requests WHERE stock_item_id = ? AND status = 'pending'`, s.id);
+    if (pending) continue;
+    const qty = s.max_qty - s.qty;
+    const sum = qty * s.unit_price;
+    const r = run(
+      `INSERT INTO purchase_requests (stock_item_id, title, text, supplier, qty, sum, created_by) VALUES (?,?,?,?,?,?,?)`,
+      s.id, `${s.name} — xarid so‘rovi`,
+      `Qoldiq ${s.qty} ${s.unit}, minimal ${s.min_qty} ${s.unit}. ${s.supplier ? `«${s.supplier}»dan ` : ''}${qty} ${s.unit} olish taklif qilinadi.`,
+      s.supplier, qty, sum, agent.id,
+    );
+    emit('purchase.requested', { actor: agent, entity: 'purchase', entityId: r.id, details: `${s.name}: ${qty} ${s.unit}`, scope: 'erp' });
+    created++;
+  }
+
+  // 5) Muddati o'tgan qarzlar
+  for (const o of all(`SELECT * FROM orders WHERE paid < total`).map(orderView).filter((o) => o.overdue)) {
+    const hasTask = get(`SELECT id FROM tasks WHERE order_id = ? AND done = 0 AND title LIKE 'Qoldiq%'`, o.id);
+    if (!hasTask && suggest({
+      scope: 'erp', kind: 'QARZDORLIK', tone: 'red',
+      text: `${o.number} ${o.client_name}: ${mln(o.rest)} so‘m qoldiq to‘lov muddati o‘tgan. Sotuv menejeriga eslatish vazifasini ochaymi?`,
+      action_label: 'Vazifa ochish', action_type: 'remind_debt', payload: { orderId: o.id }, dedup_key: `debt:${o.id}`,
+    })) created++;
+  }
+
+  // 6) Kechikayotgan vazifalar
+  for (const t of all(`SELECT t.*, u.name AS assignee_name FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id WHERE t.done = 0 AND t.due_at < ?`, startOfToday().toISOString())) {
+    if (suggest({
+      scope: 'coord', kind: 'KECHIKISH', tone: 'red',
+      text: `«${t.title}» (${t.assignee_name || 'mas’ul yo‘q'}) kechikmoqda. Xodimga Telegram orqali eslatma yuborib, muddatni ertaga 12:00 ga ko‘chiraymi?`,
+      action_label: 'Eslatish', action_type: 'nudge_task', payload: { taskId: t.id }, dedup_key: `late:${t.id}`,
+    })) created++;
+  }
+
+  if (created || cleaned) broadcast('change', { type: 'agent.scan', scope: 'all', message: null });
+  return created;
+}
+
+/** Tavsiyani bajarish (foydalanuvchi tasdiqlagandan keyin) */
+export function execute(id, user) {
+  const s = get('SELECT * FROM suggestions WHERE id = ?', id);
+  if (!s) throw httpError(404, 'Tavsiya topilmadi');
+  if (s.status !== 'pending') throw httpError(409, 'Bu tavsiya allaqachon hal qilingan');
+  if (!ACCESS[s.scope].includes(user.role)) throw httpError(403, 'Bu tavsiyani bajarishga ruxsatingiz yo‘q');
+  const p = JSON.parse(s.payload || '{}');
+  const agent = agentUser();
+  let message = 'Bajarildi';
+
+  tx(() => {
+    switch (s.action_type) {
+      case 'reply_lead': {
+        const l = get('SELECT * FROM leads WHERE id = ?', p.leadId);
+        if (!l) break;
+        run(`UPDATE leads SET last_contact_at = ?, stage = CASE WHEN stage = 'new' THEN 'contacted' ELSE stage END, updated_at = ? WHERE id = ?`, nowIso(), nowIso(), l.id);
+        message = `${l.name}ga javob yuborildi (${l.source})`;
+        break;
+      }
+      case 'book_measure': {
+        const l = get('SELECT * FROM leads WHERE id = ?', p.leadId);
+        if (!l) break;
+        run(`UPDATE leads SET stage = 'measure', last_contact_at = ?, updated_at = ? WHERE id = ?`, nowIso(), nowIso(), l.id);
+        const m = workerByTitle('O‘lchov') || workerByTitle('lchov');
+        run(`INSERT INTO tasks (title, assignee_id, due_at, hours, created_by) VALUES (?,?,?,?,?)`, `O‘lchov olish — ${l.name} (${l.item})`, m?.id ?? null, at(1, 10), 2, agent.id);
+        message = `${l.name} «O‘lchov» bosqichiga o‘tdi, ${m?.name || 'o‘lchovchi'}ga ertaga 10:00 ga vazifa berildi`;
+        break;
+      }
+      case 'create_order': {
+        const l = get('SELECT * FROM leads WHERE id = ?', p.leadId);
+        if (!l) break;
+        const number = nextOrderNumber();
+        const due = new Date(Date.now() + 30 * 24 * HOUR).toISOString();
+        const r = run(`INSERT INTO orders (number, lead_id, client_name, client_phone, item, stage, total, paid, due_date) VALUES (?,?,?,?,?,'design',?,0,?)`,
+          number, l.id, l.name, l.phone, l.item, l.sum, due);
+        const d = workerByTitle('Dizayner');
+        run(`INSERT INTO tasks (title, order_id, assignee_id, due_at, hours, created_by) VALUES (?,?,?,?,?,?)`, `3D loyiha tayyorlash`, r.id, d?.id ?? null, at(2, 12), 4, agent.id);
+        message = `${number} buyurtma ochildi, loyiha ${d?.name || 'dizayner'}ga topshirildi`;
+        break;
+      }
+      case 'remind_debt': {
+        const o = get('SELECT * FROM orders WHERE id = ?', p.orderId);
+        if (!o) break;
+        const lead = o.lead_id ? get('SELECT manager_id FROM leads WHERE id = ?', o.lead_id) : null;
+        const mgr = lead?.manager_id || get(`SELECT id FROM users WHERE role = 'sales' LIMIT 1`)?.id;
+        run(`INSERT INTO tasks (title, order_id, assignee_id, due_at, hours, created_by) VALUES (?,?,?,?,?,?)`, `Qoldiq to‘lovni eslatish`, o.id, mgr, at(0, 18), 1, agent.id);
+        message = `${o.number} bo‘yicha qarz eslatish vazifasi ochildi`;
+        break;
+      }
+      case 'nudge_task': {
+        const t = get('SELECT * FROM tasks WHERE id = ?', p.taskId);
+        if (!t) break;
+        run('UPDATE tasks SET due_at = ? WHERE id = ?', at(1, 12), t.id);
+        message = 'Xodimga eslatma yuborildi, muddat ertaga 12:00 ga ko‘chirildi';
+        break;
+      }
+      default: throw httpError(400, 'Noma’lum harakat');
+    }
+    run(`UPDATE suggestions SET status = 'done', resolved_by = ?, resolved_at = ? WHERE id = ?`, user.id, nowIso(), s.id);
+  });
+
+  emit('agent.executed', { actor: user, entity: 'suggestion', entityId: s.id, details: `${s.action_type}: ${message}`, scope: 'all', message });
+  return { message };
+}
+
+export function dismiss(id, user) {
+  const s = get('SELECT * FROM suggestions WHERE id = ?', id);
+  if (!s || s.status !== 'pending') throw httpError(404, 'Tavsiya topilmadi');
+  run(`UPDATE suggestions SET status = 'dismissed', resolved_by = ?, resolved_at = ? WHERE id = ?`, user.id, nowIso(), id);
+  emit('agent.dismissed', { actor: user, entity: 'suggestion', entityId: id, scope: s.scope });
+}
+
+/** Koordinator uchun qisqa xulosa (agent "ovozi") */
+export function summary() {
+  const tasks = all(`SELECT t.*, u.name AS assignee_name, o.number, o.client_name FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id LEFT JOIN orders o ON o.id = t.order_id WHERE t.done = 0`).map(taskView);
+  const late = tasks.filter((t) => t.status === 'late');
+  const today = tasks.filter((t) => t.status === 'today');
+  const purchases = all(`SELECT * FROM purchase_requests WHERE status = 'pending'`);
+  const parts = [];
+  if (late.length) {
+    const t = late[0];
+    parts.push(`${late.length} ta vazifa kechikmoqda${t ? `, eng muhimi: «${t.title}»${t.number ? ` (${t.number} ${t.client_name})` : ''} — ${t.assignee_name || 'mas’ul yo‘q'}` : ''}.`);
+  } else parts.push('Kechikayotgan vazifa yo‘q.');
+  if (purchases.length) parts.push(`${purchases.length} ta xarid so‘rovi ERP’da tasdig‘ingizni kutmoqda (${purchases.map((p) => p.title.split(' — ')[0]).join(', ')}).`);
+  parts.push(`Bugun yana ${today.length} ta vazifa bajarilishi kerak.`);
+  return { text: parts.join(' '), purchasesPending: purchases.length };
+}
+
+export function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
+
+/** Agentni ishga tushirish: davriy + har hodisadan keyin */
+export function startAgent(intervalSec) {
+  let timer = null;
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(() => { try { scan(); } catch (e) { console.error('[agent]', e.message); } }, 400); };
+  bus.on('domain', (e) => { if (e.type !== 'purchase.requested') schedule(); });
+  setInterval(() => { try { scan(); } catch (e) { console.error('[agent]', e.message); } }, intervalSec * 1000);
+  const n = scan();
+  console.log(`[agent] ishga tushdi, ${n} ta yangi tavsiya/so‘rov`);
+}
+
+export { LEAD_STAGES };

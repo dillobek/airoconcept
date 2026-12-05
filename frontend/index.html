@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Airoconcept — Buyurtmaga mebel</title>
+  <meta name="description" content="Oshxona, shkaf, yotoqxona va ofis mebellari — buyurtmaga, o‘lchovingiz bo‘yicha.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+  <link rel="icon" href="/admin/assets/logo.png">
+  <style>
+    :root { --brand:#12968A; --primary:#0E7C72; --dark:#0C2A27; --bg:#F4F6F5; --muted:#5B706C; --line:#D5DEDC; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, system-ui, sans-serif; color: #10201E; background: var(--bg); }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 20px clamp(16px, 5vw, 64px); }
+    .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; }
+    .brand img { width: 40px; height: 40px; border-radius: 10px; }
+    .brand b { font-family: 'Space Grotesk'; letter-spacing: .04em; }
+    header a.login { color: var(--primary); font-weight: 600; font-size: 14px; text-decoration: none; }
+    main { display: flex; flex-wrap: wrap; gap: 48px; align-items: center; padding: 48px clamp(16px, 5vw, 64px) 80px; max-width: 1280px; margin: 0 auto; }
+    .hero { flex: 1 1 420px; }
+    .hero h1 { font-family: 'Space Grotesk'; font-size: clamp(36px, 5vw, 60px); line-height: 1.05; letter-spacing: -0.02em; margin: 0 0 18px; }
+    .hero h1 span { color: var(--brand); }
+    .hero p { font-size: 18px; line-height: 1.6; color: var(--muted); margin: 0 0 24px; max-width: 520px; }
+    .points { display: flex; flex-wrap: wrap; gap: 10px; }
+    .points span { background: #fff; border: 1px solid #E1E8E6; border-radius: 30px; padding: 8px 14px; font-size: 14px; }
+    form { flex: 1 1 360px; max-width: 440px; background: #fff; border-radius: 24px; padding: 28px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 24px 64px rgba(12,42,39,.1); }
+    form h2 { font-family: 'Space Grotesk'; margin: 0; font-size: 24px; }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }
+    input, select { height: 48px; border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; font: inherit; font-size: 15px; }
+    input:focus, select:focus { outline: 0; border-color: var(--brand); box-shadow: 0 0 0 3px rgba(18,150,138,.15); }
+    button { height: 52px; border: 0; border-radius: 12px; background: var(--primary); color: #fff; font: inherit; font-weight: 600; font-size: 16px; cursor: pointer; }
+    button:hover { background: #0B6158; }
+    .msg { font-size: 14px; border-radius: 10px; padding: 12px; display: none; }
+    .msg.ok { display: block; background: #E3F4F1; color: #0B6158; }
+    .msg.err { display: block; background: #FDECEC; color: #B42318; }
+    small { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/"><img src="/admin/assets/logo.png" alt="Airoconcept logotipi"><b>AIRO concept</b></a>
+    <a class="login" href="/admin">Xodimlar uchun kirish →</a>
+  </header>
+  <main>
+    <section class="hero">
+      <h1>Uyingizga mos <span>mebel</span> — o‘lchovingiz bo‘yicha</h1>
+      <p>Oshxona, shkaf-kupe, yotoqxona va ofis mebellari. Bepul o‘lchov, 3D loyiha va o‘rnatish bilan.</p>
+      <div class="points"><span>Bepul o‘lchov</span><span>3D loyiha</span><span>Kafolat</span><span>Muddatli to‘lov</span></div>
+    </section>
+    <form id="lead-form">
+      <h2>Bepul o‘lchovga yoziling</h2>
+      <label>Ismingiz<input name="name" required placeholder="Ismingiz" autocomplete="name"></label>
+      <label>Telefon<input name="phone" required type="tel" placeholder="+998 90 123 45 67" autocomplete="tel"></label>
+      <label>Qanday mebel kerak?
+        <select name="item">
+          <option>Oshxona mebeli</option><option>Shkaf-kupe</option><option>Yotoqxona mebeli</option>
+          <option>Bolalar xonasi</option><option>Ofis mebeli</option><option>Boshqa</option>
+        </select>
+      </label>
+      <button type="submit">So‘rov yuborish</button>
+      <div class="msg" id="msg" role="status"></div>
+      <small>So‘rovingiz menejerga darhol yetkaziladi.</small>
+    </form>
+  </main>
+  <script>
+    const form = document.getElementById('lead-form');
+    const msg = document.getElementById('msg');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector('button');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/public/leads', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...Object.fromEntries(new FormData(form)), source: 'Sayt' }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || 'Xatolik');
+        msg.className = 'msg ok'; msg.textContent = 'Rahmat! Menejerimiz tez orada qo‘ng‘iroq qiladi.';
+        form.reset();
+      } catch (err) {
+        msg.className = 'msg err'; msg.textContent = err.message;
+      } finally { btn.disabled = false; }
+    });
+  </script>
+</body>
+</html>

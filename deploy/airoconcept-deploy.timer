@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Airoconcept GitHub updates every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Persistent=true
+Unit=airoconcept-deploy.service
+
+[Install]
+WantedBy=timers.target

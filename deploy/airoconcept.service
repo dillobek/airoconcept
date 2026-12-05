@@ -1,0 +1,22 @@
+[Unit]
+Description=Airoconcept web application
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=airoconcept
+Group=airoconcept
+WorkingDirectory=/opt/airoconcept
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/airoconcept/backend.env
+ExecStart=/opt/aipixel-node/bin/node --disable-warning=ExperimentalWarning /opt/airoconcept/backend/src/server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/airoconcept
+
+[Install]
+WantedBy=multi-user.target

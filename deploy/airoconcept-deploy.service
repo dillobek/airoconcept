@@ -1,0 +1,8 @@
+[Unit]
+Description=Update Airoconcept from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/airoconcept/deploy/auto-deploy.sh

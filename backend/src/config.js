@@ -1,0 +1,23 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const ROOT = path.resolve(here, '..', '..');
+export const BACKEND_DIR = path.resolve(here, '..');
+
+export const config = {
+  host: process.env.HOST || '127.0.0.1',
+  port: Number(process.env.PORT) || 4000,
+  jwtSecret: process.env.JWT_SECRET || 'airoconcept-dev-secret',
+  jwtExpires: '7d',
+  dbFile: process.env.DB_FILE || path.join(BACKEND_DIR, 'data', 'airoconcept.db'),
+  botKey: process.env.BOT_API_KEY || 'airoconcept-bot-key',
+  agentIntervalSec: Number(process.env.AGENT_INTERVAL_SEC) || 60,
+  adminDir: path.join(ROOT, 'admin'),
+  frontendDir: path.join(ROOT, 'frontend'),
+};
+
+if (process.env.NODE_ENV === 'production' && config.jwtSecret === 'airoconcept-dev-secret') {
+  console.error('XATO: production rejimida JWT_SECRET o\'rnatilishi shart (.env)');
+  process.exit(1);
+}
