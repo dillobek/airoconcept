@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { all, get } from '../db/index.js';
 import { requirePerm } from '../auth.js';
 import { cashBalances, monthStats, orderView, taskView, LEAD_STAGES, ORDER_STAGES, startOfToday } from '../domain.js';
+import { LOST_REASONS } from '../process.js';
 import { monthlySeries } from '../agent/ai.js';
 
 const r = Router();
@@ -26,24 +27,31 @@ r.get('/', async (req, res) => {
 
   const leadsNow = Number((await get('SELECT COUNT(*) c FROM leads WHERE created_at >= ?', d30)).c);
   const leadsPrev = Number((await get('SELECT COUNT(*) c FROM leads WHERE created_at >= ? AND created_at < ?', d60, d30)).c);
-  const leads90 = await all('SELECT source, stage FROM leads WHERE created_at >= ?', d90);
-  const won90 = leads90.filter((l) => l.stage === 'contract').length;
-  const closed90 = leads90.filter((l) => ['contract', 'lost'].includes(l.stage)).length;
+  const leads90 = await all('SELECT source, stage, lost_from, lost_reason FROM leads WHERE created_at >= ?', d90);
+  const won90 = leads90.filter((l) => l.stage === 'won').length;
+  const closed90 = leads90.filter((l) => ['won', 'lost'].includes(l.stage)).length;
 
   const bySourceMap = {};
   for (const l of leads90) {
     const s = (bySourceMap[l.source] ||= { source: l.source, count: 0, won: 0 });
-    s.count++; if (l.stage === 'contract') s.won++;
+    s.count++; if (l.stage === 'won') s.won++;
   }
 
   // voronka: oxirgi 90 kunda kelgan lidlar qaysi bosqichgacha yetgan
-  const pipeline = Object.fromEntries((await all(`SELECT stage, COUNT(*) c, COALESCE(SUM(sum),0) s FROM leads WHERE created_at >= ? GROUP BY stage`, d90)).map((x) => [x.stage, { count: Number(x.c), sum: Number(x.s) }]));
-  const ordersByStage = ORDER_STAGES.filter((s) => s.id !== 'closed').map((s) => ({ ...s, count: orders.filter((o) => o.stage === s.id).length }));
+  // har bir lid qaysi bosqichgacha yetgan (yo'qotilganlar — yo'qotilgan bosqichigacha)
+  const ids = LEAD_STAGES.map((s) => s.id);
+  const reachedIdx = (l) => (l.stage === 'lost' ? Math.max(0, ids.indexOf(l.lost_from || 'contacted')) : ids.indexOf(l.stage));
+  const FUNNEL = [['new', 'Kelgan lidlar'], ['contacted', 'Aloqa va kvalifikatsiya'], ['measure', 'O‘lchovga yozildi'], ['design', 'Dizayn va hisob'], ['offer', 'Taklif berildi'], ['contract', 'Shartnoma'], ['won', '70% avans — sotuv']];
+  const funnel = FUNNEL.map(([id, name]) => ({ id, name, count: leads90.filter((l) => reachedIdx(l) >= ids.indexOf(id)).length }));
+  const lostMap = {};
+  for (const l of leads90.filter((x) => x.stage === 'lost')) lostMap[l.lost_reason || 'other'] = (lostMap[l.lost_reason || 'other'] || 0) + 1;
+  const lostReasons = Object.entries(lostMap).map(([id, count]) => ({ id, name: LOST_REASONS[id] || 'Boshqa sabab', count })).sort((a, b) => b.count - a.count);
+  const ordersByStage = ORDER_STAGES.filter((s) => s.id !== 'closed').map((s) => ({ id: s.id, name: `${s.n}. ${s.name}`, count: orders.filter((o) => o.stage === s.id && o.advanceOk).length, late: orders.filter((o) => o.stage === s.id && o.advanceOk && o.stageLate).length }));
 
   const managers = (await all(`SELECT u.id, u.name,
       COUNT(l.id) FILTER (WHERE l.created_at >= ?) AS leads,
-      COUNT(l.id) FILTER (WHERE l.stage = 'contract' AND l.updated_at >= ?) AS won,
-      COALESCE(SUM(l.sum) FILTER (WHERE l.stage = 'contract' AND l.updated_at >= ?), 0) AS won_sum
+      COUNT(l.id) FILTER (WHERE l.stage = 'won' AND l.won_at >= ?) AS won,
+      COALESCE(SUM(l.sum) FILTER (WHERE l.stage = 'won' AND l.won_at >= ?), 0) AS won_sum
     FROM users u LEFT JOIN leads l ON l.manager_id = u.id
     WHERE u.role = 'sales' AND u.active = 1 GROUP BY u.id ORDER BY won_sum DESC`, d90, d90, d90))
     .map((x) => ({ name: x.name, leads: Number(x.leads), won: Number(x.won), wonSum: Number(x.won_sum) }));
@@ -73,8 +81,8 @@ r.get('/', async (req, res) => {
     },
     monthly,
     sources: Object.values(bySourceMap).sort((a, b) => b.count - a.count),
-    funnel: LEAD_STAGES.map((s) => ({ ...s, count: pipeline[s.id]?.count || 0, sum: pipeline[s.id]?.sum || 0 })),
-    lost: pipeline.lost?.count || 0,
+    funnel, lostReasons,
+    lost: leads90.filter((l) => l.stage === 'lost').length,
     ordersByStage,
     expenseByCat: m.byCat,
     managers,

@@ -11,7 +11,7 @@ let sent = false;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n) => Math.round(n).toLocaleString('ru-RU').replace(/ /g, ' ');
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
-const STEP_NAMES = ['O‘lchov', 'Loyiha', 'Ishlab chiqarish', 'Yetkazish', 'O‘rnatish', 'Tayyor'];
+const STEP_NAMES = ['Qabul qilindi', 'Material', 'Ishlab chiqarish', 'Sifat nazorati', 'Yetkazish va montaj', 'Topshirildi'];
 
 let toastT;
 function toast(msg) {
@@ -81,11 +81,11 @@ function ordersView() {
     return `<section class="card">
       <div class="order-head">
         <div><b>${esc(o.number)} · ${esc(o.item)}</b><small>${o.due_date && o.stage !== 'closed' ? `Taxminiy muddat: ${fmtDate(o.due_date)}` : ''}</small></div>
-        <span class="pill ${o.stage === 'closed' ? '' : 'wait'}">${esc(o.stage === 'closed' ? 'Tayyor' : o.stageName)}</span>
+        <span class="pill ${o.stage === 'closed' ? '' : 'wait'}">${esc(o.stage === 'closed' ? 'Topshirildi' : (o.stepName || o.stageName))}</span>
       </div>
       <div>
         <div class="steps" aria-label="Bosqich ${step + 1} / 6">${STEP_NAMES.map((_, i) => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div>
-        <div class="step-names" aria-hidden="true"><span>${STEP_NAMES[0]}</span><span>${STEP_NAMES[5]}</span></div>
+        <div class="step-names" aria-hidden="true"><span>${STEP_NAMES[0]}</span>${step > 0 && step < 5 ? `<span style="color:var(--primary,#12968A);font-weight:600">${esc(STEP_NAMES[step])}</span>` : ''}<span>${STEP_NAMES[5]}</span></div>
       </div>
       <div class="pay">
         <div class="row"><span>To‘langan</span><b>${money(o.paid)} / ${money(o.total)} so‘m</b></div>

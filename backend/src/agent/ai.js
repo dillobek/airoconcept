@@ -88,7 +88,7 @@ const TOOLS = [
   },
   {
     name: 'search_leads',
-    description: 'CRM lidlarini qidirish. stage: new|contacted|measure|offer|contract|lost. waiting_only: faqat javob kutayotganlar.',
+    description: 'CRM lidlarini qidirish. stage: new|contacted|measure|measured|design|offer|negotiation|contract|won|lost. waiting_only: faqat javob kutayotganlar.',
     schema: { type: 'object', properties: { stage: { type: 'string' }, waiting_only: { type: 'boolean' }, query: { type: 'string' }, limit: { type: 'integer' } } },
     allowed: (u) => hasPerm(u, 'crm'),
     run: async (a) => {
@@ -194,7 +194,7 @@ const TOOLS = [
   },
   {
     name: 'propose_lead_stage',
-    description: 'Lidni boshqa bosqichga o‘tkazishni TAKLIF qilish. stage: new|contacted|measure|offer|contract|lost.',
+    description: 'Lidni boshqa bosqichga o‘tkazishni TAKLIF qilish. stage: new|contacted|measure|measured|design|offer|negotiation|contract|won|lost.',
     schema: { type: 'object', properties: { lead_id: { type: 'integer' }, stage: { type: 'string' }, reason: { type: 'string' } }, required: ['lead_id', 'stage'] },
     allowed: (u) => hasPerm(u, 'crm'),
     run: async (a) => {

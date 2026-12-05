@@ -3,6 +3,7 @@ import { all, get, run, nowIso } from './db/index.js';
 import { hasPerm } from './auth.js';
 import { sendMessage, webAppKeyboard, clientAppKeyboard, escHtml } from './telegram.js';
 import { orderView, LEAD_STAGES } from './domain.js';
+import { CLIENT_STEPS } from './process.js';
 
 const digits = (s) => String(s || '').replace(/\D/g, '');
 const last9 = (s) => digits(s).slice(-9);
@@ -21,10 +22,10 @@ export async function upsertClient({ telegramId, name, username }) {
 
 // Mijozga ko'rinadigan holat nomlari
 const LEAD_STATUS = {
-  new: 'Qabul qilindi', contacted: 'Menejer bog‘landi', measure: 'O‘lchovga yozildi',
-  offer: 'Taklif tayyorlanmoqda', contract: 'Shartnoma tuzildi', lost: 'Yopilgan',
+  new: 'Qabul qilindi', contacted: 'Menejer bog‘landi', measure: 'O‘lchovga yozildi', measured: 'O‘lchov olindi',
+  design: 'Dizayn tayyorlanmoqda', offer: 'Taklif yuborildi', negotiation: 'Taklif muhokamada', contract: 'Shartnoma — avans kutilmoqda',
+  won: 'Ishlab chiqarishga topshirildi', lost: 'Yopilgan',
 };
-export const CLIENT_ORDER_STEPS = ['measure', 'design', 'production', 'delivery', 'install', 'closed'];
 
 /** Mijozning so'rovlari va buyurtmalari (lid orqali yoki telefon raqami mos kelsa) */
 export async function clientOverview(client) {
@@ -40,10 +41,9 @@ export async function clientOverview(client) {
     requests: leads.filter((l) => !orderLeadIds.has(l.id)).map((l) => ({ id: l.id, item: l.item, status: LEAD_STATUS[l.stage] || l.stage, stage: l.stage, created_at: l.created_at })),
     orders: orders.map(orderView).map((o) => ({
       id: o.id, number: o.number, item: o.item, stage: o.stage, stageName: o.stageName,
-      step: CLIENT_ORDER_STEPS.indexOf(o.stage), total: o.total, paid: o.paid, rest: o.rest, due_date: o.due_date,
+      step: o.clientStep, stepName: o.clientStepName, total: o.total, paid: o.paid, rest: o.rest, due_date: o.due_date,
     })),
-    steps: CLIENT_ORDER_STEPS,
-    leadStages: LEAD_STAGES,
+    leadStages: LEAD_STAGES.map((x) => ({ id: x.id, name: x.name })), steps: CLIENT_STEPS.map((x) => x.name),
   };
 }
 

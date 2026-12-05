@@ -11,6 +11,7 @@ import { execute, dismiss, summary } from '../agent/brain.js';
 import { SOURCES, taskView, mln } from '../domain.js';
 import { approvePurchase, rejectPurchase } from './purchase-actions.js';
 import { recordIncoming } from '../meta/inbox.js';
+import { initLead } from '../sales.js';
 
 // ---------- Auth ----------
 export const authRouter = Router();
@@ -78,6 +79,7 @@ publicRouter.post('/leads', async (req, res) => {
   if (!name || phone.replace(/\D/g, '').length < 9) return res.status(400).json({ error: 'Ism va telefon raqamini to‘g‘ri kiriting' });
   const id = (await run(`INSERT INTO leads (name, phone, item, source, temp, stage) VALUES (?,?,?,?, 'warm', 'new')`,
     name, phone, item, SOURCES.includes(b.source) ? b.source : 'Sayt')).id;
+  await initLead(id, `Saytdan so‘rov: ${item}`);
   emit('lead.created', { actor: { id: null, name: 'Sayt' }, entity: 'lead', entityId: id, details: name, scope: 'crm', message: `Saytdan yangi lid: ${name}` });
   res.status(201).json({ ok: true });
 });

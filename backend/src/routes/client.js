@@ -1,5 +1,6 @@
 // Mijozlar ilovasi (Telegram WebApp) API — xodimlar panelidan butunlay alohida
 import { Router } from 'express';
+import { initLead } from '../sales.js';
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { get, run, all } from '../db/index.js';
@@ -63,6 +64,7 @@ r.post('/requests', requireClient, async (req, res) => {
   const item = comment ? `${type} — ${comment}`.slice(0, 200) : type;
   const { id } = await run(`INSERT INTO leads (name, phone, item, source, temp, stage, note, client_id, campaign_id) VALUES (?,?,?, 'Telegram', 'warm', 'new', ?, ?, ?)`,
     name, phone, item, comment || null, c.id, c.campaign_id || null);
+  await initLead(id, `Mijoz Telegram WebApp orqali buyurtma qoldirdi: ${item}`);
   emit('lead.created', { actor: { id: null, name: 'Mijoz (Telegram)' }, entity: 'lead', entityId: id, details: name, scope: 'crm', message: `Telegram’dan yangi buyurtma: ${name}` });
   notifySalesNewRequest({ name, phone, item }).catch(() => {});
   const fresh = await get('SELECT * FROM clients WHERE id = ?', c.id);

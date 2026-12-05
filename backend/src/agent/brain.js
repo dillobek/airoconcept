@@ -6,6 +6,9 @@ import { all, get, run, tx, nowIso } from '../db/index.js';
 import { bus, broadcast, emit } from '../events.js';
 import { waitingDays, orderView, taskView, nextOrderNumber, agentUser, mln, startOfToday, LEAD_STAGES } from '../domain.js';
 import { hasPerm } from '../auth.js';
+import { leadSla } from '../domain.js';
+import { FOLLOWUP_DAYS, leadStage, orderStage, ADVANCE_SHARE } from '../process.js';
+import { moveLead, addTask, logActivity } from '../sales.js';
 import { getAiConfig } from './config.js';
 
 const HOUR = 3_600_000;
@@ -51,10 +54,18 @@ async function cleanup() {
     if (s.action_type === 'reply_lead') {
       const l = (await get('SELECT * FROM leads WHERE id = ?', p.leadId));
       valid = !!l && waitingDays(l) >= 1;
-    } else if (s.action_type === 'book_measure') {
-      valid = !!(await get(`SELECT id FROM leads WHERE id = ? AND stage = 'contacted'`, p.leadId));
-    } else if (s.action_type === 'create_order') {
-      valid = !!(await get(`SELECT id FROM leads WHERE id = ? AND stage = 'contract'`, p.leadId)) && !(await get('SELECT id FROM orders WHERE lead_id = ?', p.leadId));
+    } else if (['book_measure', 'create_order'].includes(s.action_type)) {
+      valid = false; // eski jarayon harakatlari — endi avtomatik
+    } else if (s.action_type === 'lead_task') {
+      const l = (await get('SELECT * FROM leads WHERE id = ?', p.leadId));
+      valid = !!l && !['lost', 'won'].includes(l.stage) && (s.dedup_key.startsWith('call-new') ? !l.last_contact_at
+        : s.dedup_key.startsWith('adv') ? l.stage === 'contract' : !!l.next_action_at && new Date(l.next_action_at) < new Date());
+    } else if (s.action_type === 'confirm_measure') {
+      valid = !!(await get(`SELECT id FROM leads WHERE id = ? AND stage = 'measure' AND measure_confirmed = 0`, p.leadId));
+    } else if (s.action_type === 'move_lead') {
+      valid = !!(await get(`SELECT id FROM leads WHERE id = ? AND stage NOT IN ('lost','won')`, p.leadId));
+    } else if (s.action_type === 'create_task' && s.dedup_key?.startsWith('stage-late')) {
+      valid = !!(await get(`SELECT id FROM orders WHERE id = ? AND stage_due_at < ?`, p.orderId, new Date().toISOString()));
     } else if (s.action_type === 'pause_campaign') {
       valid = !!(await get(`SELECT id FROM ad_campaigns WHERE id = ? AND status = 'ACTIVE'`, p.campaignId));
     } else if (s.action_type === 'remind_debt') {
@@ -78,35 +89,72 @@ export async function scan() {
   const cleaned = (await cleanup());
   let created = 0;
 
-  // 1) Javobsiz qolgan lidlar
-  for (const l of (await all(`SELECT * FROM leads WHERE stage IN ('new','contacted')`))) {
-    const d = waitingDays(l);
-    if (d >= 1 && (await suggest({
-      scope: 'crm', kind: 'JAVOB KUTILMOQDA', tone: 'red',
-      text: `${l.name} ${d} kundan beri javob olmadi. «${l.item}» bo‘yicha javob qoralamasi tayyor.`,
-      action_label: 'Yuborish', action_type: 'reply_lead', payload: { leadId: l.id }, dedup_key: `reply:${l.id}:${l.last_contact_at || l.created_at}`,
-    }))) created++;
-  }
+  const now = Date.now();
+  const hhmm = (iso) => new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-  // 2) Issiq lid -> o'lchovga yozish
-  for (const l of (await all(`SELECT * FROM leads WHERE stage = 'contacted' AND temp = 'hot'`))) {
+  // 1) Yangi lid: 10 daqiqa ichida aloqa (1–2-qadam)
+  for (const l of (await all(`SELECT * FROM leads WHERE stage = 'new' AND last_contact_at IS NULL`))) {
+    const waited = now - new Date(l.created_at).getTime();
+    if (waited < 10 * 60_000) continue;
     if ((await suggest({
-      scope: 'crm', kind: 'ISSIQ LID', tone: 'orange',
-      text: `${l.name} — issiq lid («${l.item}»). Ertaga o‘lchovga yozib qo‘yishni tavsiya qilaman.`,
-      action_label: 'O‘lchovga yozish', action_type: 'book_measure', payload: { leadId: l.id }, dedup_key: `measure:${l.id}`,
+      scope: 'crm', kind: '10 DAQIQA O‘TDI', tone: 'red',
+      text: `${l.name} (${l.source}, «${l.item}») ${Math.round(waited / 60_000) >= 120 ? `${Math.round(waited / 3_600_000)} soatdan` : `${Math.round(waited / 60_000)} daqiqadan`} beri aloqasiz. Menejerga hozir qo‘ng‘iroq qilish vazifasini beraymi?`,
+      action_label: 'Vazifa berish', action_type: 'lead_task', payload: { leadId: l.id, title: `Qo‘ng‘iroq qilish — ${l.name} (yangi lid)`, minutes: 15 }, dedup_key: `call-new:${l.id}`,
     }))) created++;
   }
 
-  // 3) Shartnoma bosqichidagi, lekin buyurtmasi ochilmagan lidlar
-  for (const l of (await all(`SELECT l.* FROM leads l LEFT JOIN orders o ON o.lead_id = l.id WHERE l.stage = 'contract' AND o.id IS NULL`))) {
+  // 2) Keyingi harakat muddati o'tgan faol lidlar (Trello qoidasi: mas'ul + harakat + muddat)
+  for (const l of (await all(`SELECT * FROM leads WHERE stage IN ('contacted','measure','measured','design','offer','negotiation','contract') AND next_action_at IS NOT NULL AND next_action_at < ?`, new Date(now - 30 * 60_000).toISOString()))) {
+    const fu = ['offer', 'negotiation'].includes(l.stage);
+    const n = Number(l.followups);
+    // 4 ta follow-up javobsiz — yo'qotilgan deb belgilashni taklif qilish
+    if (fu && n >= FOLLOWUP_DAYS.length && l.offer_sent_at && now - new Date(l.offer_sent_at).getTime() > 15 * 86_400_000) {
+      if ((await suggest({
+        scope: 'crm', kind: 'FOLLOW-UP TUGADI', tone: 'orange',
+        text: `${l.name}: taklifdan keyin ${n} marta bog‘lanildi (1/3/7/14-kunlar), natija yo‘q. «Javob bermadi» sababi bilan yopaymi?`,
+        action_label: 'Yopish', action_type: 'move_lead', payload: { leadId: l.id, stage: 'lost', reason: 'no_answer' }, dedup_key: `fu-end:${l.id}`,
+      }))) created++;
+      continue;
+    }
     if ((await suggest({
-      scope: 'crm', kind: 'SHARTNOMA', tone: 'green',
-      text: `${l.name} bilan shartnoma tuzildi (${mln(l.sum)} so‘m). ERP’da buyurtma ochib, loyiha vazifasini dizaynerga beraymi?`,
-      action_label: 'Buyurtma ochish', action_type: 'create_order', payload: { leadId: l.id }, dedup_key: `order:${l.id}`,
+      scope: 'crm', kind: fu ? `FOLLOW-UP #${Math.min(n + 1, 4)}` : 'MUDDAT O‘TDI', tone: fu ? 'orange' : 'red',
+      text: `${l.name} — «${leadStage(l.stage).name}»: «${l.next_action || 'keyingi harakat'}» muddati (${hhmm(l.next_action_at)}) o‘tdi. Mas’ulga bugunga vazifa beraymi?`,
+      action_label: 'Vazifa berish', action_type: 'lead_task', payload: { leadId: l.id, title: `${l.next_action || 'Qayta aloqa'} — ${l.name}`, minutes: 60 }, dedup_key: `next:${l.id}:${l.next_action_at}`,
     }))) created++;
   }
 
-  // 4) Omborda kam qolgan material -> xarid so'rovi (egasining tasdig'iga)
+  // 3) O'lchovdan 1 kun oldin mijozga tasdiqlash (6-qadam)
+  for (const l of (await all(`SELECT * FROM leads WHERE stage = 'measure' AND measure_confirmed = 0 AND measure_at IS NOT NULL AND measure_at > ? AND measure_at < ?`,
+    new Date(now).toISOString(), new Date(now + 30 * 3_600_000).toISOString()))) {
+    if ((await suggest({
+      scope: 'crm', kind: 'O‘LCHOV TASDIG‘I', tone: 'orange',
+      text: `${l.name}: o‘lchov ${hhmm(l.measure_at)} da (${l.measure_address || 'manzil'}). Mijozga tasdiqlash xabarini yuboraymi?`,
+      action_label: 'Tasdiq so‘rash', action_type: 'confirm_measure', payload: { leadId: l.id }, dedup_key: `confirm:${l.id}:${l.measure_at}`,
+    }))) created++;
+  }
+
+  // 4) Shartnoma imzolandi, lekin 70% avans 2 kundan beri yo'q (18-qadam)
+  for (const l of (await all(`SELECT l.*, o.total, o.paid FROM leads l JOIN orders o ON o.lead_id = l.id WHERE l.stage = 'contract' AND l.stage_at < ?`, new Date(now - 2 * 86_400_000).toISOString()))) {
+    const need = Math.round(Number(l.total) * ADVANCE_SHARE) - Number(l.paid);
+    if (need <= 0) continue;
+    if ((await suggest({
+      scope: 'crm', kind: '70% AVANS', tone: 'red',
+      text: `${l.name}: shartnomaga ${Math.floor((now - new Date(l.stage_at).getTime()) / 86_400_000)} kun bo‘ldi, avans tushmagan (${mln(need)} so‘m yetishmaydi). Ishlab chiqarish boshlanmaydi. Menejerga vazifa beraymi?`,
+      action_label: 'Vazifa berish', action_type: 'lead_task', payload: { leadId: l.id, title: `70% avansni olish — ${l.name}`, minutes: 120 }, dedup_key: `adv:${l.id}`,
+    }))) created++;
+  }
+
+  // 5) Ishlab chiqarish: bosqich muddati o'tdi yoki mas'ul yo'q
+  for (const o of (await all(`SELECT o.*, u.name AS owner_name FROM orders o LEFT JOIN users u ON u.id = o.stage_owner_id WHERE o.stage != 'closed' AND o.stage_due_at IS NOT NULL AND o.stage_due_at < ?`, new Date(now).toISOString()))) {
+    const st = orderStage(o.stage);
+    if ((await suggest({
+      scope: 'erp', kind: 'BOSQICH KECHIKMOQDA', tone: 'red',
+      text: `${o.number} ${o.client_name}: «${st.n}. ${st.name}» muddati (${hhmm(o.stage_due_at)}) o‘tdi — mas’ul: ${o.owner_name || 'belgilanmagan'}. Eslatma vazifasi ochaymi?`,
+      action_label: 'Eslatish', action_type: 'create_task', payload: { title: `Kechikish: ${st.name} — ${o.number}`, orderId: o.id, assigneeId: o.stage_owner_id, assigneeName: o.owner_name, hours: 1 }, dedup_key: `stage-late:${o.id}:${o.stage}`,
+    }))) created++;
+  }
+
+  // 6) Omborda kam qolgan material -> xarid so'rovi (egasining tasdig'iga)
   for (const s of (await all(`SELECT * FROM stock_items WHERE qty < min_qty`))) {
     const pending = (await get(`SELECT id FROM purchase_requests WHERE stock_item_id = ? AND status = 'pending'`, s.id));
     if (pending) continue;
@@ -122,7 +170,7 @@ export async function scan() {
     created++;
   }
 
-  // 5) Muddati o'tgan qarzlar
+  // 7) Muddati o'tgan qarzlar
   for (const o of (await all(`SELECT * FROM orders WHERE paid < total`)).map(orderView).filter((o) => o.overdue)) {
     const hasTask = (await get(`SELECT id FROM tasks WHERE order_id = ? AND done = 0 AND title LIKE 'Qoldiq%'`, o.id));
     if (!hasTask && (await suggest({
@@ -132,7 +180,7 @@ export async function scan() {
     }))) created++;
   }
 
-  // 6) Kechikayotgan vazifalar
+  // 8) Kechikayotgan vazifalar
   for (const t of (await all(`SELECT t.*, u.name AS assignee_name FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id WHERE t.done = 0 AND t.due_at < ?`, startOfToday().toISOString()))) {
     if ((await suggest({
       scope: 'coord', kind: 'KECHIKISH', tone: 'red',
@@ -142,7 +190,7 @@ export async function scan() {
   }
 
   const som = (v) => `${Math.round(v).toLocaleString('ru-RU').replace(/\u00a0/g, ' ')} so‘m`;
-  // 7) Reklama: pul ketayapti, lid yo'q yoki lid narxi o'rtachadan 2 baravar qimmat
+  // 9) Reklama: pul ketayapti, lid yo'q yoki lid narxi o'rtachadan 2 baravar qimmat
   const camps = await all(`SELECT a.*, (SELECT COUNT(*) FROM leads l WHERE l.campaign_id = a.id) AS crm_leads FROM ad_campaigns a WHERE a.platform = 'meta' AND a.status = 'ACTIVE' AND a.spend > 0`);
   const withLeads = camps.map((c) => ({ ...c, n: Math.max(Number(c.crm_leads), Number(c.platform_leads)) }));
   const tot = withLeads.reduce((a, c) => ({ s: a.s + Number(c.spend), n: a.n + c.n }), { s: 0, n: 0 });
@@ -183,7 +231,8 @@ export async function execute(id, user, opts = {}) {
       case 'reply_lead': {
         const l = (await get('SELECT * FROM leads WHERE id = ?', p.leadId));
         if (!l) break;
-        (await run(`UPDATE leads SET last_contact_at = ?, stage = CASE WHEN stage = 'new' THEN 'contacted' ELSE stage END, updated_at = ? WHERE id = ?`, nowIso(), nowIso(), l.id));
+        (await run(`UPDATE leads SET last_contact_at = ?, updated_at = ? WHERE id = ?`, nowIso(), nowIso(), l.id));
+        await logActivity(l.id, user, 'outcome', { outcome: 'message', text: 'Agent qoralamasi bo‘yicha javob yuborildi' });
         message = `${l.name}ga javob yuborildi (${l.source})`;
         break;
       }
@@ -234,8 +283,31 @@ export async function execute(id, user, opts = {}) {
       case 'move_lead': {
         const l = (await get('SELECT * FROM leads WHERE id = ?', p.leadId));
         if (!l) break;
-        (await run('UPDATE leads SET stage = ?, last_contact_at = ?, updated_at = ? WHERE id = ?', p.stage, nowIso(), nowIso(), l.id));
-        message = `${l.name} «${LEAD_STAGES.find((x) => x.id === p.stage)?.name || p.stage}» bosqichiga o‘tkazildi`;
+        await moveLead(l.id, p.stage, user, { reason: p.reason || null, note: p.reason ? 'AI agent taklifi' : null });
+        message = `${l.name} «${leadStage(p.stage).name}» bosqichiga o‘tkazildi`;
+        break;
+      }
+      case 'lead_task': {
+        const l = (await get('SELECT * FROM leads WHERE id = ?', p.leadId));
+        if (!l) break;
+        const mgr = l.manager_id || (await get(`SELECT id FROM users WHERE position = 'sales' AND active = 1 LIMIT 1`))?.id || null;
+        await addTask({ title: p.title, assigneeId: mgr, dueAt: new Date(Date.now() + (p.minutes || 60) * 60_000).toISOString(), hours: 1, leadId: l.id, by: agent.id });
+        await logActivity(l.id, agent, 'system', { text: `Agent vazifa berdi: ${p.title}` });
+        message = `Vazifa berildi: «${p.title}»`;
+        break;
+      }
+      case 'confirm_measure': {
+        const l = (await get('SELECT l.*, c.telegram_id FROM leads l LEFT JOIN clients c ON c.id = l.client_id WHERE l.id = ?', p.leadId));
+        if (!l) break;
+        const when = new Date(l.measure_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        let sent = false;
+        if (l.telegram_id) {
+          const { sendMessage, escHtml } = await import('../telegram.js');
+          sent = await sendMessage(l.telegram_id, `📐 Assalomu alaykum! O‘lchovchimiz <b>${when}</b> da keladi${l.measure_address ? ` (${escHtml(l.measure_address)})` : ''}. Vaqt sizga qulaymi? Javob yozing yoki qo‘ng‘iroq qiling.`);
+        }
+        await addTask({ title: `O‘lchovni tasdiqlash (qo‘ng‘iroq) — ${l.name}, ${when}`, assigneeId: l.manager_id, dueAt: new Date(Date.now() + 60 * 60_000).toISOString(), hours: 1, leadId: l.id, by: agent.id });
+        await logActivity(l.id, agent, 'system', { text: sent ? 'Mijozga Telegram orqali o‘lchov tasdig‘i so‘raldi' : 'O‘lchovni tasdiqlash uchun menejerga vazifa berildi' });
+        message = sent ? `${l.name}ga tasdiq xabari yuborildi va menejerga vazifa berildi` : `${l.name}: menejerga tasdiqlash qo‘ng‘irog‘i vazifasi berildi`;
         break;
       }
       case 'pause_campaign': {

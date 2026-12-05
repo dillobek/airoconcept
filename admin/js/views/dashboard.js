@@ -5,7 +5,10 @@ export const dashboardMeta = { label: 'Dashboard', sub: ['Umumiy ko‘rinish'] }
 
 const ACTION_LABELS = {
   'lead.created': 'yangi lid qo‘shdi', 'lead.stage_changed': 'lid bosqichini o‘zgartirdi', 'lead.updated': 'lidni yangiladi',
-  'payment.received': 'to‘lov qabul qildi', 'order.stage_changed': 'buyurtma bosqichini o‘zgartirdi',
+  'payment.received': 'to‘lov qabul qildi', 'order.stage_changed': 'ishlab chiqarish bosqichini tasdiqladi',
+  'lead.contact': 'mijoz bilan aloqani qayd qildi', 'order.created': 'shartnoma bo‘yicha buyurtma ochdi', 'sale.won': '70% avans — sotuvni yakunladi',
+  'order.qc_passed': 'sifat nazoratini o‘tkazdi', 'order.qc_failed': 'sifat nazoratida nuqson topdi', 'order.act_signed': 'qabul hujjatini rasmiylashtirdi',
+  'order.reassigned': 'bosqich mas’ulini o‘zgartirdi',
   'cash.income': 'kassaga kirim yozdi', 'cash.expense': 'kassadan chiqim yozdi',
   'purchase.requested': 'xarid so‘rovi yaratdi', 'purchase.approved': 'xaridni tasdiqladi', 'purchase.rejected': 'xaridni rad etdi',
   'task.created': 'vazifa berdi', 'task.done': 'vazifani bajardi', 'task.reopened': 'vazifani qayta ochdi',
@@ -57,7 +60,7 @@ function draw(root, ctx) {
     <div class="kpi"><span>Kassa qoldig‘i</span><strong>${mln(k.cash)}</strong><small class="muted">Naqd + karta</small></div>
     <div class="kpi"><span>Mijozlar qarzi</span><strong>${mln(k.debt)}</strong><small class="${k.overdue ? 'text-red' : 'muted'}">${k.overdue ? `${k.overdue} ta muddati o‘tgan` : 'Muddati o‘tgan yo‘q'}</small></div>
     <div class="kpi"><span>Yangi lidlar (30 kun)</span><strong>${k.leads30} ${delta(k.leads30, k.leadsPrev30)}</strong><small class="muted">Oldingi 30 kun: ${k.leadsPrev30}</small></div>
-    <div class="kpi"><span>Konversiya (90 kun)</span><strong>${String(k.conversion).replace('.', ',')}%</strong><small class="muted">Yopilgan lidlardan shartnomaga</small></div>
+    <div class="kpi"><span>Konversiya (90 kun)</span><strong>${String(k.conversion).replace('.', ',')}%</strong><small class="muted">Yopilgan lidlardan 70% avansli sotuvga</small></div>
     <div class="kpi"><span>Faol buyurtmalar</span><strong>${k.activeOrders}</strong><small class="muted">O‘rtacha chek ${mln(k.avgCheck)}</small></div>
     <div class="kpi"><span>Vazifalar</span><strong>${k.openTasks}</strong><small class="${k.lateTasks ? 'text-red' : 'muted'}">${k.lateTasks ? `${k.lateTasks} ta kechikkan` : 'Kechikish yo‘q'} · bugun ${k.doneToday} ta bajarildi</small></div>
   </div>
@@ -82,8 +85,8 @@ function draw(root, ctx) {
         <div><b>${data.agent.auto7}</b><small>shundan avtomatik</small></div>
         <div><b>${data.agent.pending}</b><small>tasdiq kutmoqda</small></div>
       </div>
-      <h3 class="mini-h">Buyurtmalar bosqichlarda</h3>
-      ${hbars(data.ordersByStage.map((s) => ({ label: s.name, value: s.count, text: `${s.count}` })), 'var(--c-income)')}
+      <h3 class="mini-h">Ishlab chiqarish bosqichlarida</h3>
+      ${hbars(data.ordersByStage.filter((s) => s.count).map((s) => ({ label: s.name, value: s.count, text: `${s.count}${s.late ? ` · ${s.late} kech` : ''}` })), 'var(--c-income)')}
     </section>
 
     <section class="card">
@@ -94,6 +97,11 @@ function draw(root, ctx) {
     <section class="card">
       <div class="card-head"><h2>Sotuv voronkasi (90 kun)</h2></div>
       ${funnel()}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Yo‘qotilgan lid sabablari (90 kun)</h2></div>
+      ${data.lostReasons?.length ? hbars(data.lostReasons.map((r) => ({ label: r.name, value: r.count, text: `${r.count}` })), 'var(--c-expense)') : '<p class="muted">Yo‘qotilgan lid yo‘q</p>'}
     </section>
 
     <section class="card">
@@ -133,15 +141,8 @@ function hbars(rows, color) {
 
 /** Voronka: har bosqichga yetib kelgan lidlar (yo'qotilganlar "Aloqa"gacha yetgan deb hisoblanadi) */
 function funnel() {
-  const c = Object.fromEntries(data.funnel.map((f) => [f.id, f.count]));
-  const total = data.funnel.reduce((a, f) => a + f.count, 0) + data.lost;
-  const reached = [
-    ['Kelgan lidlar', total],
-    ['Aloqa qilindi', total - (c.new || 0)],
-    ['O‘lchov', (c.measure || 0) + (c.offer || 0) + (c.contract || 0)],
-    ['Taklif', (c.offer || 0) + (c.contract || 0)],
-    ['Shartnoma', c.contract || 0],
-  ];
+  const total = data.funnel[0]?.count || 0;
+  const reached = data.funnel.map((f) => [f.name, f.count]);
   return `<div class="funnel">${reached.map(([label, n], i) => `
     <div class="fstep">
       <div class="fbar" style="width:${total ? Math.max(8, (n / total) * 100) : 8}%"><span>${n}</span></div>

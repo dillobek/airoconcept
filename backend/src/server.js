@@ -68,6 +68,7 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 });
 
 await initSchema();
+await (await import('./sales.js')).migrateProcess();
 
 // Baza bo'sh bo'lsa, ogohlantiramiz
 if (!(await get('SELECT id FROM users LIMIT 1'))) {

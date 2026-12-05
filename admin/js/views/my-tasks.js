@@ -1,12 +1,13 @@
 import { api } from '../api.js';
 import { esc, icons, toast, act } from '../ui.js';
 
+
 export const myTasksMeta = { label: 'Mening vazifalarim', sub: ['Bugun', 'Hammasi'] };
 
 const DUE = { ok: 'p-ok', today: 'p-today', late: 'p-late' };
 
 export async function renderMyTasks(root, ctx) {
-  const { tasks } = await api.get('/coord/my-tasks');
+  const { tasks, qcChecks } = await api.get('/coord/my-tasks');
   const open = tasks.filter((t) => !t.done);
   const late = open.filter((t) => t.status === 'late').length;
 
@@ -26,15 +27,57 @@ export async function renderMyTasks(root, ctx) {
     ${tasks.map((t) => `
       <div class="task ${t.done ? 'done' : ''}">
         <button class="check ${t.done ? 'on' : ''}" data-task="${t.id}" data-done="${t.done ? 1 : 0}" aria-pressed="${t.done}" aria-label="${esc(t.title)} — bajarildi deb belgilash">${t.done ? icons.check : ''}</button>
-        <div class="task-body"><b>${esc(t.title)}</b><small>${t.order_number ? `${esc(t.order_number)} · ${esc(t.client_name)}` : 'Buyurtmasiz vazifa'} · ${t.hours} soat</small></div>
+        <div class="task-body"><b>${esc(t.title)}</b><small>${t.order_number ? `${esc(t.order_number)} · ${esc(t.client_name)}` : t.lead_name ? `Lid: ${esc(t.lead_name)}${t.lead_phone ? ` · <a href="tel:${esc(t.lead_phone.replace(/\s/g, ''))}">${esc(t.lead_phone)}</a>` : ''}` : 'Buyurtmasiz vazifa'} · ${t.hours} soat${t.stage && !t.done ? ' · <b>bajarilsa — buyurtma keyingi bosqichga o‘tadi</b>' : ''}</small></div>
         <span class="pill ${t.done ? 'p-ok' : DUE[t.status]}">${t.done ? 'Bajarildi' : esc(t.dueText)}</span>
       </div>`).join('') || '<p class="muted" style="margin:0">Sizga hozircha vazifa berilmagan.</p>'}
   </section>`;
 
-  root.querySelectorAll('[data-task]').forEach((b) => (b.onclick = () => act(b, async () => {
+  root.querySelectorAll('[data-task]').forEach((b) => (b.onclick = () => {
     const done = b.dataset.done !== '1';
-    await api.patch(`/coord/tasks/${b.dataset.task}`, { done });
-    if (done) toast('Rahmat! Koordinatorga yuborildi');
-    ctx.refresh();
-  })));
+    const t = tasks.find((x) => x.id === Number(b.dataset.task));
+    // 9-bosqich: sinov yig'uvi — avval sifat nazorati natijasi
+    if (done && t?.stage === 'qc' && !t.qc_passed_at) return qcDialog(t, qcChecks, ctx);
+    if (done && t?.stage) return stageDone(t, ctx);
+    act(b, async () => {
+      await api.patch(`/coord/tasks/${b.dataset.task}`, { done });
+      if (done) toast('Rahmat! Koordinatorga yuborildi');
+      ctx.refresh();
+    });
+  }));
+}
+
+/** Ishlab chiqarish bosqichi: bajarilgan ish tasdig'i (izoh bilan) */
+function stageDone(t, ctx) {
+  const dlg = document.getElementById('modal');
+  dlg.innerHTML = `<form method="dialog"><h2>Bosqich bajarildi</h2>
+    <p class="muted" style="margin:0;font-size:13px">${esc(t.title)}. Tasdiqlangach buyurtma keyingi bosqichga o‘tadi va mas’uliga vazifa boradi.</p>
+    <label class="field">Bajarilgan ish (izoh)<textarea name="note" placeholder="Masalan: 46 ta detal kesildi va raqamlandi"></textarea></label>
+    <div class="actions"><button class="btn" type="button" data-close>Bekor</button><button class="btn primary" type="submit">Tasdiqlash</button></div></form>`;
+  const f = dlg.querySelector('form');
+  dlg.querySelector('[data-close]').onclick = () => dlg.close();
+  f.onsubmit = (e) => { e.preventDefault(); act(f.querySelector('[type=submit]'), async () => {
+    await api.patch(`/coord/tasks/${t.id}`, { done: true, note: f.note.value });
+    dlg.close(); toast('Rahmat! Bosqich tasdiqlandi'); ctx.refresh();
+  }); };
+  dlg.showModal();
+}
+
+/** Sifat nazorati: o'lcham, komplekt, fasad, mexanizmlar */
+function qcDialog(t, checks, ctx) {
+  const dlg = document.getElementById('modal');
+  dlg.innerHTML = `<form method="dialog"><h2>Sifat nazorati</h2>
+    <p class="muted" style="margin:0;font-size:13px">${esc(t.order_number)} · ${esc(t.client_name)}. Sifat nazoratidan o‘tmagan mahsulot jo‘natilmaydi.</p>
+    ${Object.entries(checks || {}).map(([k, v]) => `<label class="check-row"><input type="checkbox" name="${k}"> ${esc(v)}</label>`).join('')}
+    <label class="field">Izoh (nuqson bo‘lsa)<textarea name="note"></textarea></label>
+    <div class="actions"><button class="btn" type="button" data-close>Bekor</button><button class="btn primary" type="submit">Saqlash</button></div></form>`;
+  const f = dlg.querySelector('form');
+  dlg.querySelector('[data-close]').onclick = () => dlg.close();
+  f.onsubmit = (e) => { e.preventDefault(); act(f.querySelector('[type=submit]'), async () => {
+    const body = { checks: Object.fromEntries(Object.keys(checks).map((k) => [k, f[k].checked])), note: f.note.value };
+    const r = await api.post(`/coord/tasks/${t.id}/qc`, body);
+    if (r.passed) { await api.patch(`/coord/tasks/${t.id}`, { done: true, note: 'Sifat nazoratidan o‘tdi' }); toast('✅ Sifat nazoratidan o‘tdi — qadoqlashga yuborildi'); }
+    else toast('⚠️ Nuqson qayd qilindi — tuzatish vazifasi ochildi');
+    dlg.close(); ctx.refresh();
+  }); };
+  dlg.showModal();
 }

@@ -1,12 +1,22 @@
 import { api } from '../api.js';
-import { esc, money, mln, pct, icons, tone, toast, openModal, act } from '../ui.js';
+import { esc, money, mln, pct, icons, tone, toast, openModal, act, openDrawer, toLocalInput, fromLocalInput, fmtDT } from '../ui.js';
 
-export const erpMeta = { label: 'ERP', sub: ['Umumiy ko‘rinish', 'Kassa va to‘lovlar', 'Qarzdorlik', 'Ombor', 'Ishlab chiqarish', 'Ish haqi'] };
+let ordFilter = 'prod';
+let drawer = null;
+let drawerOrder = null;
+
+export const erpMeta = { label: 'ERP', sub: ['Ishlab chiqarish', 'Avans kutilmoqda', 'Barcha buyurtmalar'] };
 
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 
 export async function renderErp(root, ctx) {
+  const sub = sessionStorage.getItem('sub:erp');
+  if (sub !== null) { ordFilter = ['prod', 'advance', 'all'][Number(sub)] || 'prod'; sessionStorage.removeItem('sub:erp'); }
   const [d, tips] = await Promise.all([api.get('/erp/overview'), api.get('/agent/suggestions?scope=erp')]);
+  const inProd = d.orders.filter((o) => o.stage !== 'closed' && o.advanceOk);
+  const waitingAdv = d.orders.filter((o) => o.stage === 'accepted' && !o.advanceOk);
+  const shown = ordFilter === 'prod' ? inProd : ordFilter === 'advance' ? waitingAdv : d.orders;
+  const lateN = inProd.filter((o) => o.stageLate).length;
   const { cash, month, debt } = d;
   const isOwner = ctx.me.permissions.includes('purchases.approve');
   const topCats = month.byCat.slice(0, 2).map((c) => `${d.categories[c.category] || c.category} ${pct(c.s, month.expense)}%`).join(' · ');
@@ -34,21 +44,33 @@ export async function renderErp(root, ctx) {
   <div class="split">
     <div class="main" style="display:flex;flex-direction:column;gap:20px">
       <section class="card">
-        <div class="card-head"><h2>Buyurtmalar va to‘lov holati</h2></div>
-        <div class="table-wrap"><table>
-          <thead><tr><th>Buyurtma</th><th>Mijoz</th><th>Bosqich</th><th>To‘langan</th><th class="num">Qoldiq</th><th></th></tr></thead>
+        <div class="card-head"><h2>Ishlab chiqarish — 13 bosqich</h2><span class="muted" style="font-size:13px">${inProd.length} ta buyurtma${lateN ? ` · <b class="text-red">${lateN} ta kechikmoqda</b>` : ''}</span></div>
+        <div class="pipe" role="list">${d.orderStages.filter((s) => s.id !== 'closed').map((s) => {
+          const list = inProd.filter((o) => o.stage === s.id);
+          const late = list.filter((o) => o.stageLate).length;
+          return `<div class="pipe-st ${list.length ? 'has' : ''} ${late ? 'late' : ''} ${s.gate ? 'gate' : ''}" role="listitem" title="${esc(s.n + '. ' + s.name + ' — ' + s.todo)}">
+            <b>${list.length}</b><span>${s.n}. ${esc(s.name)}</span>${s.gate ? '<i title="Darvoza: shart bajarilmasa keyingisiga o‘tilmaydi">🔒</i>' : ''}</div>`;
+        }).join('')}</div>
+        <div class="ord-filters">
+          <button type="button" class="ib-chip ${ordFilter === 'prod' ? 'on' : ''}" data-of="prod">Ishlab chiqarishda <small>${inProd.length}</small></button>
+          <button type="button" class="ib-chip ${ordFilter === 'advance' ? 'on' : ''}" data-of="advance">70% avans kutilmoqda <small>${waitingAdv.length}</small></button>
+          <button type="button" class="ib-chip ${ordFilter === 'all' ? 'on' : ''}" data-of="all">Hammasi <small>${d.orders.length}</small></button>
+        </div>
+        <div class="table-wrap"><table class="ord-table">
+          <thead><tr><th>Buyurtma</th><th>Bosqich</th><th>Mas’ul · muddat</th><th>To‘lov</th><th class="num">Qoldiq</th><th></th></tr></thead>
           <tbody>
-          ${d.orders.map((o) => {
+          ${shown.map((o) => {
             const pc = pct(o.paid, o.total);
-            return `<tr>
-              <td><b>${esc(o.number)}</b></td>
-              <td>${esc(o.client_name)}<small>${esc(o.item)}</small></td>
-              <td><select class="inline" data-stage="${o.id}" aria-label="${esc(o.number)} bosqichi">${d.orderStages.map((s) => `<option value="${s.id}" ${s.id === o.stage ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></td>
-              <td class="pct-cell"><div class="bar"><i style="width:${pc}%"></i></div><small>${pc}% · ${mln(o.paid)} / ${mln(o.total)}</small></td>
+            return `<tr class="ord-row" data-open="${o.id}" tabindex="0">
+              <td><b>${esc(o.number)}</b> ${esc(o.client_name)}<small>${esc(o.item)}</small></td>
+              <td>${o.stage === 'closed' ? '<span class="pill p-ok">Yopildi</span>' : !o.advanceOk ? '<span class="pill p-today">Avans kutilmoqda</span>'
+                : `<div class="stage-mini"><span>${o.stageN}/13 · ${esc(o.stageName)}</span><div class="bar"><i style="width:${Math.round((o.stageN - 1) / 13 * 100)}%"></i></div></div>`}</td>
+              <td>${o.stage === 'closed' || !o.advanceOk ? '<span class="muted">—</span>' : `${esc(o.owner_name || 'mas’ul yo‘q')}<small class="${o.stageLate ? 'text-red' : ''}">${o.stage_due_at ? `${o.stageLate ? 'Kechikdi · ' : ''}${fmtDT(o.stage_due_at)}` : ''}</small>`}</td>
+              <td class="pct-cell"><div class="bar bar-70"><i style="width:${pc}%"></i><span class="m70"></span></div><small>${pc}% · ${mln(o.paid)} / ${mln(o.total)}</small></td>
               <td class="num ${o.rest === 0 ? 'text-green' : o.overdue ? 'text-red' : ''}">${money(o.rest)}${o.overdue ? '<small class="text-red">muddati o‘tgan</small>' : ''}</td>
-              <td class="num">${o.rest > 0 ? `<button class="btn sm" data-pay="${o.id}">To‘lov</button>` : ''}</td>
+              <td class="num"><button class="btn sm" type="button" data-open="${o.id}">Ochish</button></td>
             </tr>`;
-          }).join('')}
+          }).join('') || `<tr><td colspan="6" class="muted">${ordFilter === 'advance' ? 'Avans kutayotgan shartnoma yo‘q' : 'Buyurtma yo‘q'}</td></tr>`}
           </tbody>
         </table></div>
       </section>
@@ -127,28 +149,13 @@ function bind(root, ctx, d) {
     toast('Fayl yuklab olindi');
   });
 
-  root.querySelectorAll('[data-pay]').forEach((b) => (b.onclick = () => {
-    const o = d.orders.find((x) => x.id === Number(b.dataset.pay));
-    openModal({
-      title: `${o.number} — to‘lov qabul qilish`,
-      fields: [
-        { name: 'amount', label: `Summa (qoldiq ${money(o.rest)})`, type: 'number', required: true, value: o.rest, half: true },
-        { name: 'method', label: 'Turi', type: 'select', options: [{ value: 'karta', label: 'Karta' }, { value: 'naqd', label: 'Naqd' }], half: true },
-      ],
-      submitText: 'Qabul qilish',
-      onSubmit: async (v) => {
-        await api.post(`/erp/orders/${o.id}/payments`, v);
-        toast(`${o.client_name}: ${money(Math.min(v.amount, o.rest))} so‘m qabul qilindi`);
-        ctx.refresh();
-      },
-    });
-  }));
-
-  root.querySelectorAll('[data-stage]').forEach((s) => (s.onchange = () => act(s, async () => {
-    await api.patch(`/erp/orders/${s.dataset.stage}`, { stage: s.value });
-    toast('Buyurtma bosqichi yangilandi');
-    ctx.refresh();
-  })));
+  root.querySelectorAll('[data-of]').forEach((b) => (b.onclick = () => { ordFilter = b.dataset.of; ctx.refresh(); }));
+  root.querySelectorAll('[data-open]').forEach((el) => {
+    const open = (e) => { e.stopPropagation(); openOrder(Number(el.dataset.open), ctx); };
+    el.addEventListener('click', open);
+    if (el.tagName === 'TR') el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(e); });
+  });
+  if (drawer?.isOpen() && drawerOrder) drawer.rerender();
 
   root.querySelectorAll('[data-approve]').forEach((b) => (b.onclick = () => act(b, async () => {
     await api.post(`/erp/purchases/${b.dataset.approve}/approve`);
@@ -169,4 +176,122 @@ function bind(root, ctx, d) {
     await api.post(`/agent/suggestions/${b.dataset.later}/dismiss`);
     ctx.refresh();
   })));
+}
+
+// =====================================================================================
+// Buyurtma kartasi: 13 bosqich, mas'ul + muddat + bajarilgan ish tasdig'i, darvozalar
+// =====================================================================================
+const POS = {
+  head: 'Rahbar', sales: 'Sotuv menejeri', project: 'Loyiha menejeri', measurer: 'O‘lchovchi', designer: 'Dizayner', constructor: 'Konstruktor',
+  calculator: 'Hisobchi', finance: 'Moliya', production_head: 'Ishlab chiqarish rahbari', supply: 'Ta’minot', cutter: 'Kesish ustasi', edger: 'Kromka ustasi',
+  driller: 'CNC operatori', facade: 'Fasad ustasi', assembler: 'Yig‘uvchi usta', packer: 'Qadoqlovchi', transport: 'Transport', installer: 'Montaj ustasi',
+};
+
+function openOrder(id, ctx) {
+  drawerOrder = id;
+  drawer = openDrawer({ title: 'Buyurtma', onClose: () => { drawerOrder = null; }, render: (el, dr) => renderOrder(el, dr, id, ctx) });
+}
+
+async function renderOrder(el, dr, id, ctx) {
+  const r = await api.get(`/erp/orders/${id}`);
+  const o = r.order;
+  dr.setTitle(`${o.number} · ${o.client_name}`);
+  const cur = r.timeline.find((t) => t.id === o.stage);
+  const idx = r.timeline.findIndex((t) => t.id === o.stage);
+  const next = o.stage === 'closed' ? null : r.timeline[idx + 1] || { name: 'Yopish' };
+  const pc = pct(o.paid, o.total);
+  const started = o.advanceOk || o.stage !== 'accepted';
+
+  el.innerHTML = `
+  <div class="lead-hero">
+    <div>
+      <div class="lead-hero-top"><span class="pill ${o.stage === 'closed' ? 'p-ok' : o.stageLate ? 'p-late' : 'p-today'}">${o.stage === 'closed' ? 'Yopildi' : `${o.stageN}/13 · ${esc(o.stageName)}`}</span>
+        ${o.client_phone ? `<a class="lead-phone" href="tel:${esc(o.client_phone.replace(/\s/g, ''))}">📞 ${esc(o.client_phone)}</a>` : ''}</div>
+      <p class="lead-hero-item">${esc(o.item)}</p>
+      <span class="muted" style="font-size:13px">Topshirish muddati: ${o.due_date ? fmtDT(o.due_date).slice(0, 5) : '—'} · mijozga ko‘rinadi: «${esc(o.clientStepName)}»</span>
+    </div>
+  </div>
+
+  <section class="lp-sec">
+    <div class="pay-box">
+      <div class="row"><span>Shartnoma</span><b>${money(o.total)} so‘m</b></div>
+      <div class="row"><span>To‘langan</span><b>${money(o.paid)} so‘m (${pc}%)</b></div>
+      <div class="bar70"><i style="width:${Math.min(100, pc)}%"></i><span class="m70"></span></div>
+      <p class="muted" style="margin:4px 0 0;font-size:12px">${o.advanceOk ? `70% avans ✓${o.rest ? ` · yakuniy to‘lov: ${money(o.rest)} so‘m (topshirishda)` : ' · to‘liq to‘langan'}` : `70% avansgacha ${money(o.advanceNeed)} so‘m yetishmaydi — ishlab chiqarish boshlanmaydi`}</p>
+    </div>
+    ${o.rest > 0 ? `<form id="op-pay" class="lp-grid">
+      <label class="field">Summa (so‘m)<input name="amount" type="number" min="1" value="${o.advanceOk ? o.rest : o.advanceNeed}" required></label>
+      <label class="field">To‘lov turi<select name="method"><option value="karta">Karta / o‘tkazma</option><option value="naqd">Naqd</option></select></label>
+      <div class="span2 lp-actions"><button class="btn sm" type="submit">To‘lovni qabul qilish</button></div>
+    </form>` : ''}
+  </section>
+
+  ${o.stage !== 'closed' && started ? `
+  <section class="lp-sec">
+    <div class="stage-card">
+      <div class="stage-card-head"><b>${cur.n}. ${esc(cur.name)}</b><span class="muted">Mas’ul lavozim: ${esc(cur.owners.map((p) => POS[p] || p).join(' + '))}</span></div>
+      <p>${esc(cur.todo)}</p>
+      ${o.gateError ? `<div class="gate-warn">🔒 ${esc(o.gateError)}</div>` : ''}
+    </div>
+    <form id="op-owner" class="lp-grid">
+      <label class="field">Bosqich mas’uli<select name="ownerId"><option value="">— belgilanmagan —</option>${r.staff.map((u) => `<option value="${u.id}" ${u.id === o.stage_owner_id ? 'selected' : ''}>${esc(u.name)}${u.position ? ` · ${esc(POS[u.position] || '')}` : ''}</option>`).join('')}</select></label>
+      <label class="field">Muddat${o.stageLate ? ' <b class="text-red">(kechikdi)</b>' : ''}<input type="datetime-local" name="dueAt" value="${toLocalInput(o.stage_due_at)}"></label>
+      <div class="span2 lp-actions"><button class="btn sm" type="submit">Mas’ul / muddatni saqlash</button></div>
+    </form>
+    ${o.stage === 'qc' ? `
+    <form id="op-qc" class="qc-box">
+      <b>Sifat nazorati ${o.qc_passed_at ? '<span class="pill p-ok">o‘tdi ✓</span>' : o.qc_notes ? '<span class="pill p-late">nuqson bor</span>' : ''}</b>
+      ${Object.entries(r.qcChecks).map(([k, v]) => `<label class="check-row"><input type="checkbox" name="${k}" ${o.qc_passed_at ? 'checked' : ''}> ${esc(v)}</label>`).join('')}
+      <label class="field">Izoh (nuqson bo‘lsa — nima tuzatiladi)<textarea name="note" rows="2">${esc(o.qc_notes && !o.qc_passed_at ? o.qc_notes : '')}</textarea></label>
+      <div class="lp-actions"><button class="btn sm" type="submit">Natijani saqlash</button></div>
+    </form>` : ''}
+    ${['install', 'handover'].includes(o.stage) ? `<div class="qc-box"><b>Qabul hujjati (dalolatnoma), kafolat va yo‘riqnoma</b>
+      ${o.act_signed_at ? `<span class="text-green">✓ Imzolangan: ${fmtDT(o.act_signed_at)}</span>` : '<button class="btn sm" type="button" id="op-act">Mijoz qabul hujjatini imzoladi</button>'}</div>` : ''}
+    <form id="op-done" class="lp-grid">
+      <label class="field span2">Bajarilgan ish (tasdiq izohi)<textarea name="note" rows="2" placeholder="Masalan: 46 ta detal kesildi, raqamlandi"></textarea></label>
+      <div class="span2"><button class="btn primary block" type="submit" ${o.gateError ? 'disabled' : ''}>✓ «${esc(cur.name)}» bajarildi → ${esc(next.name)}</button></div>
+    </form>
+  </section>` : ''}
+
+  <section class="lp-sec">
+    <h3>Bosqichlar</h3>
+    <ol class="prod-tl">${r.timeline.map((t, i) => {
+      const done = o.stage === 'closed' || i < idx;
+      const isCur = i === idx && o.stage !== 'closed' && started;
+      const lg = t.log;
+      return `<li class="${done ? 'done' : isCur ? 'cur' : ''}">
+        <span class="pt-n">${done ? '✓' : t.n}</span>
+        <div><b>${esc(t.name)}</b>${t.gate ? ' <span title="Darvoza">🔒</span>' : ''}
+          <small>${done && lg ? `${esc(lg.done_by_name || lg.owner_name || '')} · ${fmtDT(lg.done_at)}${lg.note ? ` — ${esc(lg.note)}` : ''}`
+            : isCur ? `${esc(o.owner_name || 'mas’ul yo‘q')} · muddat ${fmtDT(o.stage_due_at)}` : esc(t.owners.map((p) => POS[p] || p).join(' + '))}</small></div>
+      </li>`;
+    }).join('')}</ol>
+  </section>
+
+  ${r.payments.length ? `<section class="lp-sec"><h3>To‘lovlar</h3><ul class="lp-tasks">${r.payments.map((p) => `<li class="done"><span>✓</span><div>${money(p.amount)} so‘m · ${p.method === 'naqd' ? 'naqd' : 'karta'}<small>${esc(p.title)} · ${fmtDT(p.date)}</small></div></li>`).join('')}</ul></section>` : ''}`;
+
+  const after = async (msg) => { if (msg) toast(msg); await ctx.refresh(); if (dr.isOpen()) await dr.rerender(); };
+  const pf = el.querySelector('#op-pay');
+  if (pf) pf.onsubmit = (e) => { e.preventDefault(); act(pf.querySelector('[type=submit]'), async () => {
+    const was = o.advanceOk;
+    const n = await api.post(`/erp/orders/${o.id}/payments`, { amount: Number(pf.amount.value), method: pf.method.value });
+    await after(!was && n.advanceOk ? '🎉 70% avans tushdi — buyurtma ishlab chiqarishga topshirildi' : 'To‘lov qabul qilindi');
+  }); };
+  const of = el.querySelector('#op-owner');
+  if (of) of.onsubmit = (e) => { e.preventDefault(); act(of.querySelector('[type=submit]'), async () => {
+    await api.patch(`/erp/orders/${o.id}`, { ownerId: of.ownerId.value || null, dueAt: fromLocalInput(of.dueAt.value) });
+    await after('Saqlandi');
+  }); };
+  const qf = el.querySelector('#op-qc');
+  if (qf) qf.onsubmit = (e) => { e.preventDefault(); act(qf.querySelector('[type=submit]'), async () => {
+    const checks = Object.fromEntries(Object.keys(r.qcChecks).map((k) => [k, qf[k].checked]));
+    const res = await api.post(`/erp/orders/${o.id}/qc`, { checks, note: qf.note.value });
+    await after(res.passed ? '✅ Sifat nazoratidan o‘tdi' : '⚠️ Nuqson qayd qilindi — tuzatish vazifasi ochildi');
+  }); };
+  el.querySelector('#op-act')?.addEventListener('click', (e) => act(e.currentTarget, async () => { await api.post(`/erp/orders/${o.id}/act`); await after('Qabul hujjati imzolandi'); }));
+  const df = el.querySelector('#op-done');
+  if (df) df.onsubmit = (e) => { e.preventDefault(); act(df.querySelector('[type=submit]'), async () => {
+    const n = await api.post(`/erp/orders/${o.id}/advance`, { note: df.note.value });
+    await after(n.stage === 'closed' ? '✅ Buyurtma yopildi' : `Keyingi bosqich: ${n.stageName} — ${n.owner_name || 'mas’ul belgilanmagan'}`);
+  }); };
 }

@@ -4,8 +4,8 @@ import { get, run } from '../db/index.js';
 /** Agent bajaradigan harakatlar va standart mustaqillik darajasi */
 export const ACTIONS = {
   reply_lead: { label: 'Javobsiz lidga javob', default: 'suggest' },
-  book_measure: { label: 'Issiq lidni o‘lchovga yozish', default: 'suggest' },
-  create_order: { label: 'Shartnomadan buyurtma ochish', default: 'suggest' },
+  lead_task: { label: 'Lid bo‘yicha eslatma (10 daqiqa, muddat, follow-up, avans)', default: 'suggest' },
+  confirm_measure: { label: 'O‘lchovni 1 kun oldin mijoz bilan tasdiqlash', default: 'suggest' },
   remind_debt: { label: 'Qarz eslatish vazifasi', default: 'suggest' },
   nudge_task: { label: 'Kechikkan vazifani eslatish', default: 'suggest' },
   create_task: { label: 'AI taklif qilgan vazifa', default: 'suggest' },

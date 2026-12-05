@@ -56,13 +56,13 @@ async function seed() {
     await lead('gulnora', 'Gulnora X.', '+998974102030', 'Dahliz mebeli', 'Facebook', 'warm', 'new', 0, 'sales2', 1, null);
     await lead('jasur', 'Jasur T.', '+998998007060', 'Yotoqxona to‘plami', 'Facebook', 'hot', 'contacted', 28_000_000, 'sales', 3, 0);
     await lead('nodira', 'Nodira S.', '+998912223344', 'Ofis stollari ×6', 'Sayt', 'warm', 'contacted', 19_000_000, 'sales2', 4, 0);
-    await lead('sardor', 'Sardor K.', '+998907778899', 'Oshxona + orolcha', 'Instagram', 'warm', 'contract', 41_000_000, 'sales', 30, 5);
-    await lead('lola', 'Lola U.', '+998953004050', 'Mehmonxona devori', 'Telegram', 'cold', 'measure', 22_000_000, 'sales2', 6, 1);
-    await lead('aziza', 'Aziza M.', '+998946001020', 'Bolalar xonasi', 'Telegram', 'warm', 'contract', 24_500_000, 'sales', 25, 2);
+    await lead('sardor', 'Sardor K.', '+998907778899', 'Oshxona + orolcha', 'Instagram', 'warm', 'won', 41_000_000, 'sales', 30, 5);
+    await lead('lola', 'Lola U.', '+998953004050', 'Mehmonxona devori', 'Telegram', 'cold', 'contacted', 22_000_000, 'sales2', 6, 1);
+    await lead('aziza', 'Aziza M.', '+998946001020', 'Bolalar xonasi', 'Telegram', 'warm', 'won', 24_500_000, 'sales', 25, 2);
     await lead('rustam', 'Rustam Q.', '+998881112233', 'Garderob', 'Instagram', 'cold', 'offer', 17_000_000, 'sales2', 8, 2);
     await lead('timur', 'Timur O.', '+998905556677', 'Oshxona mebeli, 4 m', 'Tavsiya', 'warm', 'offer', 36_000_000, 'sales', 7, 1);
     await lead('shahlo', 'Shahlo B.', '+998909090807', 'Mehmonxona mebeli', 'Tavsiya', 'hot', 'contract', 33_000_000, 'sales', 10, 0);
-    await lead('kamola', 'Kamola Y.', '+998937776655', 'Shkaf-kupe', 'Instagram', 'warm', 'contract', 17_000_000, 'sales2', 40, 10);
+    await lead('kamola', 'Kamola Y.', '+998937776655', 'Shkaf-kupe', 'Instagram', 'warm', 'won', 17_000_000, 'sales2', 40, 10);
 
     // ---------- Buyurtmalar ----------
     const O = {};
@@ -70,13 +70,13 @@ async function seed() {
       O[key] = (await run(`INSERT INTO orders (number, lead_id, client_name, client_phone, item, stage, total, paid, due_date, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
         number, leadKey ? L[leadKey] : null, client, phone, item, stage, total, paid, at(dueOffset, 18), at(-20, 10))).id;
     };
-    await order('o209', '№209', 'sardor', 'Sardor K.', '+998907778899', 'Oshxona + orolcha', 'production', 41_000_000, 20_500_000, 4);
+    await order('o209', '№209', 'sardor', 'Sardor K.', '+998907778899', 'Oshxona + orolcha', 'cutting', 41_000_000, 28_700_000, 4);
     await order('o205', '№205', 'aziza', 'Aziza M.', '+998946001020', 'Bolalar xonasi', 'delivery', 24_500_000, 17_150_000, 1);
-    await order('o198', '№198', 'kamola', 'Kamola Y.', '+998937776655', 'Shkaf-kupe', 'install', 17_000_000, 10_200_000, -2);
-    await order('o196', '№196', null, 'Farrux E.', '+998977001122', 'Oshxona mebeli', 'install', 29_000_000, 14_500_000, -5);
-    await order('o211', '№211', null, 'Iroda N.', '+998903332211', 'Yotoqxona shkafi', 'production', 21_000_000, 10_500_000, 7);
-    await order('o212', '№212', null, 'Bahodir S.', '+998906665544', 'Ofis qabulxonasi', 'design', 26_000_000, 7_800_000, 18);
-    await order('o213', '№213', null, 'Zuhra A.', '+998931114455', 'Dahliz + oyna shkaf', 'measure', 14_000_000, 4_200_000, 25);
+    await order('o198', '№198', 'kamola', 'Kamola Y.', '+998937776655', 'Shkaf-kupe', 'install', 17_000_000, 11_900_000, -2);
+    await order('o196', '№196', null, 'Farrux E.', '+998977001122', 'Oshxona mebeli', 'install', 29_000_000, 20_300_000, -5);
+    await order('o211', '№211', null, 'Iroda N.', '+998903332211', 'Yotoqxona shkafi', 'edging', 21_000_000, 14_700_000, 7);
+    await order('o212', '№212', null, 'Bahodir S.', '+998906665544', 'Ofis qabulxonasi', 'drawings', 26_000_000, 18_200_000, 18);
+    await order('o213', '№213', null, 'Zuhra A.', '+998931114455', 'Dahliz + oyna shkaf', 'accepted', 14_000_000, 4_200_000, 25);
     await order('o191', '№191', null, 'Otabek D.', '+998935550099', 'Ofis mebeli', 'closed', 38_000_000, 38_000_000, -10);
 
     // ---------- Kassa (tranzaksiyalar) ----------
@@ -130,6 +130,7 @@ async function seed() {
 }
 
 await seed();
+await (await import('../sales.js')).migrateProcess();
 
 // Agent birinchi ko'rikni qiladi (tavsiyalar va xarid so'rovlari bazaga yoziladi)
 const { scan } = await import('../agent/brain.js');

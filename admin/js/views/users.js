@@ -62,7 +62,7 @@ function draw(root, ctx) {
       <tbody>
       ${list.map((u) => `
         <tr class="${u.active ? '' : 'row-off'}">
-          <td><div class="who"><span class="avatar sm">${esc(u.initials)}</span><div><b>${esc(u.name)}</b><small>${esc(u.title || '')}${u.phone ? ` · ${esc(u.phone)}` : ''}</small></div></div></td>
+          <td><div class="who"><span class="avatar sm">${esc(u.initials)}</span><div><b>${esc(u.name)}</b><small>${esc(u.title || '')}${u.positionName && u.positionName !== u.title ? ` · ${esc(u.positionName)}` : ''}${u.phone ? ` · ${esc(u.phone)}` : ''}</small></div></div></td>
           <td><span class="pill ${u.role === 'owner' ? 'p-today' : 'p-ok'}">${esc(u.roleName)}</span></td>
           <td>${u.hasLogin ? `<code>${esc(u.login)}</code>` : '<span class="muted">Login yo‘q</span>'}${u.telegram ? '<small>Telegram ulangan</small>' : ''}</td>
           <td><div class="chips">${u.permissions.map((p) => `<span class="chip">${SHORT[p] || p}</span>`).join('') || '<span class="muted">—</span>'}</div></td>
@@ -133,8 +133,12 @@ function userForm(u, ctx) {
     <h2>${isNew ? 'Yangi xodim' : `${esc(u.name)} — tahrirlash`}</h2>
     <div class="grid-2">
       <label class="field">Ism familiya<input name="name" required value="${esc(u?.name || '')}" placeholder="Masalan, Aziz Rahimov"></label>
-      <label class="field">Lavozim<input name="title" value="${esc(u?.title || '')}" placeholder="Masalan, Sotuv menejeri"></label>
+      <label class="field">Lavozim (matn)<input name="title" value="${esc(u?.title || '')}" placeholder="Masalan, Sotuv menejeri"></label>
     </div>
+    <label class="field">Jarayondagi lavozim
+        <select name="position"><option value="">— tanlanmagan —</option>${Object.entries(ref.positions || {}).map(([k, v]) => `<option value="${k}" ${k === (u?.position || (isNew ? 'sales' : '')) ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+      </label>
+    <p class="muted" style="margin:-6px 0 0;font-size:12px">Jarayonda mas’ul shu lavozim bo‘yicha avtomatik tanlanadi: o‘lchov — O‘lchovchiga, dizayn — Dizaynerga, kesish — Kesish ustasiga va hokazo.</p>
     <div class="grid-2">
       <label class="field">Rol
         <select name="role" ${isSelf ? 'disabled' : ''}>${Object.entries(ref.roles).map(([k, v]) => `<option value="${k}" ${k === role ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
@@ -174,6 +178,10 @@ function userForm(u, ctx) {
     form.querySelectorAll('[name=perm]').forEach((c) => { c.checked = r === 'owner' || defs.has(c.value); c.disabled = r === 'owner'; });
     if (!form.title.value || Object.values(ref.roles).includes(form.title.value)) form.title.value = ref.roles[r];
   };
+  form.position.onchange = () => {
+    const known = [...Object.values(ref.roles), ...Object.values(ref.positions || {})];
+    if (form.position.value && (!form.title.value || known.includes(form.title.value))) form.title.value = ref.positions[form.position.value];
+  };
   const giveLogin = form.giveLogin;
   const syncLogin = () => form.querySelectorAll('.login-fields input').forEach((i) => { i.disabled = giveLogin && !giveLogin.checked; });
   giveLogin?.addEventListener('change', syncLogin);
@@ -185,6 +193,7 @@ function userForm(u, ctx) {
       name: form.name.value.trim(),
       title: form.title.value.trim(),
       phone: form.phone.value.trim(),
+      position: form.position.value,
       permissions: [...form.querySelectorAll('[name=perm]:checked')].map((c) => c.value),
     };
     if (!isSelf) body.role = form.role.value;
@@ -321,8 +330,11 @@ function approveForm(r, ctx) {
     <div data-pane="new" ${mode0 === 'new' ? '' : 'hidden'} style="display:${mode0 === 'new' ? 'flex' : 'none'};flex-direction:column;gap:14px">
       <div class="grid-2">
         <label class="field">Ism familiya<input name="name" value="${esc(r.name)}"></label>
-        <label class="field">Lavozim<input name="title" value="${esc(ref.roles[role])}"></label>
+        <label class="field">Lavozim (matn)<input name="title" value="${esc(ref.roles[role])}"></label>
       </div>
+      <label class="field">Jarayondagi lavozim
+        <select name="position"><option value="">— tanlanmagan —</option>${Object.entries(ref.positions || {}).map(([k, v]) => `<option value="${k}" ${k === 'sales' ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+      </label>
       <div class="grid-2">
         <label class="field">Rol<select name="role">${Object.entries(ref.roles).map(([k, v]) => `<option value="${k}" ${k === role ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
         <label class="field">Telefon<input name="phone" value="${esc(r.phone || '')}"></label>
@@ -386,7 +398,7 @@ function approveForm(r, ctx) {
       if (form.newPass.checked || !sel.hasLogin) { body.password = form.password.value; if (!sel.hasLogin) body.login = form.login.value.trim(); }
     } else {
       body = {
-        mode, name: form.name.value.trim(), title: form.title.value.trim(), role: form.role.value, phone: form.phone.value.trim(),
+        mode, name: form.name.value.trim(), title: form.title.value.trim(), role: form.role.value, phone: form.phone.value.trim(), position: form.position.value,
         login: form.login.value.trim(), password: form.password.value,
         permissions: [...form.querySelectorAll('[name=perm]:checked')].map((c) => c.value),
       };

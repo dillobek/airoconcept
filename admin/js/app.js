@@ -29,7 +29,7 @@ const ROUTES = {
   sozlamalar: { section: 'settings', render: renderSettings, meta: settingsMeta, icon: icons.gear },
 };
 
-const SUB_TABS = { yozishmalar: true, reklama: true };
+const SUB_TABS = { yozishmalar: true, reklama: true, crm: true, erp: true };
 let me = null;
 let events = null;
 let rendering = false;

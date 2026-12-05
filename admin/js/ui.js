@@ -106,3 +106,48 @@ export async function act(btn, fn) {
 }
 
 export const logoutIcon = svg('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>', 'width="18" height="18"');
+
+// ---------------------------------------------------------------- Yon panel (lid / buyurtma kartasi)
+let drawerDlg = null;
+/** O'ng tomondan ochiladigan panel (telefonda — to'liq ekran). render(body) har safar chaqiriladi. */
+export function openDrawer({ title = '', render, onClose } = {}) {
+  if (!drawerDlg) {
+    drawerDlg = document.createElement('dialog');
+    drawerDlg.className = 'drawer';
+    document.body.appendChild(drawerDlg);
+    drawerDlg.addEventListener('click', (e) => { if (e.target === drawerDlg) drawerDlg.close(); });
+  }
+  drawerDlg.innerHTML = `<div class="drawer-in"><header class="drawer-head"><h2 class="drawer-title">${esc(title)}</h2>
+    <button type="button" class="round-btn" data-dclose aria-label="Yopish">✕</button></header><div class="drawer-body"></div></div>`;
+  const body = drawerDlg.querySelector('.drawer-body');
+  drawerDlg.querySelector('[data-dclose]').onclick = () => drawerDlg.close();
+  drawerDlg.onclose = () => { onClose?.(); };
+  const api = {
+    el: body,
+    setTitle: (t) => { drawerDlg.querySelector('.drawer-title').textContent = t; },
+    close: () => drawerDlg.close(),
+    isOpen: () => drawerDlg.open,
+    rerender: async () => { const top = body.scrollTop; await render(body, api); body.scrollTop = top; },
+  };
+  if (!drawerDlg.open) drawerDlg.showModal();
+  body.innerHTML = '<p class="muted" style="padding:20px">Yuklanmoqda…</p>';
+  Promise.resolve(render(body, api)).catch((e) => { body.innerHTML = `<p class="text-red" style="padding:20px">${esc(e.message || 'Xatolik')}</p>`; });
+  return api;
+}
+
+const pad2 = (n) => String(n).padStart(2, '0');
+/** ISO → <input type="datetime-local"> qiymati (mahalliy vaqt) */
+export function toLocalInput(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+export const toDateInput = (iso) => (iso ? toLocalInput(iso).slice(0, 10) : '');
+/** datetime-local → ISO (UTC) */
+export const fromLocalInput = (v) => (v ? new Date(v).toISOString() : null);
+/** Qisqa sana-vaqt: "06.12 14:00" */
+export function fmtDT(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}

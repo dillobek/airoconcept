@@ -4,6 +4,7 @@ import { all, get, run, nowIso } from '../db/index.js';
 import { emit, broadcast } from '../events.js';
 import { sendMetaMessage, fetchProfile } from './graph.js';
 import { sendMessage as tgSend, escHtml } from '../telegram.js';
+import { initLead, logActivity } from '../sales.js';
 
 export const CHANNELS = { instagram: 'Instagram', facebook: 'Facebook', telegram: 'Telegram' };
 
@@ -14,7 +15,7 @@ export const DEFAULT_RULES = {
   greeting: 'Assalomu alaykum! Airo Concept’ga yozganingiz uchun rahmat 😊 Qanday mebel kerak? Xona o‘lchami va telefon raqamingizni qoldirsangiz, menejerimiz tez orada bog‘lanadi.',
   keywords: [
     { match: 'narx, нарх, qancha, цена, сколько', reply: 'Narx o‘lcham, material va furnituraga bog‘liq. Bepul o‘lchovga yozib qo‘yaylikmi? Telefon raqamingizni qoldiring 🙌' },
-    { match: 'manzil, adres, адрес, qayerda', reply: 'Showroom’imiz Toshkentda. Aniq manzil va mo‘ljalni menejerimiz yuboradi — telefon raqamingizni qoldiring.' },
+    { match: 'manzil, adres, адрес, qayerda', reply: 'Showroom’imiz Andijonda. Aniq manzil va mo‘ljalni menejerimiz yuboradi — telefon raqamingizni qoldiring.' },
   ],
   phoneThanks: 'Rahmat! Raqamingizni oldik, menejerimiz tez orada qo‘ng‘iroq qiladi ✅',
   useAI: false,
@@ -105,8 +106,9 @@ async function ensureLead(conv, { text, campaignId = null }) {
   if (!lead) {
     const { id } = await run(`INSERT INTO leads (name, phone, item, source, temp, stage, note, campaign_id, last_contact_at) VALUES (?,?,?,?, 'warm', 'new', ?, ?, ?)`,
       conv.name || conv.username || `${CHANNELS[conv.channel]} mijoz`, phone, 'Yozishmadan (aniqlanmoqda)', CHANNELS[conv.channel],
-      `Birinchi xabar: ${String(text).slice(0, 300)}`, campaignId, nowIso());
+      `Birinchi xabar: ${String(text).slice(0, 300)}`, campaignId, null);
     lead = { id };
+    await initLead(id, `${CHANNELS[conv.channel]} orqali yozdi: «${String(text).slice(0, 120)}»`);
     emit('lead.created', { actor: { name: 'Yozishmalar' }, entity: 'lead', entityId: id, details: `${CHANNELS[conv.channel]}: ${conv.name || conv.external_id}`, scope: 'crm', message: `💬 Yangi lid ${CHANNELS[conv.channel]}dan: ${conv.name || 'mijoz'}` });
   }
   await run('UPDATE conversations SET lead_id = ? WHERE id = ? AND lead_id IS NULL', lead.id, conv.id);
@@ -135,7 +137,12 @@ export async function sendReply(convId, text, { user = null, sender } = {}) {
   const id = await addMessage(conv.id, { direction: 'out', sender: sender || user?.name || 'operator', userId: user?.id || null, text: body, externalId: res.externalId, status: error ? 'failed' : 'sent', error });
   if (user) {
     await run('UPDATE conversations SET last_human_at = ?, unread = 0 WHERE id = ?', nowIso(), conv.id);
-    if (conv.lead_id) await run(`UPDATE leads SET last_contact_at = ?, stage = CASE WHEN stage = 'new' THEN 'contacted' ELSE stage END, updated_at = ? WHERE id = ?`, nowIso(), nowIso(), conv.lead_id);
+    if (conv.lead_id) {
+      await run(`UPDATE leads SET last_contact_at = ?, attempts = 0, updated_at = ?,
+          next_action = CASE WHEN stage = 'new' THEN 'Telefon raqamini olish va qo‘ng‘iroq qilish' ELSE next_action END,
+          next_action_at = CASE WHEN stage = 'new' THEN ? ELSE next_action_at END WHERE id = ?`, nowIso(), nowIso(), new Date(Date.now() + 2 * 3_600_000).toISOString(), conv.lead_id);
+      await logActivity(conv.lead_id, user, 'outcome', { outcome: 'message', text: `${CHANNELS[conv.channel]}: ${body.slice(0, 200)}` });
+    }
   }
   broadcast('inbox', { conversationId: conv.id });
   if (error) throw Object.assign(new Error(error), { status: 502, messageId: id });
@@ -212,6 +219,7 @@ export async function recordLeadgen({ name, phone, extra, platform, campaignId }
   }
   const { id } = await run(`INSERT INTO leads (name, phone, item, source, temp, stage, note, campaign_id, last_contact_at) VALUES (?,?,?,?, 'hot', 'new', ?, ?, NULL)`,
     name, phone, 'Lead Ads formasi', platform, extra ? `Forma: ${extra}` : null, campaignId);
+  await initLead(id, `${platform} Lead Ads formasi${extra ? `: ${extra}` : ''}`);
   emit('lead.created', { actor: { name: 'Meta Lead Ads' }, entity: 'lead', entityId: id, details: name, scope: 'crm', message: `📝 Lead Ads: ${name}` });
   return id;
 }

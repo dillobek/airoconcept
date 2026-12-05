@@ -6,6 +6,7 @@ import { emit, broadcast } from '../events.js';
 import { tx, nowIso } from '../db/index.js';
 import { sendMessage, webAppKeyboard, setMenuButton, resetMenuButton, escHtml, telegramEnabled, getWebappUrl } from '../telegram.js';
 import { config } from '../config.js';
+import { POSITIONS } from '../process.js';
 
 const r = Router();
 r.use(requirePerm('users'));
@@ -15,7 +16,7 @@ const digits = (s) => String(s || '').replace(/\D/g, '');
 
 function view(u) {
   return {
-    id: u.id, name: u.name, title: u.title, role: u.role, roleName: ROLES[u.role] || u.role,
+    id: u.id, name: u.name, title: u.title, role: u.role, roleName: ROLES[u.role] || u.role, position: u.position || null, positionName: POSITIONS[u.position] || '',
     login: u.email, phone: u.phone, initials: u.initials, active: !!u.active,
     hasLogin: !!u.password_hash, permissions: userPerms(u), telegram: !!u.telegram_id,
     lastLoginAt: u.last_login_at, createdAt: u.created_at,
@@ -54,15 +55,15 @@ const activeOwners = async (exceptId) => Number((await get(`SELECT COUNT(*) c FR
 // Ro'yxat + rollar va ruxsatlar ma'lumotnomasi
 r.get('/', async (req, res) => {
   const users = (await all(`SELECT * FROM users WHERE role != 'agent' ORDER BY active DESC, CASE role WHEN 'owner' THEN 0 WHEN 'sales' THEN 1 WHEN 'accountant' THEN 2 WHEN 'coordinator' THEN 3 ELSE 4 END, name`)).map(view);
-  res.json({ users, roles: ROLES, permissions: PERMISSIONS, defaults: DEFAULT_PERMS, meId: req.user.id });
+  res.json({ users, roles: ROLES, permissions: PERMISSIONS, defaults: DEFAULT_PERMS, positions: POSITIONS, meId: req.user.id });
 });
 
 async function insertUser(b, actorId, telegramId = null) {
   const { id } = await run(
-    `INSERT INTO users (name, title, role, email, phone, password_hash, initials, permissions, telegram_id, active, created_by) VALUES (?,?,?,?,?,?,?,?,?,1,?)`,
-    b.name.trim(), (b.title || ROLES[b.role]).trim(), b.role, b.login ? b.login.trim().toLowerCase() : null,
+    `INSERT INTO users (name, title, role, email, phone, password_hash, initials, permissions, telegram_id, active, created_by, position) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)`,
+    b.name.trim(), (b.title || POSITIONS[b.position] || ROLES[b.role]).trim(), b.role, b.login ? b.login.trim().toLowerCase() : null,
     b.phone ? b.phone.trim() : null, b.password ? hashPassword(b.password) : null, initialsOf(b.name),
-    cleanPerms(b.role, b.permissions), telegramId, actorId,
+    cleanPerms(b.role, b.permissions), telegramId, actorId, POSITIONS[b.position] ? b.position : null,
   );
   return id;
 }
@@ -191,6 +192,7 @@ r.patch('/:id', async (req, res) => {
     active ? 1 : 0,
     deactivated || (b.unlinkTelegram && u.telegram_id) ? 1 : 0, // kirish uzilsa, ochiq sessiyalar ham yopiladi
     u.id);
+  if (b.position !== undefined) await run('UPDATE users SET position = ? WHERE id = ?', POSITIONS[b.position] ? b.position : null, u.id);
 
   if (b.unlinkTelegram && u.telegram_id) {
     await run('UPDATE users SET telegram_id = NULL WHERE id = ?', u.id);

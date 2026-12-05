@@ -1,26 +1,33 @@
 import { Router } from 'express';
-import { all, get, run, tx, nowIso } from '../db/index.js';
+import { all, get, run, nowIso } from '../db/index.js';
 import { requireSection, requirePerm } from '../auth.js';
 import { emit } from '../events.js';
 import { approvePurchase, rejectPurchase } from './purchase-actions.js';
-import { notifyClientForOrder } from '../clients.js';
-import { orderView, cashBalances, monthStats, CATEGORY_NAMES, ORDER_STAGES } from '../domain.js';
+import { recordPayment } from '../sales.js';
+import { advanceOrder, recordQc, signAct, reassignStage, orderTimeline, gateError } from '../production.js';
+import { ORDER_STAGES as ORDER_FLOW, QC_CHECKS, POSITIONS } from '../process.js';
+import { orderView, cashBalances, monthStats, CATEGORY_NAMES } from '../domain.js';
 
 const r = Router();
 r.use(requireSection('erp'));
+
+const wrap = (fn) => async (req, res) => {
+  try { await fn(req, res); } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'Server xatosi' }); if (!e.status) console.error('[erp]', e); }
+};
+const ORDER_SQL = `SELECT o.*, u.name AS owner_name FROM orders o LEFT JOIN users u ON u.id = o.stage_owner_id`;
 
 const METHODS = ['naqd', 'karta'];
 const CATEGORIES = Object.keys(CATEGORY_NAMES);
 
 r.get('/overview', async (req, res) => {
-  const orders = (await all(`SELECT * FROM orders ORDER BY CASE stage WHEN 'closed' THEN 1 ELSE 0 END, created_at DESC, id DESC`)).map(orderView);
+  const orders = (await all(`${ORDER_SQL} ORDER BY CASE o.stage WHEN 'closed' THEN 1 ELSE 0 END, o.created_at DESC, o.id DESC`)).map(orderView);
   const open = orders.filter((o) => o.rest > 0);
   res.json({
     cash: (await cashBalances()),
     month: (await monthStats()),
     debt: { total: open.reduce((a, o) => a + o.rest, 0), overdueCount: open.filter((o) => o.overdue).length },
     orders,
-    orderStages: ORDER_STAGES,
+    orderStages: ORDER_FLOW.map((x) => ({ id: x.id, n: x.n, name: x.name, todo: x.todo, gate: x.gate || null, owners: x.owners.map((p) => POSITIONS[p]) })),
     transactions: (await all(`SELECT t.*, u.name AS created_by_name FROM transactions t LEFT JOIN users u ON u.id = t.created_by WHERE category != 'boshlangich' ORDER BY date DESC, id DESC LIMIT 8`)),
     stock: (await all(`SELECT * FROM stock_items ORDER BY CAST(qty AS REAL) / max_qty`)),
     purchases: (await all(`SELECT p.*, u.name AS decided_by_name FROM purchase_requests p LEFT JOIN users u ON u.id = p.decided_by ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC LIMIT 4`)),
@@ -41,37 +48,48 @@ r.post('/transactions', async (req, res) => {
   res.status(201).json({ id });
 });
 
-// Buyurtma bo'yicha to'lov qabul qilish -> kassa + buyurtma + savdo
-r.post('/orders/:id/payments', async (req, res) => {
-  const o = (await get('SELECT * FROM orders WHERE id = ?', req.params.id));
-  if (!o) return res.status(404).json({ error: 'Buyurtma topilmadi' });
-  const rest = o.total - o.paid;
-  const amount = Math.min(Math.round(Number(req.body?.amount) || 0), rest);
-  const method = METHODS.includes(req.body?.method) ? req.body.method : 'karta';
-  if (amount <= 0) return res.status(400).json({ error: 'Summa noto‘g‘ri yoki qarz yo‘q' });
-  (await tx(async () => {
-    (await run('UPDATE orders SET paid = paid + ? WHERE id = ?', amount, o.id));
-    (await run(`INSERT INTO transactions (date, title, method, amount, category, order_id, created_by) VALUES (?,?,?,?,'sotuv',?,?)`,
-      nowIso(), `To‘lov — ${o.number} ${o.client_name}`, method, amount, o.id, req.user.id));
-    // qarz yopilsa, eslatish vazifalari ham yopiladi
-    if (amount === rest) (await run(`UPDATE tasks SET done = 1, done_at = ? WHERE order_id = ? AND done = 0 AND title LIKE 'Qoldiq%'`, nowIso(), o.id));
-  }));
-  emit('payment.received', { actor: req.user, entity: 'order', entityId: o.id, details: `${amount} ${method}`, scope: 'all' });
-  const fmt = (n) => Math.round(n).toLocaleString('ru-RU').replace(/\u00a0/g, ' ');
-  notifyClientForOrder(o.id, `✅ ${o.number} buyurtmangiz bo‘yicha ${fmt(amount)} so‘m to‘lov qabul qilindi.${rest - amount > 0 ? `\nQoldiq: ${fmt(rest - amount)} so‘m.` : '\nBuyurtma to‘liq to‘landi. Rahmat!'}`);
-  res.json(orderView((await get('SELECT * FROM orders WHERE id = ?', o.id))));
-});
+// Buyurtma bo'yicha to'lov: kassa + buyurtma; 70% yetsa — sotuv yakunlanadi va ishlab chiqarish boshlanadi
+r.post('/orders/:id/payments', wrap(async (req, res) => {
+  await recordPayment(Number(req.params.id), req.user, { amount: req.body?.amount, method: req.body?.method });
+  res.json(orderView(await get(`${ORDER_SQL} WHERE o.id = ?`, req.params.id)));
+}));
 
-// Buyurtma bosqichini o'zgartirish
-r.patch('/orders/:id', async (req, res) => {
-  const o = (await get('SELECT * FROM orders WHERE id = ?', req.params.id));
+// Buyurtma kartasi: 13 bosqich tarixi bilan
+r.get('/orders/:id', wrap(async (req, res) => {
+  const o = await get(`${ORDER_SQL} WHERE o.id = ?`, req.params.id);
   if (!o) return res.status(404).json({ error: 'Buyurtma topilmadi' });
-  const stage = ORDER_STAGES.some((s) => s.id === req.body?.stage) ? req.body.stage : o.stage;
-  (await run('UPDATE orders SET stage = ? WHERE id = ?', stage, o.id));
-  emit('order.stage_changed', { actor: req.user, entity: 'order', entityId: o.id, details: `${o.stage} -> ${stage}`, scope: 'all' });
-  if (stage !== o.stage) notifyClientForOrder(o.id, `📦 ${o.number} buyurtmangiz yangi bosqichda: <b>${ORDER_STAGES.find((s) => s.id === stage).name}</b>`);
-  res.json(orderView((await get('SELECT * FROM orders WHERE id = ?', o.id))));
-});
+  const view = orderView(o);
+  res.json({
+    order: { ...view, gateError: gateError(o, o.stage) },
+    timeline: await orderTimeline(o.id),
+    qcChecks: QC_CHECKS,
+    staff: await all(`SELECT id, name, position FROM users WHERE active = 1 AND role != 'agent' ORDER BY name`),
+    payments: await all(`SELECT date, amount, method, title FROM transactions WHERE order_id = ? ORDER BY date`, o.id),
+  });
+}));
+
+// Joriy bosqich bajarildi (tasdiq) → keyingi bosqich
+r.post('/orders/:id/advance', wrap(async (req, res) => {
+  await advanceOrder(Number(req.params.id), req.user, { note: req.body?.note });
+  res.json(orderView(await get(`${ORDER_SQL} WHERE o.id = ?`, req.params.id)));
+}));
+
+// 9-bosqich: sifat nazorati
+r.post('/orders/:id/qc', wrap(async (req, res) => {
+  res.json(await recordQc(Number(req.params.id), req.user, { checks: req.body?.checks || {}, note: req.body?.note }));
+}));
+
+// 13-bosqich: qabul hujjati imzolandi
+r.post('/orders/:id/act', wrap(async (req, res) => {
+  await signAct(Number(req.params.id), req.user);
+  res.json({ ok: true });
+}));
+
+// Mas'ul / muddatni o'zgartirish
+r.patch('/orders/:id', wrap(async (req, res) => {
+  await reassignStage(Number(req.params.id), req.user, { ownerId: req.body?.ownerId, dueAt: req.body?.dueAt });
+  res.json(orderView(await get(`${ORDER_SQL} WHERE o.id = ?`, req.params.id)));
+}));
 
 // Xarid so'rovi: faqat rahbar tasdiqlaydi (pul chiqimi)
 r.post('/purchases/:id/approve', requirePerm('purchases.approve'), async (req, res) => {

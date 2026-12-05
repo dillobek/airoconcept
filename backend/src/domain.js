@@ -1,23 +1,10 @@
 // Biznes qoidalari va hisoblangan qiymatlar (bir joyda, route'lar va agent ishlatadi)
 import { all, get, getSetting } from './db/index.js';
 
-export const LEAD_STAGES = [
-  { id: 'new', name: 'Yangi' },
-  { id: 'contacted', name: 'Aloqa qilindi' },
-  { id: 'measure', name: 'O‘lchov' },
-  { id: 'offer', name: 'Taklif' },
-  { id: 'contract', name: 'Shartnoma' },
-];
+import { LEAD_STAGES, ORDER_STAGES, orderStage, leadStage, ACTIVE_LEAD_STAGES, ADVANCE_SHARE, clientStepIndex, CLIENT_STEPS, POSITIONS } from './process.js';
 
-export const ORDER_STAGES = [
-  { id: 'measure', name: 'O‘lchov' },
-  { id: 'design', name: 'Loyiha' },
-  { id: 'production', name: 'Ishlab chiqarish' },
-  { id: 'delivery', name: 'Yetkazish' },
-  { id: 'install', name: 'O‘rnatish' },
-  { id: 'closed', name: 'Yopildi' },
-];
-export const orderStageName = (id) => ORDER_STAGES.find((s) => s.id === id)?.name || id;
+export { LEAD_STAGES, ORDER_STAGES, POSITIONS };
+export const orderStageName = (id) => orderStage(id).name;
 
 export const SOURCES = ['Instagram', 'Facebook', 'Telegram', 'Sayt', 'Tavsiya'];
 export const ROLE_TITLES = {
@@ -29,22 +16,65 @@ const DAY = 86_400_000;
 export function startOfToday() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
 export function startOfMonth() { const d = startOfToday(); d.setDate(1); return d; }
 
-/** Lid javob kutayotgan kunlar soni (faqat Yangi / Aloqa bosqichlarida) */
+/** Keyingi harakat muddatidan necha kun o'tgan (eski "javob kutmoqda" ko'rsatkichi bilan moslik) */
 export function waitingDays(lead) {
-  if (!['new', 'contacted'].includes(lead.stage)) return 0;
-  const ref = new Date(lead.last_contact_at || lead.created_at).getTime();
-  const days = Math.floor((Date.now() - ref) / DAY);
+  if (!ACTIVE_LEAD_STAGES.includes(lead.stage)) return 0;
+  const ref = lead.next_action_at || (lead.stage === 'new' && !lead.last_contact_at ? lead.created_at : null);
+  if (!ref) return 0;
+  const days = Math.floor((Date.now() - new Date(ref).getTime()) / DAY);
   return days >= 1 ? days : 0;
 }
 
+const MIN = 60_000;
+function ago(ms) {
+  if (ms < 60 * MIN) return `${Math.max(1, Math.round(ms / MIN))} daqiqa`;
+  if (ms < DAY) return `${Math.round(ms / (60 * MIN))} soat`;
+  return `${Math.floor(ms / DAY)} kun`;
+}
+
+/**
+ * Lid holati (SLA): ok | warn | late
+ *  - yangi lidga 10 daqiqada aloqa
+ *  - har bir faol lidda keyingi harakat va muddat bo'lishi shart (Trello qoidasi)
+ *  - bosqichda belgilangan vaqtdan ortiq turib qolmaslik
+ */
+export function leadSla(l, now = Date.now()) {
+  if (!ACTIVE_LEAD_STAGES.includes(l.stage)) return { state: 'ok', text: '' };
+  const st = leadStage(l.stage);
+  if (l.stage === 'new' && !l.last_contact_at) {
+    const waited = now - new Date(l.created_at).getTime();
+    if (waited > st.sla) return { state: 'late', text: `Aloqa yo‘q: ${ago(waited)}` };
+    return { state: 'warn', text: `10 daqiqada qo‘ng‘iroq qiling` };
+  }
+  if (l.next_action_at) {
+    const due = new Date(l.next_action_at).getTime();
+    if (due < now) return { state: 'late', text: `Muddat o‘tdi: ${ago(now - due)}` };
+    if (due - now < 3 * 3_600_000) return { state: 'warn', text: `Bugun: ${new Date(due).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` };
+  } else if (l.stage !== 'new') {
+    return { state: 'warn', text: 'Keyingi harakat belgilanmagan' };
+  }
+  if (st.sla && l.stage_at && !['measure', 'negotiation'].includes(l.stage)) {
+    const inStage = now - new Date(l.stage_at).getTime();
+    if (inStage > st.sla) return { state: 'warn', text: `Bosqichda ${ago(inStage)} (me’yor ${st.slaText})` };
+  }
+  return { state: 'ok', text: '' };
+}
+
 export function leadView(l) {
-  return { ...l, waitingDays: waitingDays(l) };
+  return { ...l, sum: Number(l.sum || 0), waitingDays: waitingDays(l), sla: leadSla(l), stageName: leadStage(l.stage).name };
 }
 
 export function orderView(o) {
-  const rest = o.total - o.paid;
-  const overdue = rest > 0 && o.due_date && new Date(o.due_date) < startOfToday();
-  return { ...o, rest, overdue: !!overdue, stageName: orderStageName(o.stage) };
+  const total = Number(o.total); const paid = Number(o.paid);
+  const rest = total - paid;
+  const overdue = rest > 0 && o.due_date && new Date(o.due_date) < startOfToday() && ['install', 'handover', 'closed'].includes(o.stage);
+  const st = orderStage(o.stage);
+  const stageLate = o.stage !== 'closed' && o.stage_due_at && new Date(o.stage_due_at) < new Date();
+  return {
+    ...o, total, paid, rest, overdue: !!overdue, stageName: st.name, stageN: st.n, stageTodo: st.todo,
+    advanceOk: paid >= Math.round(total * ADVANCE_SHARE), advanceNeed: Math.max(0, Math.round(total * ADVANCE_SHARE) - paid),
+    stageLate: !!stageLate, clientStep: clientStepIndex(o.stage), clientStepName: CLIENT_STEPS[clientStepIndex(o.stage)].name,
+  };
 }
 
 export function taskView(t) {
