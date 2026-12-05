@@ -1,5 +1,5 @@
 import { api, token } from './api.js';
-import { esc, icons, toast, logoutIcon } from './ui.js';
+import { esc, icons, toast } from './ui.js';
 import { renderCrm, crmMeta } from './views/crm.js';
 import { renderErp, erpMeta } from './views/erp.js';
 import { renderCoord, coordMeta } from './views/koordinator.js';
@@ -8,6 +8,8 @@ import { renderUsers, usersMeta } from './views/users.js';
 import { renderSettings, settingsMeta } from './views/settings.js';
 
 const root = document.getElementById('root');
+const tg = window.Telegram?.WebApp;
+const inTelegram = !!tg?.initData;
 
 // hash -> bo'lim
 const ROUTES = {
@@ -36,6 +38,8 @@ const showDemo = ['localhost', '127.0.0.1'].includes(location.hostname);
 
 function renderLogin(error = '') {
   events?.close(); events = null; me = null;
+  document.documentElement.dataset.theme = (() => { try { return localStorage.getItem('airo-theme'); } catch { return null; } })()
+    || (tg?.colorScheme === 'dark' || (!tg?.colorScheme && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light');
   root.innerHTML = `
   <div class="login">
     <form class="login-card" id="login-form">
@@ -68,6 +72,55 @@ function renderLogin(error = '') {
 }
 
 // ---------------- Ilova qobig'i ----------------
+// Kompyuter: yon menyu + yuqori panel.  Telefon va Telegram WebApp: pastki navigatsiya (ilova kabi).
+const store = {
+  get(k, d = null) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* */ } },
+};
+const SHORT = { crm: 'CRM', erp: 'ERP', koordinator: 'Nazorat', vazifalarim: 'Vazifalar', xodimlar: 'Xodimlar', sozlamalar: 'Sozlamalar' };
+const svgI = (d, w = 18) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const I = {
+  chevron: svgI('<path d="M6 9l6 6 6-6"/>', 16),
+  collapse: svgI('<path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/>'),
+  moon: svgI('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'),
+  sun: svgI('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
+  more: svgI('<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>', 22),
+  logout: svgI('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>'),
+};
+
+let collapsed = store.get('airo-collapsed') === '1';
+let openGroup = null;
+let statusCache = { actionsToday: 0, pending: 0, purchasesPending: 0, accessRequests: 0 };
+const mq = window.matchMedia('(max-width: 1023px)');
+
+// ---- Tungi / kunduzgi rejim ----
+function currentTheme() {
+  const saved = store.get('airo-theme');
+  if (saved) return saved;
+  if (tg?.colorScheme) return tg.colorScheme === 'dark' ? 'dark' : 'light';
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+function applyTheme(theme = currentTheme()) {
+  document.documentElement.dataset.theme = theme;
+  if (inTelegram) {
+    const bg = theme === 'dark' ? '#152120' : '#FFFFFF';
+    try { tg.setHeaderColor(bg); tg.setBackgroundColor(theme === 'dark' ? '#0D1615' : '#F4F6F5'); tg.setBottomBarColor?.(bg); } catch { /* eski versiya */ }
+  }
+  const btn = document.getElementById('theme-btn');
+  if (btn) btn.innerHTML = theme === 'dark' ? `${I.sun}<span class="txt">Kunduzgi</span>` : `${I.moon}<span class="txt">Tungi</span>`;
+}
+function toggleTheme() {
+  const next = currentTheme() === 'dark' ? 'light' : 'dark';
+  store.set('airo-theme', next);
+  applyTheme(next);
+  tg?.HapticFeedback?.selectionChanged?.();
+}
+
+// ---- Telefon ko'rinishi: kenglik < 1024 yoki Telegram ichida ----
+const isMobile = () => inTelegram || mq.matches;
+function applyMode() { document.documentElement.classList.toggle('m', isMobile()); }
+mq.addEventListener?.('change', () => { applyMode(); closePopups(); });
+
 function allowedRoutes() {
   return Object.entries(ROUTES).filter(([, r]) => me.permissions.includes(r.section));
 }
@@ -79,19 +132,132 @@ function currentKey() {
 }
 
 function renderShell() {
+  applyMode();
   root.innerHTML = `
-  <div class="layout">
-    <nav class="sidebar" aria-label="Asosiy menyu">
-      <a href="#/" class="brand"><img src="assets/logo.png" alt="Airoconcept logotipi"><span class="brand-text"><b>AIRO</b><small>concept</small></span></a>
-      <div class="nav-group"><span class="nav-label">TIZIMLAR</span><div id="main-nav"></div></div>
-      <div class="nav-group"><span class="nav-label" id="sub-label"></span><div id="sub-nav"></div></div>
-      <div class="agent-status">
-        <div><span class="dot"></span><b>AI agent faol</b></div>
-        <p id="agent-status-text">…</p>
+  <div class="app ${collapsed ? 'collapsed' : 'expanded'}" id="shell">
+    <aside class="snav" aria-label="Asosiy menyu">
+      <div class="snav-head">
+        <a href="#/" class="snav-brand" title="Airoconcept"><img src="assets/logo.png" alt=""><b>Airoconcept</b><small>Mebel · Boshqaruv</small></a>
+        <button class="collapse-btn" id="collapse-btn" type="button" aria-label="Menyuni yig‘ish" title="Menyuni yig‘ish">${I.collapse}</button>
       </div>
-    </nav>
-    <main class="content" id="app"></main>
+      <nav class="snav-list" id="snav-list"></nav>
+      <div class="snav-foot">
+        <div class="agent-mini" title="AI agent"><span class="dot"></span><span id="agent-status-text">AI agent faol</span></div>
+        <button class="snav-item danger" type="button" data-logout>${I.logout}<span class="label">Chiqish</span></button>
+      </div>
+    </aside>
+    <div class="shell-main">
+      <header class="appbar">
+        <img class="appbar-logo" src="assets/logo.png" alt="Airoconcept">
+        <div class="crumbs"><span class="root">Boshqaruv paneli</span><span class="sep">/</span><b id="crumb"></b></div>
+        <div class="appbar-actions">
+          <button class="pill-btn" id="theme-btn" type="button" aria-label="Rejimni almashtirish"></button>
+          <button class="round-btn" id="bell-btn" type="button" aria-label="Bildirishnomalar">${icons.bell}</button>
+          <button class="avatar-btn" id="me-btn" type="button" aria-label="Profil menyusi"><span class="avatar">${esc(me.initials || '?')}</span></button>
+        </div>
+      </header>
+      <main class="content" id="app"></main>
+    </div>
+    <nav class="tabbar" id="tabbar" aria-label="Pastki menyu"></nav>
   </div>`;
+  applyTheme();
+  document.getElementById('collapse-btn').onclick = () => {
+    collapsed = !collapsed; store.set('airo-collapsed', collapsed ? '1' : '0');
+    const sh = document.getElementById('shell');
+    sh.classList.toggle('collapsed', collapsed); sh.classList.toggle('expanded', !collapsed);
+  };
+  document.getElementById('theme-btn').onclick = toggleTheme;
+  document.getElementById('bell-btn').onclick = (e) => { e.stopPropagation(); togglePopup('bell'); };
+  document.getElementById('me-btn').onclick = (e) => { e.stopPropagation(); togglePopup('me'); };
+}
+
+function badgeFor(key) {
+  if (key === 'xodimlar' && statusCache.accessRequests) return `<span class="nav-badge" title="Kirish so‘rovlari">${statusCache.accessRequests}</span>`;
+  return '';
+}
+
+function renderNav(key) {
+  const routes = allowedRoutes();
+  // yon menyu: bo'limlar va ochiladigan kichik bo'limlar
+  document.getElementById('snav-list').innerHTML = routes.map(([k, v]) => {
+    const active = k === key;
+    const open = openGroup === k || (openGroup === null && active);
+    const hasSub = v.meta.sub.length > 1;
+    return `<div class="snav-group ${open && hasSub ? 'open' : ''}">
+      <button type="button" class="snav-item ${active ? 'active' : ''}" data-go="${k}" ${active ? 'aria-current="page"' : ''} title="${esc(v.meta.label)}">
+        ${v.icon}<span class="label">${esc(v.meta.label)}</span>${badgeFor(k)}${hasSub ? `<span class="chev" data-toggle="${k}">${I.chevron}</span>` : ''}
+      </button>
+      ${hasSub ? `<div class="snav-sub">${v.meta.sub.map((s, i) => `<button type="button" class="${active && i === 0 ? 'on' : ''}" data-sub="${esc(s)}" data-route="${k}" data-first="${i === 0 ? 1 : 0}">${esc(s)}</button>`).join('')}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  // pastki menyu: 5 tagacha, ko'p bo'lsa "Yana"
+  const max = 5;
+  const tabs = routes.length > max ? routes.slice(0, max - 1) : routes;
+  const rest = routes.length > max ? routes.slice(max - 1) : [];
+  const restActive = rest.some(([k]) => k === key);
+  document.getElementById('tabbar').innerHTML = tabs.map(([k, v]) =>
+    `<button type="button" class="tab ${k === key ? 'active' : ''}" data-go="${k}" ${k === key ? 'aria-current="page"' : ''}>${v.icon}<span class="lbl">${esc(SHORT[k] || v.meta.label)}</span>${badgeFor(k)}</button>`).join('')
+    + (rest.length ? `<button type="button" class="tab ${restActive ? 'active' : ''}" id="more-btn">${I.more}<span class="lbl">Yana</span>${rest.some(([k]) => badgeFor(k)) ? '<span class="nav-badge">!</span>' : ''}</button>` : '');
+
+  document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = (e) => {
+    const k = b.dataset.go;
+    if (e.target.closest('[data-toggle]') || (k === key && !isMobile())) {
+      openGroup = (openGroup === k || (openGroup === null && k === key)) ? '' : k;
+      return renderNav(key);
+    }
+    tg?.HapticFeedback?.selectionChanged?.();
+    openGroup = null;
+    location.hash = `#/${k}`;
+  }));
+  document.querySelectorAll('.snav-sub [data-sub]').forEach((b) => (b.onclick = () => {
+    if (b.dataset.first === '1') { location.hash = `#/${b.dataset.route}`; return; }
+    toast(`«${b.dataset.sub}» bo‘limi keyingi bosqichda qo‘shiladi`);
+  }));
+  document.getElementById('more-btn')?.addEventListener('click', (e) => { e.stopPropagation(); openSheet(rest, key); });
+}
+
+// ---- Ochiladigan oynalar: bildirishnomalar, profil, "Yana" ----
+function closePopups() { document.querySelectorAll('.dropdown, .sheet, .sheet-backdrop').forEach((x) => x.remove()); }
+document.addEventListener('click', (e) => { if (!e.target.closest('.dropdown, .sheet')) closePopups(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopups(); });
+
+function togglePopup(kind) {
+  const was = document.querySelector(`.dropdown[data-kind="${kind}"]`);
+  closePopups();
+  if (was) return;
+  const s = statusCache;
+  const perms = me.permissions;
+  let html;
+  if (kind === 'bell') {
+    const items = [
+      perms.includes('users') && s.accessRequests ? ['xodimlar', 'Kirish so‘rovlari', 'Telegram orqali ruxsat kutmoqda', s.accessRequests] : null,
+      perms.includes('erp') && s.purchasesPending ? ['erp', 'Xarid so‘rovlari', 'Tasdig‘ingizni kutmoqda', s.purchasesPending] : null,
+      s.pending && ['crm', 'erp', 'coord'].some((x) => perms.includes(x)) ? [perms.includes('crm') ? 'crm' : (perms.includes('coord') ? 'koordinator' : null), 'Agent tavsiyalari', 'Bajarish yoki rad etish kerak', s.pending] : null,
+    ].filter((x) => x && x[0]);
+    html = `<h3>Bildirishnomalar</h3>${items.map(([k, t, d, n]) => `<button class="dd-item" data-go-dd="${k}"><span>${t}<small>${d}</small></span><span class="num">${n}</span></button>`).join('') || '<div class="dd-empty">Yangi bildirishnoma yo‘q</div>'}
+      <div class="dd-empty" style="padding-top:4px">AI agent bugun ${s.actionsToday} ta ishni bajardi.</div>`;
+  } else {
+    html = `<div class="dd-me"><span class="avatar">${esc(me.initials || '?')}</span><div><b>${esc(me.name)}</b><small>${esc(me.title || me.roleName || '')}${me.login ? ` · ${esc(me.login)}` : ''}</small></div></div>
+      <button class="dd-item" id="dd-theme">${currentTheme() === 'dark' ? I.sun : I.moon}<span>${currentTheme() === 'dark' ? 'Kunduzgi rejim' : 'Tungi rejim'}</span></button>
+      <button class="dd-item danger" data-logout>${I.logout}<span>Chiqish</span></button>`;
+  }
+  document.querySelector('.appbar').insertAdjacentHTML('beforeend', `<div class="dropdown" data-kind="${kind}" role="menu">${html}</div>`);
+  const dd = document.querySelector('.dropdown');
+  dd.querySelectorAll('[data-go-dd]').forEach((b) => (b.onclick = () => { closePopups(); location.hash = `#/${b.dataset.goDd}`; }));
+  dd.querySelector('#dd-theme')?.addEventListener('click', () => { toggleTheme(); closePopups(); });
+}
+
+function openSheet(rest, key) {
+  closePopups();
+  document.body.insertAdjacentHTML('beforeend', `<div class="sheet-backdrop"></div><div class="sheet" role="dialog" aria-label="Boshqa bo‘limlar">
+    ${rest.map(([k, v]) => `<button class="dd-item ${k === key ? 'active' : ''}" data-go-dd="${k}">${v.icon}<span>${esc(v.meta.label)}</span>${badgeFor(k)}</button>`).join('')}
+    <button class="dd-item" id="sh-theme">${currentTheme() === 'dark' ? I.sun : I.moon}<span>${currentTheme() === 'dark' ? 'Kunduzgi rejim' : 'Tungi rejim'}</span></button>
+    <button class="dd-item danger" data-logout>${I.logout}<span>Chiqish</span></button>
+  </div>`);
+  const sh = document.querySelector('.sheet');
+  sh.querySelectorAll('[data-go-dd]').forEach((b) => (b.onclick = () => { closePopups(); location.hash = `#/${b.dataset.goDd}`; }));
+  sh.querySelector('#sh-theme').onclick = () => { toggleTheme(); closePopups(); };
 }
 
 async function renderRoute() {
@@ -99,21 +265,17 @@ async function renderRoute() {
   rendering = true;
   try {
     const key = currentKey();
-    if (!key) { root.innerHTML = '<div class="login"><div class="login-card"><h1>Panel yo‘q</h1><p>Sizga hali hech qaysi bo‘limga ruxsat berilmagan. Rahbarga murojaat qiling.</p><button class="btn" id="logout">Chiqish</button></div></div>'; return; }
+    if (!key) { root.innerHTML = '<div class="login"><div class="login-card"><h1>Panel yo‘q</h1><p>Sizga hali hech qaysi bo‘limga ruxsat berilmagan. Rahbarga murojaat qiling.</p><button class="btn" data-logout>Chiqish</button></div></div>'; return; }
     if (location.hash !== `#/${key}`) history.replaceState(null, '', `#/${key}`);
     const r = ROUTES[key];
-    document.getElementById('main-nav').innerHTML = allowedRoutes().map(([k, v]) =>
-      `<a href="#/${k}" class="nav-item ${k === key ? 'active' : ''}" ${k === key ? 'aria-current="page"' : ''}>${v.icon}${esc(v.meta.label)}</a>`).join('');
-    document.getElementById('sub-label').textContent = r.meta.label.toUpperCase();
-    const sub = document.getElementById('sub-nav');
-    sub.innerHTML = r.meta.sub.map((s, i) => `<button type="button" class="sub-item ${i === 0 ? 'active' : ''}" data-sub="${esc(s)}">${esc(s)}</button>`).join('');
-    sub.querySelectorAll('[data-sub]').forEach((b) => { if (!b.classList.contains('active')) b.onclick = () => toast(`«${b.dataset.sub}» bo‘limi keyingi bosqichda qo‘shiladi`); });
+    renderNav(key);
+    document.getElementById('crumb').textContent = r.meta.label;
     document.title = `${r.meta.label} — Airoconcept`;
 
     const app = document.getElementById('app');
     if (!app.dataset.key || app.dataset.key !== key) { app.innerHTML = '<div class="loading">Yuklanmoqda…</div>'; app.dataset.key = key; }
     await r.render(app, { me, refresh: renderRoute, topbar });
-    updateAgentStatus();
+    updateAgentStatus(key);
   } catch (e) {
     if (e.status !== 401) toast(e.message);
   } finally {
@@ -122,31 +284,25 @@ async function renderRoute() {
   }
 }
 
-/** Har bir sahifa tepasidagi foydalanuvchi bloki */
+/** Sahifa tepasidagi qo'shimcha qator (masalan, qidiruv). Foydalanuvchi bloki endi yuqori panelda. */
 function topbar(left = '') {
-  return `<div class="topbar">${left}
-    <div class="user">
-      <span class="avatar">${esc(me.initials || '?')}</span>
-      <div class="user-meta"><b>${esc(me.name)}</b><span>${esc(me.title || '')}</span></div>
-      <button class="icon-btn logout" id="logout" aria-label="Chiqish" title="Chiqish">${logoutIcon}</button>
-    </div>
-  </div>`;
+  return left ? `<div class="topbar">${left}</div>` : '';
 }
 document.addEventListener('click', (e) => {
-  if (e.target.closest('#logout')) { token.clear(); renderLogin(); }
+  if (e.target.closest('[data-logout], #logout')) { closePopups(); token.clear(); renderLogin(); }
 });
 
-async function updateAgentStatus() {
+async function updateAgentStatus(key) {
   try {
-    const s = await api.get('/agent/status');
-    document.getElementById('agent-status-text').textContent =
-      `Bugun ${s.actionsToday} ta harakat bajardi, ${s.pending + s.purchasesPending} ta ish tasdiq kutmoqda`;
-    // Xodimlar menyusida yangi kirish so'rovlari soni
-    const link = document.querySelector('#main-nav a[href="#/xodimlar"]');
-    if (link) {
-      link.querySelector('.nav-badge')?.remove();
-      if (s.accessRequests) link.insertAdjacentHTML('beforeend', `<span class="nav-badge" title="Kirish so‘rovlari">${s.accessRequests}</span>`);
-    }
+    statusCache = await api.get('/agent/status');
+    const s = statusCache;
+    const el = document.getElementById('agent-status-text');
+    if (el) el.textContent = `AI agent: bugun ${s.actionsToday} ta ish, ${s.pending + s.purchasesPending} ta tasdiq kutmoqda`;
+    const seesAgent = ['crm', 'erp', 'coord'].some((x) => me.permissions.includes(x));
+    const total = (me.permissions.includes('users') ? s.accessRequests : 0) + (me.permissions.includes('erp') ? s.purchasesPending : 0) + (seesAgent ? s.pending : 0);
+    const bell = document.getElementById('bell-btn');
+    if (bell) { bell.querySelector('.badge-dot')?.remove(); if (total) bell.insertAdjacentHTML('beforeend', '<span class="badge-dot"></span>'); }
+    if (key) renderNav(key);
   } catch { /* */ }
 }
 
@@ -175,8 +331,6 @@ window.addEventListener('hashchange', () => { if (me) { renderRoute(); window.sc
 window.addEventListener('airo:logout', () => renderLogin('Sessiya tugadi, qayta kiring'));
 
 // ---------------- Start ----------------
-const tg = window.Telegram?.WebApp;
-const inTelegram = !!tg?.initData;
 
 (async () => {
   // Telegram ichida ochilgan bo'lsa: login-parolsiz, Telegram ID orqali kirish
