@@ -1,7 +1,9 @@
 // Airoconcept Telegram bot (mantiq). Backend ichida ishga tushadi (token adminkadan),
 // yoki alohida: node bot/src/index.js (token .env dan).
-// /start -> rahbarga kirish so'rovi -> rahbar Xodimlar bo'limida ruxsat beradi ->
-// backend xodimga login-parol va "Panelni ochish" (WebApp) tugmasini yuboradi.
+// Bitta bot — ikki xil foydalanuvchi:
+//  * Mijoz: oddiy /start -> mijozlar ilovasi (buyurtma berish, buyurtma holati)
+//  * Xodim: t.me/<bot>?start=xodim -> rahbarga kirish so'rovi -> ruxsatdan keyin xodimlar paneli
+// Xodim login va parolini shu yerda o'zgartira oladi (🔐 Login/parol).
 import { Bot, Keyboard, InlineKeyboard } from 'grammy';
 
 export function createBot({ token, apiUrl, botKey, apiRoot }) {
@@ -21,30 +23,60 @@ export function createBot({ token, apiUrl, botKey, apiRoot }) {
 
   const money = (n) => Math.round(n).toLocaleString('ru-RU').replace(/ /g, ' ');
 
+  const BTN_TASKS = '📋 Vazifalarim';
+  const BTN_REPORT = '📊 Hisobot';
+  const BTN_CREDS = '🔐 Login/parol';
   const menu = (user) => {
     const k = new Keyboard();
-    if (user?.hasTasks) k.text('📋 Vazifalarim');
-    if (user?.canApprove) k.text('📊 Hisobot');
+    if (user?.hasTasks) k.text(BTN_TASKS);
+    if (user?.canApprove) k.text(BTN_REPORT);
+    k.row().text(BTN_CREDS);
     return k.resized();
   };
+
+  // ---- Login/parol o'zgartirish dialogi (chat bo'yicha holat, 5 daqiqa) ----
+  const dialogs = new Map();
+  const TTL = 5 * 60_000;
+  const getDialog = (id) => {
+    const d = dialogs.get(id);
+    if (d && Date.now() - d.ts > TTL) { dialogs.delete(id); return null; }
+    return d || null;
+  };
+  const LOGIN_RE = /^[a-z0-9._@+-]{3,60}$/;
 
   // Faqat shaxsiy chatda ishlaydi
   bot.use(async (ctx, next) => { if (ctx.chat?.type === 'private') await next(); });
 
   async function start(ctx) {
+    dialogs.delete(ctx.chat.id);
+    const payload = String(ctx.match || '').trim().toLowerCase();
     try {
       const r = await call('POST', '/start', {
         telegramId: String(ctx.from.id),
         firstName: ctx.from.first_name,
         lastName: ctx.from.last_name,
         username: ctx.from.username,
+        mode: payload === 'xodim' || payload === 'staff' ? 'staff' : 'client',
       });
+
+      if (r.status === 'client') {
+        await ctx.reply(
+          `Assalomu alaykum${ctx.from.first_name ? `, ${ctx.from.first_name}` : ''}! 👋\n\nAiroconcept — buyurtmaga mebel: oshxona, shkaf-kupe, yotoqxona va ofis mebellari.\n\n🛋 Ilova orqali bepul o‘lchovga yoziling va buyurtmangiz qaysi bosqichda ekanini kuzatib boring.`,
+          { reply_markup: new InlineKeyboard().webApp('🛋 Buyurtma berish', r.clientUrl).row().webApp('📦 Buyurtmalarim', r.clientUrl + '#orders') },
+        );
+        if (!r.phoneVerified) await ctx.reply('Oldingi buyurtmalaringizni ko‘rish uchun Telegram’dagi o‘z telefon kontaktingizni ulashing (ixtiyoriy).', {
+          reply_markup: new Keyboard().requestContact('📱 Raqamimni ulashish').resized().oneTime(),
+        });
+        return;
+      }
 
       if (r.status === 'linked') {
         await ctx.reply(`Assalomu alaykum, ${r.user.name}! 👋\nPanelni pastdagi tugma yoki chapdagi «Panel» menyusi orqali oching.`, {
           reply_markup: new InlineKeyboard().webApp('🚀 Panelni ochish', r.webappUrl),
         });
-        if (r.user.hasTasks || r.user.canApprove) await ctx.reply('Tezkor buyruqlar:', { reply_markup: menu(r.user) });
+        await ctx.reply('Tezkor buyruqlar:', { reply_markup: menu(r.user) });
+        // xodim uchun buyruqlar ro'yxati (mijozlar ko'rmaydi)
+        await ctx.api.setMyCommands(STAFF_COMMANDS, { scope: { type: 'chat', chat_id: ctx.chat.id } }).catch(() => {});
         return;
       }
       if (r.status === 'inactive') {
@@ -67,12 +99,80 @@ export function createBot({ token, apiUrl, botKey, apiRoot }) {
 
   bot.command('start', start);
 
+  async function askCredentials(ctx) {
+    try {
+      const r = await call('GET', `/${ctx.from.id}/credentials`);
+      dialogs.delete(ctx.chat.id);
+      await ctx.reply(
+        `🔐 Kirish ma’lumotlari\nJoriy login: ${r.login || '— (hali yo‘q)'}\n\nNimani o‘zgartirasiz?`,
+        { reply_markup: new InlineKeyboard()
+          .text('🔑 Parolni', 'cred:password').text('👤 Loginni', 'cred:login').row()
+          .text('Ikkalasini', 'cred:both').text('Bekor qilish', 'cred:cancel') },
+      );
+    } catch (e) { await ctx.reply(`❌ ${e.message}`); }
+  }
+  bot.command('parol', askCredentials);
+  bot.hears(BTN_CREDS, askCredentials);
+
+  bot.callbackQuery(/^cred:(password|login|both|cancel)$/, async (ctx) => {
+    const what = ctx.match[1];
+    await ctx.answerCallbackQuery();
+    if (what === 'cancel') { dialogs.delete(ctx.chat.id); return ctx.editMessageText('Bekor qilindi.'); }
+    dialogs.set(ctx.chat.id, { step: what === 'password' ? 'password' : 'login', both: what === 'both', ts: Date.now() });
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    if (what === 'password') await ctx.reply('Yangi parolni yuboring (kamida 6 ta belgi).\n🔒 Xabaringiz xavfsizlik uchun darhol o‘chiriladi.\n\nBekor qilish: /bekor');
+    else await ctx.reply('Yangi loginni yuboring (lotin harflari, raqam, nuqta, _ yoki -; 3–60 belgi).\n\nBekor qilish: /bekor');
+  });
+
+  bot.command('bekor', async (ctx) => { dialogs.delete(ctx.chat.id); await ctx.reply('Bekor qilindi.'); });
+
+  // Dialog davom etayotgan bo'lsa, matnli xabar shu yerda ushlanadi
+  bot.on('message:text', async (ctx, next) => {
+    const d = getDialog(ctx.chat.id);
+    const text = ctx.message.text;
+    if (!d || text.startsWith('/') || [BTN_TASKS, BTN_REPORT, BTN_CREDS].includes(text)) return next();
+    d.ts = Date.now();
+
+    if (d.step === 'login') {
+      const login = text.trim().toLowerCase();
+      if (!LOGIN_RE.test(login)) return ctx.reply('❗ Login noto‘g‘ri. Faqat lotin harflari, raqam, nuqta, @, _ yoki -; 3–60 belgi. Qayta yuboring:');
+      d.login = login;
+      if (d.both) {
+        d.step = 'password';
+        return ctx.reply('Endi yangi parolni yuboring (kamida 6 ta belgi).\n🔒 Xabaringiz darhol o‘chiriladi.');
+      }
+      return finish(ctx, d);
+    }
+    if (d.step === 'password' || d.step === 'password2') {
+      await ctx.deleteMessage().catch(() => {}); // parol chatda qolmasin
+      if (d.step === 'password') {
+        if (text.length < 6) return ctx.reply('❗ Parol kamida 6 ta belgi bo‘lsin. Qayta yuboring:');
+        if (text.length > 128) return ctx.reply('❗ Parol juda uzun. Qayta yuboring:');
+        d.password = text; d.step = 'password2';
+        return ctx.reply('Tasdiqlash uchun parolni yana bir marta yuboring:');
+      }
+      if (text !== d.password) { d.step = 'password'; d.password = null; return ctx.reply('❗ Parollar mos kelmadi. Yangi parolni qaytadan yuboring:'); }
+      return finish(ctx, d);
+    }
+    return next();
+  });
+
+  async function finish(ctx, d) {
+    dialogs.delete(ctx.chat.id);
+    try {
+      const r = await call('POST', `/${ctx.from.id}/credentials`, { login: d.login ?? null, password: d.password ?? null });
+      await ctx.reply(`✅ Saqlandi.\nLogin: ${r.login}${r.passwordChanged ? '\nParol yangilandi — boshqa qurilmalardagi ochiq sessiyalar yopildi.' : ''}`);
+    } catch (e) {
+      await ctx.reply(`❌ ${e.message}\nQayta urinish: ${BTN_CREDS}`);
+    }
+  }
+
   bot.on('message:contact', async (ctx) => {
     const c = ctx.message.contact;
     if (c.user_id !== ctx.from.id) return ctx.reply('Iltimos, o‘zingizning raqamingizni yuboring.');
     try {
-      await call('POST', '/contact', { telegramId: String(ctx.from.id), phone: c.phone_number });
-      await ctx.reply('Rahmat! Raqamingiz so‘rovga qo‘shildi. ⏳ Rahbar tasdiqlashini kuting.', { reply_markup: { remove_keyboard: true } });
+      const r = await call('POST', '/contact', { telegramId: String(ctx.from.id), phone: c.phone_number });
+      await ctx.reply(r.client ? 'Rahmat! Raqamingiz saqlandi.' : 'Rahmat! Raqamingiz so‘rovga qo‘shildi. ⏳ Rahbar tasdiqlashini kuting.', { reply_markup: { remove_keyboard: true } });
     } catch (e) {
       await ctx.reply(`ℹ️ ${e.message}`, { reply_markup: { remove_keyboard: true } });
     }
@@ -92,7 +192,7 @@ export function createBot({ token, apiUrl, botKey, apiRoot }) {
     } catch (e) { await ctx.reply(`❌ ${e.message}`); }
   }
   bot.command('vazifalar', sendTasks);
-  bot.hears('📋 Vazifalarim', sendTasks);
+  bot.hears(BTN_TASKS, sendTasks);
 
   bot.callbackQuery(/^done:(\d+)$/, async (ctx) => {
     try {
@@ -114,7 +214,7 @@ export function createBot({ token, apiUrl, botKey, apiRoot }) {
     } catch (e) { await ctx.reply(`❌ ${e.message}`); }
   }
   bot.command('hisobot', sendReport);
-  bot.hears('📊 Hisobot', sendReport);
+  bot.hears(BTN_REPORT, sendReport);
 
   bot.callbackQuery(/^buy:(approve|reject):(\d+)$/, async (ctx) => {
     try {
@@ -129,8 +229,14 @@ export function createBot({ token, apiUrl, botKey, apiRoot }) {
   return bot;
 }
 
+// Hamma (mijozlar) ko'radigan buyruqlar
 export const BOT_COMMANDS = [
-  { command: 'start', description: 'Boshlash / panelni ochish' },
+  { command: 'start', description: 'Boshlash' },
+];
+// Xodimlar chatida ko'rinadigan buyruqlar
+const STAFF_COMMANDS = [
+  { command: 'start', description: 'Panelni ochish' },
   { command: 'vazifalar', description: 'Mening vazifalarim' },
-  { command: 'hisobot', description: 'Kunlik hisobot (rahbar)' },
+  { command: 'hisobot', description: 'Kunlik hisobot' },
+  { command: 'parol', description: 'Login va parolni o‘zgartirish' },
 ];

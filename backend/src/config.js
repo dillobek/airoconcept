@@ -18,6 +18,8 @@ export const config = {
   telegramApiBase: (process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/$/, ''),
   // Telegram WebApp manzili (HTTPS bo'lishi shart)
   webappUrl: process.env.WEBAPP_URL || 'https://my.airoconcept.uz/admin/',
+  // Mijozlar uchun alohida WebApp (buyurtma berish, buyurtma holati)
+  clientWebappUrl: process.env.CLIENT_WEBAPP_URL || 'https://sir.airoconcept.uz/app/',
   agentIntervalSec: Number(process.env.AGENT_INTERVAL_SEC) || 60,
   adminDir: path.join(ROOT, 'admin'),
   frontendDir: path.join(ROOT, 'frontend'),

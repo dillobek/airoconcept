@@ -96,6 +96,7 @@ export async function requireAuth(req, res, next) {
   } catch {
     return res.status(401).json({ error: 'Sessiya tugagan, qayta kiring' });
   }
+  if (p.typ === 'client') return res.status(401).json({ error: 'Mijoz hisobi bilan xodimlar paneliga kirib bo‘lmaydi' });
   const u = await get('SELECT * FROM users WHERE id = ?', p.sub);
   if (!u) return res.status(401).json({ error: 'Foydalanuvchi topilmadi' });
   if (!u.active) return res.status(401).json({ error: 'Hisobingiz faolsizlantirilgan' });

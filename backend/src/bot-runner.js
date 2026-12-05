@@ -1,7 +1,7 @@
 // Telegram botni backend ichida ishga tushirish/to'xtatish.
 // Token adminkadagi "Sozlamalar" bo'limidan o'zgarsa, bot o'zi qayta ishga tushadi.
 import { config } from './config.js';
-import { telegramState } from './telegram.js';
+import { telegramState, setDefaultMenuButton } from './telegram.js';
 
 const runner = { bot: null, token: null, status: 'stopped', username: null, error: null, startedAt: null };
 
@@ -33,6 +33,7 @@ export async function restartBot() {
   runner.bot = bot; runner.token = token; runner.status = 'starting';
 
   bot.api.setMyCommands(BOT_COMMANDS).catch(() => {});
+  setDefaultMenuButton().catch(() => {}); // hamma uchun: mijozlar ilovasi
   bot.start({
     drop_pending_updates: false,
     onStart: (me) => {

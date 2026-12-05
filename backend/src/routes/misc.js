@@ -2,7 +2,9 @@
 import { Router } from 'express';
 import { all, get, run, nowIso } from '../db/index.js';
 import { login, loginByTelegram, requireAuth, requireBot, publicUser, hasPerm, SCOPES } from '../auth.js';
-import { sendMessage, webAppKeyboard, setMenuButton, escHtml, verifyInitData, telegramEnabled, getWebappUrl } from '../telegram.js';
+import { sendMessage, webAppKeyboard, setMenuButton, escHtml, verifyInitData, telegramEnabled, getWebappUrl, getClientUrl } from '../telegram.js';
+import { upsertClient } from '../clients.js';
+import { hashPassword } from '../auth.js';
 import { config } from '../config.js';
 import { emit, sseHandler } from '../events.js';
 import { execute, dismiss, summary } from '../agent/brain.js';
@@ -89,8 +91,11 @@ async function notifyAdmins(text) {
 }
 
 /**
- * /start: xodim bog'langanmi, faolsizmi yoki yangi — yangi bo'lsa kirish so'rovi yaratiladi.
- * Javob: { status: 'linked'|'inactive'|'pending'|'rejected', ... , webappUrl }
+ * /start: kimligini aniqlash.
+ *  - bog'langan xodim -> 'linked' (xodimlar paneli)
+ *  - mode='staff' (t.me/bot?start=xodim havolasi) -> xodimlik uchun kirish so'rovi
+ *  - qolgan hamma -> 'client' (mijozlar ilovasi)
+ * Javob: { status: 'linked'|'inactive'|'pending'|'rejected'|'client', ... }
  */
 botRouter.post('/start', async (req, res) => {
   const b = req.body || {};
@@ -105,6 +110,12 @@ botRouter.post('/start', async (req, res) => {
 
   const last = await get(`SELECT * FROM access_requests WHERE telegram_id = ? ORDER BY id DESC LIMIT 1`, tg);
   if (last?.status === 'pending') return res.json({ status: 'pending', isNew: false });
+
+  // Oddiy /start — mijoz
+  if (b.mode !== 'staff') {
+    const client = await upsertClient({ telegramId: tg, name: [b.firstName, b.lastName].filter(Boolean).join(' '), username: b.username });
+    return res.json({ status: 'client', clientUrl: getClientUrl(), phoneVerified: !!client.phone_verified });
+  }
   if (last?.status === 'rejected' && Date.now() - new Date(last.decided_at).getTime() < 24 * 3600 * 1000) return res.json({ status: 'rejected' });
 
   const clip = (v, n) => (v ? String(v).slice(0, n) : null);
@@ -120,9 +131,16 @@ botRouter.post('/start', async (req, res) => {
 botRouter.post('/contact', async (req, res) => {
   const tg = String(req.body?.telegramId || '');
   const phone = String(req.body?.phone || '').replace(/[^\d+]/g, '').slice(0, 20);
+  const normalized = phone.startsWith('+') ? phone : `+${phone}`;
   const r = await get(`SELECT id FROM access_requests WHERE telegram_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1`, tg);
-  if (!r) return res.status(404).json({ error: 'Faol so‘rov topilmadi. /start bosing.' });
-  await run('UPDATE access_requests SET phone = ? WHERE id = ?', phone.startsWith('+') ? phone : `+${phone}`, r.id);
+  if (!r) {
+    // mijoz raqamini yubordi — profiliga yoziladi (buyurtmalari raqam orqali topiladi)
+    const c = await get('SELECT id FROM clients WHERE telegram_id = ?', tg);
+    if (!c) return res.status(404).json({ error: '/start bosing.' });
+    await run('UPDATE clients SET phone = ?, phone_verified = 1 WHERE id = ?', normalized, c.id);
+    return res.json({ ok: true, client: true });
+  }
+  await run('UPDATE access_requests SET phone = ? WHERE id = ?', normalized, r.id);
   emit('access.updated', { actor: { id: null, name: 'Telegram' }, entity: 'access_request', entityId: r.id, scope: 'users' });
   res.json({ ok: true });
 });
@@ -132,6 +150,35 @@ const byTg = async (req, res) => {
   if (!u) { res.status(404).json({ error: 'Sizga hali ruxsat berilmagan. /start bosing va rahbar tasdiqlashini kuting.' }); return null; }
   return u;
 };
+
+// Xodim login va/yoki parolini bot orqali o'zgartiradi (Telegram ID — tasdiqlangan shaxs)
+const LOGIN_RE = /^[a-z0-9._@+-]{3,60}$/;
+botRouter.get('/:tg/credentials', async (req, res) => {
+  const u = (await byTg(req, res)); if (!u) return;
+  res.json({ login: u.email, hasPassword: !!u.password_hash });
+});
+botRouter.post('/:tg/credentials', async (req, res) => {
+  const u = (await byTg(req, res)); if (!u) return;
+  const b = req.body || {};
+  const login = b.login !== undefined && b.login !== null ? String(b.login).trim().toLowerCase() : null;
+  const password = b.password !== undefined && b.password !== null ? String(b.password) : null;
+  if (!login && !password) return res.status(400).json({ error: 'O‘zgartirish yo‘q' });
+  if (login !== null) {
+    if (!LOGIN_RE.test(login)) return res.status(400).json({ error: 'Login 3–60 belgi: lotin harflari, raqam, nuqta, @, -, _' });
+    if (await get('SELECT id FROM users WHERE lower(email) = ? AND id != ?', login, u.id)) return res.status(400).json({ error: 'Bu login band, boshqasini tanlang' });
+  }
+  if (password !== null) {
+    if (password.length < 6) return res.status(400).json({ error: 'Parol kamida 6 ta belgi bo‘lsin' });
+    if (password.length > 128) return res.status(400).json({ error: 'Parol juda uzun' });
+  }
+  if (!u.email && !login) return res.status(400).json({ error: 'Avval login tanlang' });
+  if (!u.password_hash && !password) return res.status(400).json({ error: 'Parol ham kiriting' });
+  await run(`UPDATE users SET email = COALESCE(?, email), password_hash = COALESCE(?, password_hash), token_version = token_version + ? WHERE id = ?`,
+    login, password ? hashPassword(password) : null, password ? 1 : 0, u.id);
+  emit('user.credentials_self', { actor: u, entity: 'user', entityId: u.id, details: `${login ? 'login' : ''}${login && password ? '+' : ''}${password ? 'parol' : ''} (Telegram)`, scope: 'users' });
+  const fresh = await get('SELECT email FROM users WHERE id = ?', u.id);
+  res.json({ ok: true, login: fresh.email, passwordChanged: !!password });
+});
 
 botRouter.get('/:tg/tasks', async (req, res) => {
   const u = (await byTg(req, res)); if (!u) return;

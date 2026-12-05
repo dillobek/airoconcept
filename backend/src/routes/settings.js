@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import { requirePerm } from '../auth.js';
 import { emit } from '../events.js';
-import { telegramState, saveTelegramSettings, checkToken } from '../telegram.js';
+import { telegramState, saveTelegramSettings, checkToken, setDefaultMenuButton } from '../telegram.js';
 import { restartBot, stopBot, botStatus } from '../bot-runner.js';
 
 const r = Router();
@@ -18,6 +18,9 @@ function view() {
     tokenMasked: mask(s.token),
     username: s.username || botStatus().username,
     webappUrl: s.webappUrl,
+    clientUrl: s.clientUrl,
+    staffLink: (s.username || botStatus().username) ? `https://t.me/${s.username || botStatus().username}?start=xodim` : null,
+    clientLink: (s.username || botStatus().username) ? `https://t.me/${s.username || botStatus().username}` : null,
     bot: botStatus(),
   };
 }
@@ -34,6 +37,11 @@ r.put('/telegram', async (req, res) => {
     if (url && !/^https:\/\/[^\s]+$/i.test(url)) return res.status(400).json({ error: 'WebApp manzili https:// bilan boshlanishi kerak' });
     update.webappUrl = url;
   }
+  if (b.clientUrl !== undefined) {
+    const url = String(b.clientUrl || '').trim();
+    if (url && !/^https:\/\/[^\s]+$/i.test(url)) return res.status(400).json({ error: 'Mijozlar ilovasi manzili https:// bilan boshlanishi kerak' });
+    update.clientUrl = url;
+  }
   if (b.token) {
     const token = String(b.token).trim();
     const check = await checkToken(token);
@@ -45,6 +53,7 @@ r.put('/telegram', async (req, res) => {
 
   await saveTelegramSettings(update);
   if (update.token || update.webappUrl !== undefined) await restartBot();
+  else if (update.clientUrl !== undefined) await setDefaultMenuButton();
   emit('settings.telegram', { actor: req.user, entity: 'settings', details: update.token ? `bot @${update.username}` : 'webapp url', scope: 'none' });
   // bot ishga tushishi uchun bir lahza kutamiz
   await new Promise((r2) => setTimeout(r2, 1500));

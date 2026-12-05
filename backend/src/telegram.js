@@ -4,21 +4,24 @@ import { config } from './config.js';
 import { get, run } from './db/index.js';
 
 // Joriy holat (bazadagi sozlamalardan yuklanadi; .env dagi BOT_TOKEN — zaxira variant)
-const state = { token: '', webappUrl: config.webappUrl, username: null, source: 'none' };
+const state = { token: '', webappUrl: config.webappUrl, clientUrl: config.clientWebappUrl, username: null, source: 'none' };
 
 export const telegramEnabled = () => !!state.token;
 export const getWebappUrl = () => state.webappUrl;
+export const getClientUrl = () => state.clientUrl;
 export const telegramState = () => ({ ...state });
 
 /** Server ishga tushganda: bazadan token va WebApp manzilini o'qish */
 export async function loadTelegramSettings() {
   const token = (await get(`SELECT value FROM settings WHERE key = 'telegram_bot_token'`))?.value || '';
   const url = (await get(`SELECT value FROM settings WHERE key = 'telegram_webapp_url'`))?.value || '';
+  const clientUrl = (await get(`SELECT value FROM settings WHERE key = 'telegram_client_url'`))?.value || '';
   const username = (await get(`SELECT value FROM settings WHERE key = 'telegram_bot_username'`))?.value || null;
   if (token) Object.assign(state, { token, username, source: 'admin' });
   else if (config.telegramToken) Object.assign(state, { token: config.telegramToken, username: null, source: 'env' });
   else Object.assign(state, { token: '', username: null, source: 'none' });
   state.webappUrl = url || config.webappUrl;
+  state.clientUrl = clientUrl || config.clientWebappUrl;
   return telegramState();
 }
 
@@ -28,12 +31,13 @@ async function saveSetting(key, value) {
 }
 
 /** Adminkadan saqlash. token: undefined — o'zgarmaydi, null — o'chiriladi */
-export async function saveTelegramSettings({ token, username, webappUrl }) {
+export async function saveTelegramSettings({ token, username, webappUrl, clientUrl }) {
   if (token !== undefined) {
     await saveSetting('telegram_bot_token', token);
     await saveSetting('telegram_bot_username', token ? username : null);
   }
   if (webappUrl !== undefined) await saveSetting('telegram_webapp_url', webappUrl || null);
+  if (clientUrl !== undefined) await saveSetting('telegram_client_url', clientUrl || null);
   return loadTelegramSettings();
 }
 
@@ -83,6 +87,16 @@ export const webAppKeyboard = (text = '🚀 Panelni ochish') => ({
 export async function setMenuButton(chatId) {
   if (chatId) await api('setChatMenuButton', { chat_id: chatId, menu_button: { type: 'web_app', text: 'Panel', web_app: { url: state.webappUrl } } });
 }
+/** Mijozlar ilovasini ochadigan tugma */
+export const clientAppKeyboard = (text = '🛋 Ilovani ochish') => ({
+  reply_markup: { inline_keyboard: [[{ text, web_app: { url: state.clientUrl } }]] },
+});
+
+/** Bot bo'yicha standart menyu tugmasi — mijozlar ilovasi (xodimlarda chatga alohida "Panel" qo'yiladi) */
+export async function setDefaultMenuButton() {
+  await api('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Buyurtma', web_app: { url: state.clientUrl } } });
+}
+
 export async function resetMenuButton(chatId) {
   if (chatId) await api('setChatMenuButton', { chat_id: chatId, menu_button: { type: 'default' } });
 }

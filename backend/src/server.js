@@ -7,6 +7,7 @@ import erpRouter from './routes/erp.js';
 import coordRouter from './routes/coord.js';
 import usersRouter from './routes/users.js';
 import settingsRouter from './routes/settings.js';
+import clientRouter from './routes/client.js';
 import { loadTelegramSettings } from './telegram.js';
 import { restartBot } from './bot-runner.js';
 import { authRouter, agentRouter, eventsRouter, publicRouter, botRouter } from './routes/misc.js';
@@ -21,7 +22,7 @@ app.use(express.json({ limit: '200kb' }));
 app.use((req, res, next) => {
   res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin' });
   // Admin panel Telegram Web (web.telegram.org) ichida WebApp sifatida ochilishi mumkin
-  if (req.path.startsWith('/admin')) res.set('Content-Security-Policy', "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org");
+  if (req.path.startsWith('/admin') || req.path.startsWith('/app')) res.set('Content-Security-Policy', "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org");
   else res.set('X-Frame-Options', 'DENY');
   next();
 });
@@ -41,6 +42,7 @@ app.use('/api/erp', requireAuth, erpRouter);
 app.use('/api/coord', requireAuth, coordRouter);
 app.use('/api/users', requireAuth, usersRouter);
 app.use('/api/settings', requireAuth, settingsRouter);
+app.use('/api/client', clientRouter); // mijozlar ilovasi — o'z autentifikatsiyasi bilan
 app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint topilmadi' }));
 
 // ---------- Statik: admin panel va sayt ----------

@@ -44,9 +44,14 @@ export async function renderSettings(root, ctx) {
             <button type="button" class="btn sm" id="toggle-token">Ko‘rsatish</button>
           </span>
         </label>
-        <label class="field" for="tg-url">WebApp manzili (xodimlar paneli, HTTPS)
-          <input id="tg-url" name="webappUrl" value="${esc(s.webappUrl || '')}" placeholder="https://my.airoconcept.uz/admin/">
-        </label>
+        <div class="grid-2">
+          <label class="field" for="tg-url">Xodimlar paneli (WebApp)
+            <input id="tg-url" name="webappUrl" value="${esc(s.webappUrl || '')}" placeholder="https://my.airoconcept.uz/admin/">
+          </label>
+          <label class="field" for="tg-client-url">Mijozlar ilovasi (WebApp)
+            <input id="tg-client-url" name="clientUrl" value="${esc(s.clientUrl || '')}" placeholder="https://sir.airoconcept.uz/app/">
+          </label>
+        </div>
         <div class="actions" style="justify-content:flex-start">
           <button class="btn primary" type="submit">Saqlash va tekshirish</button>
           ${s.configured ? '<button class="btn" type="button" id="tg-restart">Qayta ishga tushirish</button>' : ''}
@@ -56,13 +61,24 @@ export async function renderSettings(root, ctx) {
     </section>
 
     <aside class="side">
+      ${s.staffLink ? `<section class="card">
+        <h2 class="sm">Bot havolalari</h2>
+        <div class="link-row">
+          <div><b>Mijozlar uchun</b><small>Oddiy /start — buyurtma berish ilovasi</small><code>${esc(s.clientLink)}</code></div>
+          <button class="btn sm" type="button" data-copy="${esc(s.clientLink)}">Nusxa</button>
+        </div>
+        <div class="link-row">
+          <div><b>Xodimlar uchun</b><small>Faqat xodimlarga yuboring — kirish so‘rovi yaratadi</small><code>${esc(s.staffLink)}</code></div>
+          <button class="btn sm" type="button" data-copy="${esc(s.staffLink)}">Nusxa</button>
+        </div>
+      </section>` : ''}
       <section class="card">
         <h2 class="sm">Qanday ulanadi</h2>
         <ol class="steps">
           <li>Telegram'da <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> ga <code>/newbot</code> yozing, nom bering.</li>
           <li>BotFather bergan tokenni shu yerga kiriting va <b>Saqlash</b> ni bosing — token Telegram'da tekshiriladi, bot darhol ishga tushadi.</li>
           <li>O‘zingiz botda <b>/start</b> bosing va <b>Xodimlar</b> bo‘limida so‘rovni o‘z akkauntingizga bog‘lang — yangi so‘rovlar haqida xabarlar sizga keladi.</li>
-          <li>Bot havolasini xodimlarga yuboring: ular /start bosadi, siz ruxsat berasiz.</li>
+          <li><b>Xodimlar havolasini</b> (…?start=xodim) xodimlarga yuboring: ular /start bosadi, siz ruxsat berasiz. Oddiy havola orqali kirganlar mijoz hisoblanadi va mijozlar ilovasini ko‘radi.</li>
         </ol>
         <p class="muted" style="margin:0;font-size:12px">Token maxfiy: u faqat serverda saqlanadi va bu yerda to‘liq ko‘rsatilmaydi.</p>
       </section>
@@ -79,6 +95,7 @@ export async function renderSettings(root, ctx) {
     const body = {};
     if (form.token.value.trim()) body.token = form.token.value.trim();
     if (form.webappUrl.value.trim() !== (s.webappUrl || '')) body.webappUrl = form.webappUrl.value.trim();
+    if (form.clientUrl.value.trim() !== (s.clientUrl || '')) body.clientUrl = form.clientUrl.value.trim();
     if (!Object.keys(body).length) return toast('O‘zgartirish yo‘q');
     act(form.querySelector('[type=submit]'), async () => {
       const r = await api.put('/settings/telegram', body);
@@ -86,6 +103,9 @@ export async function renderSettings(root, ctx) {
       ctx.refresh();
     });
   };
+  root.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast('Nusxa olindi'); } catch { toast(b.dataset.copy); }
+  }));
   root.querySelector('#tg-restart')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
     await api.post('/settings/telegram/restart'); toast('Bot qayta ishga tushirildi'); ctx.refresh();
   }));

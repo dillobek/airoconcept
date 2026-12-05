@@ -3,6 +3,7 @@ import { all, get, run, tx, nowIso } from '../db/index.js';
 import { requireSection, requirePerm } from '../auth.js';
 import { emit } from '../events.js';
 import { approvePurchase, rejectPurchase } from './purchase-actions.js';
+import { notifyClientForOrder } from '../clients.js';
 import { orderView, cashBalances, monthStats, CATEGORY_NAMES, ORDER_STAGES } from '../domain.js';
 
 const r = Router();
@@ -56,6 +57,8 @@ r.post('/orders/:id/payments', async (req, res) => {
     if (amount === rest) (await run(`UPDATE tasks SET done = 1, done_at = ? WHERE order_id = ? AND done = 0 AND title LIKE 'Qoldiq%'`, nowIso(), o.id));
   }));
   emit('payment.received', { actor: req.user, entity: 'order', entityId: o.id, details: `${amount} ${method}`, scope: 'all' });
+  const fmt = (n) => Math.round(n).toLocaleString('ru-RU').replace(/\u00a0/g, ' ');
+  notifyClientForOrder(o.id, `✅ ${o.number} buyurtmangiz bo‘yicha ${fmt(amount)} so‘m to‘lov qabul qilindi.${rest - amount > 0 ? `\nQoldiq: ${fmt(rest - amount)} so‘m.` : '\nBuyurtma to‘liq to‘landi. Rahmat!'}`);
   res.json(orderView((await get('SELECT * FROM orders WHERE id = ?', o.id))));
 });
 
@@ -66,6 +69,7 @@ r.patch('/orders/:id', async (req, res) => {
   const stage = ORDER_STAGES.some((s) => s.id === req.body?.stage) ? req.body.stage : o.stage;
   (await run('UPDATE orders SET stage = ? WHERE id = ?', stage, o.id));
   emit('order.stage_changed', { actor: req.user, entity: 'order', entityId: o.id, details: `${o.stage} -> ${stage}`, scope: 'all' });
+  if (stage !== o.stage) notifyClientForOrder(o.id, `📦 ${o.number} buyurtmangiz yangi bosqichda: <b>${ORDER_STAGES.find((s) => s.id === stage).name}</b>`);
   res.json(orderView((await get('SELECT * FROM orders WHERE id = ?', o.id))));
 });
 
