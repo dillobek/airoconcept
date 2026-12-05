@@ -3,6 +3,8 @@ import { esc, mln, pct, icons, tone, toast, openModal, act } from '../ui.js';
 
 const TEMP = { hot: ['Issiq', 't-hot'], warm: ['Iliq', 't-warm'], cold: ['Sovuq', 't-cold'] };
 let query = '';
+let mStage = null; // telefonda tanlangan bosqich
+const isMobile = () => document.documentElement.classList.contains('m');
 let data = null;
 let tips = [];
 
@@ -35,7 +37,7 @@ function draw(root, ctx) {
   </div>
 
   <div class="split crm-split">
-    <div class="main board-wrap">
+    ${isMobile() ? mobileBoard(stages, leads) : `<div class="main board-wrap">
       <div class="board">
         ${stages.map((st) => {
           const items = leads.filter((l) => l.stage === st.id);
@@ -43,11 +45,11 @@ function draw(root, ctx) {
           return `<section class="col" data-stage="${st.id}" aria-label="${esc(st.name)}">
             <div class="col-head">${esc(st.name)}<span>${items.length}</span></div>
             ${total ? `<div class="col-sum">${mln(total)} so‘m</div>` : ''}
-            ${items.map(leadCard).join('') || '<div class="empty">Lidni shu yerga sudrab olib keling</div>'}
+            ${items.map((l) => leadCard(l)).join('') || '<div class="empty">Lidni shu yerga sudrab olib keling</div>'}
           </section>`;
         }).join('')}
       </div>
-    </div>
+    </div>`}
 
     <aside class="side" aria-label="AI agent">
       <div class="card">
@@ -73,12 +75,36 @@ function draw(root, ctx) {
   bind(root, ctx);
 }
 
-function leadCard(l) {
+/** Telefon: bosqich yorliqlari + tanlangan bosqich kartochkalari (to'liq kenglikda) */
+function mobileBoard(stages, leads) {
+  if (!mStage || !stages.some((s) => s.id === mStage)) mStage = (stages.find((s) => leads.some((l) => l.stage === s.id)) || stages[0]).id;
+  const items = leads.filter((l) => l.stage === mStage);
+  const total = items.reduce((a, l) => a + l.sum, 0);
+  const idx = stages.findIndex((s) => s.id === mStage);
+  const next = stages[idx + 1];
+  return `<div class="main m-board">
+    <div class="stage-tabs" role="tablist" aria-label="Voronka bosqichlari">
+      ${stages.map((st) => {
+        const n = leads.filter((l) => l.stage === st.id).length;
+        return `<button type="button" role="tab" class="stab ${st.id === mStage ? 'on' : ''}" aria-selected="${st.id === mStage}" data-mstage="${st.id}"><span>${esc(st.name)}</span><b>${n}</b></button>`;
+      }).join('')}
+    </div>
+    ${total ? `<div class="col-sum">Jami: ${mln(total)} so‘m</div>` : ''}
+    <div class="m-list">
+      ${items.map((l) => leadCard(l, next)).join('') || '<div class="empty">Bu bosqichda lid yo‘q</div>'}
+    </div>
+  </div>`;
+}
+
+function leadCard(l, next = null) {
   const [label, cls] = TEMP[l.temp] || TEMP.warm;
-  return `<article class="lead" draggable="true" data-lead="${l.id}" tabindex="0" aria-label="${esc(l.name)}, ${esc(l.item)}. Ochish uchun Enter">
+  const mobile = isMobile();
+  return `<article class="lead" ${mobile ? '' : 'draggable="true"'} data-lead="${l.id}" tabindex="0" aria-label="${esc(l.name)}, ${esc(l.item)}. Ochish uchun Enter">
     <div class="lead-top"><b>${esc(l.name)}</b><span class="tag ${cls}">${label}</span></div>
-    <p>${esc(l.item)}</p>
-    <div class="lead-foot"><span>${esc(l.source)}${l.waitingDays ? ` · <span class="text-red">${l.waitingDays} kun javobsiz</span>` : ''}</span><b>${l.sum ? '~' + mln(l.sum) : '—'}</b></div>
+    <p class="lead-item">${esc(l.item)}</p>
+    ${l.waitingDays ? `<span class="wait-pill">⏱ ${l.waitingDays} kun javobsiz</span>` : ''}
+    <div class="lead-foot"><span class="src">${esc(l.source)}</span>${l.sum ? `<b>~${mln(l.sum)}</b>` : ''}</div>
+    ${mobile && next ? `<div class="lead-actions"><button type="button" class="btn sm" data-next="${l.id}" data-to="${next.id}">Keyingi: ${esc(next.name)} →</button></div>` : ''}
   </article>`;
 }
 
@@ -121,11 +147,24 @@ function bind(root, ctx) {
     ctx.refresh();
   })));
 
+  // Telefon: bosqich yorliqlari va "keyingi bosqich" tugmasi
+  root.querySelectorAll('[data-mstage]').forEach((b) => (b.onclick = () => { mStage = b.dataset.mstage; draw(root, ctx); }));
+  root.querySelector('.stab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  root.querySelectorAll('[data-next]').forEach((b) => (b.onclick = () => act(b, async () => {
+    const lead = data.leads.find((l) => l.id === Number(b.dataset.next));
+    await api.patch(`/crm/leads/${b.dataset.next}`, { stage: b.dataset.to });
+    const st = data.stages.find((s) => s.id === b.dataset.to);
+    toast(`${lead.name} → «${st.name}»`);
+    ctx.refresh();
+  })));
+
   // Drag & drop: bosqichni o'zgartirish
   root.querySelectorAll('.lead').forEach((card) => {
     card.addEventListener('dragstart', (e) => { card.classList.add('dragging'); e.dataTransfer.setData('text/plain', card.dataset.lead); });
     card.addEventListener('dragend', () => card.classList.remove('dragging'));
     card.addEventListener('dblclick', () => openLead(Number(card.dataset.lead), ctx));
+    // telefonda bir marta bosish kifoya
+    card.addEventListener('click', (e) => { if (isMobile() && !e.target.closest('button')) openLead(Number(card.dataset.lead), ctx); });
     card.addEventListener('keydown', (e) => { if (e.key === 'Enter') openLead(Number(card.dataset.lead), ctx); });
   });
   root.querySelectorAll('.col').forEach((col) => {

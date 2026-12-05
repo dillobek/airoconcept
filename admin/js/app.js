@@ -123,7 +123,7 @@ function toggleTheme() {
 // ---- Telefon ko'rinishi: kenglik < 1024 yoki Telegram ichida ----
 const isMobile = () => inTelegram || mq.matches;
 function applyMode() { document.documentElement.classList.toggle('m', isMobile()); }
-mq.addEventListener?.('change', () => { applyMode(); closePopups(); });
+mq.addEventListener?.('change', () => { applyMode(); closePopups(); if (me) renderRoute(); }); // telefon/kompyuter ko'rinishi almashsa, sahifa qayta chiziladi
 
 function allowedRoutes() {
   return Object.entries(ROUTES).filter(([, r]) => me.permissions.includes(r.section));
