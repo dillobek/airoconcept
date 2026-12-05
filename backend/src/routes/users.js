@@ -189,7 +189,7 @@ r.patch('/:id', async (req, res) => {
     b.name ? initialsOf(b.name) : u.initials,
     permsChanged ? cleanPerms(role, b.permissions ?? (role === u.role ? userPerms(u) : undefined)) : u.permissions,
     active ? 1 : 0,
-    deactivated ? 1 : 0, // faolsizlantirilsa, ochiq sessiyalari darhol yopiladi
+    deactivated || (b.unlinkTelegram && u.telegram_id) ? 1 : 0, // kirish uzilsa, ochiq sessiyalar ham yopiladi
     u.id);
 
   if (b.unlinkTelegram && u.telegram_id) {
@@ -210,7 +210,7 @@ r.patch('/:id', async (req, res) => {
 
   const type = b.active === undefined ? 'user.updated' : active ? 'user.activated' : 'user.deactivated';
   emit(type, { actor: req.user, entity: 'user', entityId: u.id, details: u.name, scope: 'users' });
-  if (deactivated || permsChanged) broadcast('account', { userId: u.id }); // o'sha xodimning paneli yangilanadi
+  if (deactivated || permsChanged || (b.unlinkTelegram && u.telegram_id)) broadcast('account', { userId: u.id }); // o'sha xodimning paneli yangilanadi
   res.json(view(await get('SELECT * FROM users WHERE id = ?', u.id)));
 });
 

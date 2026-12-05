@@ -106,6 +106,7 @@ export function verifyInitData(initData, maxAgeSec = 24 * 3600) {
   const calc = crypto.createHmac('sha256', secret).update(dataCheck).digest('hex');
   if (calc.length !== hash.length || !crypto.timingSafeEqual(Buffer.from(calc), Buffer.from(hash))) return null;
   const authDate = Number(params.get('auth_date'));
-  if (!authDate || Date.now() / 1000 - authDate > maxAgeSec) return null;
+  const ageSec = Date.now() / 1000 - authDate;
+  if (!authDate || ageSec < -300 || ageSec > maxAgeSec) return null;
   try { return JSON.parse(params.get('user')); } catch { return null; }
 }
