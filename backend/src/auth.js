@@ -14,6 +14,7 @@ export const PERMISSIONS = {
   tasks: 'Mening vazifalarim',
   'purchases.approve': 'Xarid va pul chiqimini tasdiqlash',
   users: 'Xodimlar va ruxsatlarni boshqarish',
+  settings: 'Tizim sozlamalari (Telegram bot)',
 };
 export const ALL_PERMS = Object.keys(PERMISSIONS);
 
@@ -71,6 +72,16 @@ export async function login(identifier, password) {
   if (!u.active) return { error: 'Hisobingiz faolsizlantirilgan. Rahbarga murojaat qiling.' };
   await run('UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), u.id);
   // token_version: parol almashtirilsa yoki faolsizlantirilsa, eski sessiyalar bekor bo'ladi
+  const token = jwt.sign({ sub: u.id, v: u.token_version || 0 }, config.jwtSecret, { expiresIn: config.jwtExpires });
+  return { token, user: publicUser(u) };
+}
+
+/** Telegram WebApp orqali kirish (initData oldindan tekshirilgan) */
+export async function loginByTelegram(telegramId) {
+  const u = await get('SELECT * FROM users WHERE telegram_id = ?', telegramId);
+  if (!u) return { error: 'Sizga hali ruxsat berilmagan. Botda /start bosing va rahbar tasdiqlashini kuting.' };
+  if (!u.active) return { error: 'Hisobingiz faolsizlantirilgan. Rahbarga murojaat qiling.' };
+  await run('UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), u.id);
   const token = jwt.sign({ sub: u.id, v: u.token_version || 0 }, config.jwtSecret, { expiresIn: config.jwtExpires });
   return { token, user: publicUser(u) };
 }

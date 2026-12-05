@@ -4,7 +4,7 @@
 
 `airoconcept-deploy.timer` checks the public GitHub `main` branch once per minute. On a change, the deploy service fetches the commit, installs locked dependencies, restarts the application, checks `/api/health`, and restores the prior commit if deployment fails. Inspect deployments with `journalctl -u airoconcept-deploy.service`.
 
-The Telegram bot needs a BotFather token and is not started by the web service.
+The Telegram bot runs inside the backend process (`backend/src/bot-runner.js`). Its token and WebApp URL are entered in the admin panel (Sozlamalar) and stored in the `settings` table, so no extra env file or service is needed; the bot restarts automatically when the token changes. `airoconcept-bot.service` is only for running the bot as a separate process — if you use it, set `BOT_IN_BACKEND=0` in `/etc/airoconcept/backend.env`, otherwise both will poll with the same token (Telegram 409).
 
 The live virtual host is `/etc/nginx/sites-available/sir.airoconcept.uz`; Certbot manages its HTTPS certificate and renewal. DNS for `sir.airoconcept.uz` points to the server before certificate issuance.
 

@@ -1,0 +1,20 @@
+[Unit]
+Description=Airoconcept Telegram bot
+After=network-online.target airoconcept.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=airoconcept
+Group=airoconcept
+WorkingDirectory=/opt/airoconcept
+EnvironmentFile=/etc/airoconcept/bot.env
+ExecStart=/opt/aipixel-node/bin/node /opt/airoconcept/bot/src/index.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

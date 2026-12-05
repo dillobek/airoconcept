@@ -5,6 +5,7 @@ import { renderErp, erpMeta } from './views/erp.js';
 import { renderCoord, coordMeta } from './views/koordinator.js';
 import { renderMyTasks, myTasksMeta } from './views/my-tasks.js';
 import { renderUsers, usersMeta } from './views/users.js';
+import { renderSettings, settingsMeta } from './views/settings.js';
 
 const root = document.getElementById('root');
 
@@ -15,6 +16,7 @@ const ROUTES = {
   koordinator: { section: 'coord', render: renderCoord, meta: coordMeta, icon: icons.coord },
   vazifalarim: { section: 'tasks', render: renderMyTasks, meta: myTasksMeta, icon: icons.list },
   xodimlar: { section: 'users', render: renderUsers, meta: usersMeta, icon: icons.team },
+  sozlamalar: { section: 'settings', render: renderSettings, meta: settingsMeta, icon: icons.gear },
 };
 
 let me = null;
@@ -139,6 +141,12 @@ async function updateAgentStatus() {
     const s = await api.get('/agent/status');
     document.getElementById('agent-status-text').textContent =
       `Bugun ${s.actionsToday} ta harakat bajardi, ${s.pending + s.purchasesPending} ta ish tasdiq kutmoqda`;
+    // Xodimlar menyusida yangi kirish so'rovlari soni
+    const link = document.querySelector('#main-nav a[href="#/xodimlar"]');
+    if (link) {
+      link.querySelector('.nav-badge')?.remove();
+      if (s.accessRequests) link.insertAdjacentHTML('beforeend', `<span class="nav-badge" title="Kirish so‘rovlari">${s.accessRequests}</span>`);
+    }
   } catch { /* */ }
 }
 
@@ -167,7 +175,25 @@ window.addEventListener('hashchange', () => { if (me) { renderRoute(); window.sc
 window.addEventListener('airo:logout', () => renderLogin('Sessiya tugadi, qayta kiring'));
 
 // ---------------- Start ----------------
+const tg = window.Telegram?.WebApp;
+const inTelegram = !!tg?.initData;
+
 (async () => {
+  // Telegram ichida ochilgan bo'lsa: login-parolsiz, Telegram ID orqali kirish
+  if (inTelegram) {
+    tg.ready();
+    tg.expand();
+    document.documentElement.classList.add('in-telegram');
+    try {
+      const r = await api.post('/auth/telegram', { initData: tg.initData });
+      token.set(r.token);
+      me = r.user;
+      return startApp();
+    } catch (e) {
+      token.clear();
+      return renderLogin(e.message);
+    }
+  }
   if (!token.get()) return renderLogin();
   try {
     me = await api.get('/auth/me');

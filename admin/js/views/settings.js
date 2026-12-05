@@ -1,0 +1,96 @@
+import { api } from '../api.js';
+import { esc, toast, act } from '../ui.js';
+
+export const settingsMeta = { label: 'Sozlamalar', sub: ['Telegram bot'] };
+
+const STATUS = {
+  running: ['Ishlayapti', 'p-ok'],
+  starting: ['Ishga tushmoqda…', 'p-today'],
+  error: ['Xato', 'p-late'],
+  stopped: ['Ulanmagan', 'p-late'],
+  disabled: ['Alohida xizmatda', 'p-today'],
+};
+
+export async function renderSettings(root, ctx) {
+  const s = await api.get('/settings/telegram');
+  const [label, cls] = STATUS[s.bot.status] || STATUS.stopped;
+  const botLink = s.username ? `https://t.me/${s.username}` : null;
+
+  root.innerHTML = `
+  ${ctx.topbar()}
+  <div class="page-head">
+    <div><h1>Sozlamalar</h1><p>Telegram bot va xodimlar uchun WebApp</p></div>
+  </div>
+
+  <div class="split">
+    <section class="card main settings-card">
+      <div class="card-head">
+        <h2>Telegram bot</h2>
+        <span class="pill ${cls}">${label}</span>
+      </div>
+
+      ${s.configured ? `
+      <div class="bot-info">
+        <div><span class="muted">Bot</span><b>${s.username ? `<a href="${esc(botLink)}" target="_blank" rel="noopener">@${esc(s.username)}</a>` : '—'}</b></div>
+        <div><span class="muted">Token</span><code>${esc(s.tokenMasked)}</code></div>
+        <div><span class="muted">Manba</span><b>${s.source === 'env' ? 'Server .env fayli (zaxira)' : 'Adminka'}</b></div>
+      </div>` : '<div class="result no">Bot ulanmagan. Xodimlar Telegram orqali kira olmaydi va ularga xabar yuborilmaydi.</div>'}
+      ${s.bot.error ? `<div class="result no">${esc(s.bot.error)}</div>` : ''}
+
+      <form id="tg-form" class="settings-form" autocomplete="off">
+        <label class="field" for="tg-token">${s.configured ? 'Yangi token (almashtirish uchun)' : 'Bot tokeni'}
+          <span class="pw">
+            <input id="tg-token" name="token" type="password" placeholder="123456789:AAH…" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn sm" id="toggle-token">Ko‘rsatish</button>
+          </span>
+        </label>
+        <label class="field" for="tg-url">WebApp manzili (xodimlar paneli, HTTPS)
+          <input id="tg-url" name="webappUrl" value="${esc(s.webappUrl || '')}" placeholder="https://my.airoconcept.uz/admin/">
+        </label>
+        <div class="actions" style="justify-content:flex-start">
+          <button class="btn primary" type="submit">Saqlash va tekshirish</button>
+          ${s.configured ? '<button class="btn" type="button" id="tg-restart">Qayta ishga tushirish</button>' : ''}
+          ${s.configured && s.source === 'admin' ? '<button class="btn danger" type="button" id="tg-delete">Botni uzish</button>' : ''}
+        </div>
+      </form>
+    </section>
+
+    <aside class="side">
+      <section class="card">
+        <h2 class="sm">Qanday ulanadi</h2>
+        <ol class="steps">
+          <li>Telegram'da <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> ga <code>/newbot</code> yozing, nom bering.</li>
+          <li>BotFather bergan tokenni shu yerga kiriting va <b>Saqlash</b> ni bosing — token Telegram'da tekshiriladi, bot darhol ishga tushadi.</li>
+          <li>O‘zingiz botda <b>/start</b> bosing va <b>Xodimlar</b> bo‘limida so‘rovni o‘z akkauntingizga bog‘lang — yangi so‘rovlar haqida xabarlar sizga keladi.</li>
+          <li>Bot havolasini xodimlarga yuboring: ular /start bosadi, siz ruxsat berasiz.</li>
+        </ol>
+        <p class="muted" style="margin:0;font-size:12px">Token maxfiy: u faqat serverda saqlanadi va bu yerda to‘liq ko‘rsatilmaydi.</p>
+      </section>
+    </aside>
+  </div>`;
+
+  const form = root.querySelector('#tg-form');
+  root.querySelector('#toggle-token').onclick = (e) => {
+    const i = form.token; const show = i.type === 'password';
+    i.type = show ? 'text' : 'password'; e.currentTarget.textContent = show ? 'Yashirish' : 'Ko‘rsatish';
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const body = {};
+    if (form.token.value.trim()) body.token = form.token.value.trim();
+    if (form.webappUrl.value.trim() !== (s.webappUrl || '')) body.webappUrl = form.webappUrl.value.trim();
+    if (!Object.keys(body).length) return toast('O‘zgartirish yo‘q');
+    act(form.querySelector('[type=submit]'), async () => {
+      const r = await api.put('/settings/telegram', body);
+      toast(r.username ? `Saqlandi. Bot: @${r.username}` : 'Saqlandi');
+      ctx.refresh();
+    });
+  };
+  root.querySelector('#tg-restart')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
+    await api.post('/settings/telegram/restart'); toast('Bot qayta ishga tushirildi'); ctx.refresh();
+  }));
+  root.querySelector('#tg-delete')?.addEventListener('click', (e) => {
+    if (!window.confirm('Botni uzasizmi? Xodimlar Telegram orqali kira olmay qoladi.')) return;
+    act(e.currentTarget, async () => { await api.del('/settings/telegram'); toast('Bot uzildi'); ctx.refresh(); });
+  });
+}

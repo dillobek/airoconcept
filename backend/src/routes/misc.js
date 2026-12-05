@@ -1,7 +1,9 @@
 // Auth, agent tavsiyalari, sayt formasi, Telegram bot uchun endpointlar
 import { Router } from 'express';
 import { all, get, run, nowIso } from '../db/index.js';
-import { login, requireAuth, requireBot, publicUser, hasPerm, SCOPES } from '../auth.js';
+import { login, loginByTelegram, requireAuth, requireBot, publicUser, hasPerm, SCOPES } from '../auth.js';
+import { sendMessage, webAppKeyboard, setMenuButton, escHtml, verifyInitData, telegramEnabled, getWebappUrl } from '../telegram.js';
+import { config } from '../config.js';
 import { emit, sseHandler } from '../events.js';
 import { execute, dismiss, summary } from '../agent/brain.js';
 import { SOURCES, taskView, mln } from '../domain.js';
@@ -13,6 +15,16 @@ authRouter.post('/login', async (req, res) => {
   const r = await login(req.body?.login ?? req.body?.email, req.body?.password);
   if (r.error) return res.status(401).json({ error: r.error });
   emit('auth.login', { actor: r.user, entity: 'user', entityId: r.user.id, scope: 'none' });
+  res.json(r);
+});
+// Telegram WebApp orqali kirish: initData imzosi tekshiriladi, telegram_id bo'yicha xodim topiladi
+authRouter.post('/telegram', async (req, res) => {
+  if (!telegramEnabled()) return res.status(503).json({ error: 'Telegram orqali kirish sozlanmagan: rahbar Sozlamalar bo‘limida bot tokenini kiritishi kerak' });
+  const tgUser = verifyInitData(String(req.body?.initData || ''));
+  if (!tgUser?.id) return res.status(401).json({ error: 'Telegram ma’lumoti tasdiqlanmadi. Botni qayta oching.' });
+  const r = await loginByTelegram(String(tgUser.id));
+  if (r.error) return res.status(403).json({ error: r.error });
+  emit('auth.login', { actor: r.user, entity: 'user', entityId: r.user.id, details: 'telegram', scope: 'none' });
   res.json(r);
 });
 authRouter.get('/me', requireAuth, async (req, res) => res.json(publicUser(req.user)));
@@ -33,7 +45,8 @@ agentRouter.get('/status', async (req, res) => {
   const actionsToday = (await get(`SELECT COUNT(*) c FROM suggestions WHERE status = 'done' AND resolved_at >= ?`, day.toISOString())).c;
   const pending = (await get(`SELECT COUNT(*) c FROM suggestions WHERE status = 'pending'`)).c;
   const purchases = (await get(`SELECT COUNT(*) c FROM purchase_requests WHERE status = 'pending'`)).c;
-  res.json({ actionsToday: Number(actionsToday), pending: Number(pending), purchasesPending: Number(purchases) });
+  const accessRequests = hasPerm(req.user, 'users') ? Number((await get(`SELECT COUNT(*) c FROM access_requests WHERE status = 'pending'`)).c) : 0;
+  res.json({ actionsToday: Number(actionsToday), pending: Number(pending), purchasesPending: Number(purchases), accessRequests });
 });
 agentRouter.get('/audit', async (req, res) => {
   if (!hasPerm(req.user, 'users')) return res.status(403).json({ error: 'Faqat rahbar uchun' });
@@ -69,19 +82,54 @@ publicRouter.post('/leads', async (req, res) => {
 export const botRouter = Router();
 botRouter.use(requireBot);
 
-// Telefon raqami orqali xodimni Telegram'ga bog'lash
-botRouter.post('/link', async (req, res) => {
-  const digits = String(req.body?.phone || '').replace(/\D/g, '').slice(-9);
-  const u = (await all('SELECT * FROM users WHERE active = 1 AND phone IS NOT NULL')).find((x) => x.phone.replace(/\D/g, '').slice(-9) === digits);
-  if (!u) return res.status(404).json({ error: 'Bu raqam tizimda topilmadi. Rahbarga murojaat qiling.' });
-  (await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ?', String(req.body.telegramId)));
-  (await run('UPDATE users SET telegram_id = ? WHERE id = ?', String(req.body.telegramId), u.id));
-  res.json({ id: u.id, name: u.name, role: u.role, title: u.title, canApprove: hasPerm(u, 'purchases.approve') });
+/** Kirish so'rovini rahbarlarga (Xodimlar ruxsati borlarga) Telegram orqali bildirish */
+async function notifyAdmins(text) {
+  const admins = (await all(`SELECT * FROM users WHERE active = 1 AND telegram_id IS NOT NULL`)).filter((u) => hasPerm(u, 'users'));
+  for (const a of admins) await sendMessage(a.telegram_id, text, webAppKeyboard('👥 Xodimlar bo‘limini ochish'));
+}
+
+/**
+ * /start: xodim bog'langanmi, faolsizmi yoki yangi — yangi bo'lsa kirish so'rovi yaratiladi.
+ * Javob: { status: 'linked'|'inactive'|'pending'|'rejected', ... , webappUrl }
+ */
+botRouter.post('/start', async (req, res) => {
+  const b = req.body || {};
+  const tg = String(b.telegramId || '');
+  if (!/^\d{3,20}$/.test(tg)) return res.status(400).json({ error: 'telegramId noto‘g‘ri' });
+  const u = await get('SELECT * FROM users WHERE telegram_id = ?', tg);
+  if (u && u.active) {
+    await setMenuButton(tg);
+    return res.json({ status: 'linked', webappUrl: getWebappUrl(), user: { name: u.name, title: u.title, canApprove: hasPerm(u, 'purchases.approve'), hasTasks: hasPerm(u, 'tasks') } });
+  }
+  if (u && !u.active) return res.json({ status: 'inactive' });
+
+  const last = await get(`SELECT * FROM access_requests WHERE telegram_id = ? ORDER BY id DESC LIMIT 1`, tg);
+  if (last?.status === 'pending') return res.json({ status: 'pending', isNew: false });
+  if (last?.status === 'rejected' && Date.now() - new Date(last.decided_at).getTime() < 24 * 3600 * 1000) return res.json({ status: 'rejected' });
+
+  const clip = (v, n) => (v ? String(v).slice(0, n) : null);
+  const { id } = await run(`INSERT INTO access_requests (telegram_id, first_name, last_name, username) VALUES (?,?,?,?)`,
+    tg, clip(b.firstName, 64), clip(b.lastName, 64), clip(b.username, 64));
+  const name = [b.firstName, b.lastName].filter(Boolean).join(' ') || 'Noma’lum';
+  emit('access.requested', { actor: { id: null, name: 'Telegram' }, entity: 'access_request', entityId: id, details: name, scope: 'users', message: `Yangi kirish so‘rovi: ${name}` });
+  await notifyAdmins(`🔔 <b>Yangi kirish so‘rovi</b>\n${escHtml(name)}${b.username ? ` (@${escHtml(b.username)})` : ''}\n\nRuxsat berish uchun Xodimlar bo‘limini oching.`);
+  res.json({ status: 'pending', isNew: true });
+});
+
+// Xodim so'rovga telefon raqamini qo'shadi (rahbar tanishi oson bo'lsin)
+botRouter.post('/contact', async (req, res) => {
+  const tg = String(req.body?.telegramId || '');
+  const phone = String(req.body?.phone || '').replace(/[^\d+]/g, '').slice(0, 20);
+  const r = await get(`SELECT id FROM access_requests WHERE telegram_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1`, tg);
+  if (!r) return res.status(404).json({ error: 'Faol so‘rov topilmadi. /start bosing.' });
+  await run('UPDATE access_requests SET phone = ? WHERE id = ?', phone.startsWith('+') ? phone : `+${phone}`, r.id);
+  emit('access.updated', { actor: { id: null, name: 'Telegram' }, entity: 'access_request', entityId: r.id, scope: 'users' });
+  res.json({ ok: true });
 });
 
 const byTg = async (req, res) => {
   const u = (await get('SELECT * FROM users WHERE telegram_id = ? AND active = 1', String(req.params.tg || req.body?.telegramId || '')));
-  if (!u) { res.status(404).json({ error: 'Avval /start bosib, telefon raqamingizni yuboring' }); return null; }
+  if (!u) { res.status(404).json({ error: 'Sizga hali ruxsat berilmagan. /start bosing va rahbar tasdiqlashini kuting.' }); return null; }
   return u;
 };
 

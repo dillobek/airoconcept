@@ -45,12 +45,27 @@ Kirishda login, email yoki telefon raqami ishlatiladi.
 
 > `sir.airoconcept.uz` dagi production hisoblari demo parollardan foydalanmaydi. Server ma'lumotlarini saqlash va GitHub'dan avtomatik yangilash tartibi `deploy/README.md` da yozilgan.
 
-### Telegram bot (ixtiyoriy)
+### Telegram bot va WebApp
 
-1. @BotFather'dan token oling.
-2. `bot/.env.example` → `bot/.env` nusxa oling, `BOT_TOKEN` ni yozing.
-3. Backend ishlab turgan holda alohida oynada: `npm run bot`
-4. Botda /start → telefon raqamini yuboring. Demo raqamlar: rahbar `+998901000001`, Bobur (sex) `+998901000011`, Akmal (o'lchovchi) `+998901000014`.
+Xodimlar tizimga Telegram orqali ulanadi:
+
+1. Xodim botda **/start** bosadi → "So‘rovingiz rahbarga yuborildi, kuting" xabari chiqadi (xohlasa telefon raqamini ham yuboradi). Rahbarga Telegram'da bildirishnoma boradi.
+2. Rahbar admin panelda **Xodimlar → Telegram orqali kirish so‘rovlari** blokida **Ruxsat berish** ni bosadi: rol, ruxsatlar, login va parolni belgilaydi (yoki so‘rovni mavjud xodimga bog‘laydi).
+3. Bot xodimga login, parol va **«Panelni ochish»** tugmasini yuboradi. Chat menyusida ham doimiy «Panel» tugmasi paydo bo‘ladi.
+4. Telegram ichida panel **parolsiz** ochiladi — xodim Telegram ID orqali taniladi (initData imzosi serverda tekshiriladi). Brauzerdan (my.airoconcept.uz) kirilsa — login va parol bilan.
+5. Rahbar xodimni faolsizlantirsa, Telegram'da ham, brauzerda ham kirish darhol yopiladi va xodimga xabar boradi.
+
+Sozlash (faqat adminka orqali):
+
+1. Telegram'da @BotFather → `/newbot` → token oling.
+2. Adminka → **Sozlamalar** → bot tokenini kiriting → **Saqlash va tekshirish**. Token Telegram'da tekshiriladi, bazada saqlanadi va bot **backend ichida** darhol ishga tushadi (alohida jarayon yoki `.env` kerak emas). WebApp manzilini ham shu yerda o'zgartirish mumkin (standart: `https://my.airoconcept.uz/admin/`).
+3. O'zingiz botda /start bosing va so'rovni Xodimlar bo'limida o'z akkauntingizga bog'lang — yangi so'rovlar haqida xabarlar sizga keladi.
+
+Sozlamalar bo'limi faqat "Tizim sozlamalari" ruxsati borlarga (rahbar) ko'rinadi. Token adminkada to'liq ko'rsatilmaydi. `backend/.env` dagi `BOT_TOKEN` faqat zaxira: adminkada token bo'lmasa ishlatiladi.
+
+Botni alohida jarayon sifatida ishlatish ham mumkin (`npm run bot`, `bot/.env`) — bunda backend'da `BOT_IN_BACKEND=0` qo'ying, aks holda bitta token bilan ikki bot ishlab, Telegram 409 xato beradi.
+
+Lokal kompyuterda Telegram WebApp ishlamaydi (Telegram faqat HTTPS manzilni ochadi) — WebApp'ni serverda sinang.
 
 ## Xodimlar va ruxsatlar
 
@@ -119,6 +134,13 @@ GET   /api/users                           xodimlar ro'yxati, rollar, ruxsatlar
 POST  /api/users                           xodim yaratish {name, title, role, phone, login, password, permissions}
 PATCH /api/users/:id                       tahrirlash, ruxsatlar, {active: false|true}
 POST  /api/users/:id/password              parol berish / almashtirish
+GET   /api/users/requests                  Telegram kirish so'rovlari
+POST  /api/users/requests/:id/approve      ruxsat berish (yangi xodim yoki mavjudga bog'lash)
+POST  /api/users/requests/:id/reject       rad etish
+POST  /api/auth/telegram                   {initData} — Telegram WebApp orqali kirish
+GET   /api/settings/telegram               bot holati (token yashirilgan)
+PUT   /api/settings/telegram               {token?, webappUrl?} — tekshirib saqlash, botni qayta ishga tushirish
+DELETE /api/settings/telegram              botni uzish
 GET   /api/agent/suggestions               agent tavsiyalari
 POST  /api/agent/suggestions/:id/execute   tavsiyani bajarish
 POST  /api/public/leads                    saytdan lid (ochiq)

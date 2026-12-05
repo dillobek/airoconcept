@@ -3,6 +3,9 @@ import { Router } from 'express';
 import { all, get, run } from '../db/index.js';
 import { requirePerm, hashPassword, userPerms, ROLES, PERMISSIONS, DEFAULT_PERMS, ALL_PERMS } from '../auth.js';
 import { emit, broadcast } from '../events.js';
+import { tx, nowIso } from '../db/index.js';
+import { sendMessage, webAppKeyboard, setMenuButton, resetMenuButton, escHtml, telegramEnabled, getWebappUrl } from '../telegram.js';
+import { config } from '../config.js';
 
 const r = Router();
 r.use(requirePerm('users'));
@@ -54,6 +57,94 @@ r.get('/', async (req, res) => {
   res.json({ users, roles: ROLES, permissions: PERMISSIONS, defaults: DEFAULT_PERMS, meId: req.user.id });
 });
 
+async function insertUser(b, actorId, telegramId = null) {
+  const { id } = await run(
+    `INSERT INTO users (name, title, role, email, phone, password_hash, initials, permissions, telegram_id, active, created_by) VALUES (?,?,?,?,?,?,?,?,?,1,?)`,
+    b.name.trim(), (b.title || ROLES[b.role]).trim(), b.role, b.login ? b.login.trim().toLowerCase() : null,
+    b.phone ? b.phone.trim() : null, b.password ? hashPassword(b.password) : null, initialsOf(b.name),
+    cleanPerms(b.role, b.permissions), telegramId, actorId,
+  );
+  return id;
+}
+
+/** Xodimga Telegram orqali kirish ma'lumotlarini yuborish */
+async function sendCredentials(u, password, intro) {
+  if (!u.telegram_id) return false;
+  const lines = [
+    intro,
+    `👤 ${escHtml(u.name)} — ${escHtml(u.title || ROLES[u.role] || '')}`,
+    '',
+    '📱 Telegram ichida: pastdagi <b>«Panelni ochish»</b> tugmasi — parol so‘ralmaydi.',
+    `💻 Kompyuterdan: ${escHtml(getWebappUrl())}`,
+    `Login: <code>${escHtml(u.email || '—')}</code>`,
+  ];
+  if (password) lines.push(`Parol: <code>${escHtml(password)}</code>`, '', '🔒 Parolni hech kimga bermang.');
+  const ok = await sendMessage(u.telegram_id, lines.join('\n'), webAppKeyboard());
+  await setMenuButton(u.telegram_id);
+  return ok;
+}
+
+// ---------- Telegram orqali kirish so'rovlari ----------
+r.get('/requests', async (req, res) => {
+  const list = await all(`SELECT * FROM access_requests WHERE status = 'pending' ORDER BY id DESC`);
+  const users = await all(`SELECT id, phone, name FROM users WHERE phone IS NOT NULL AND role != 'agent'`);
+  // telefon raqami mavjud xodimga mos kelsa — rahbarga ishora
+  const match = (phone) => phone && users.find((u) => digits(u.phone).slice(-9) === digits(phone).slice(-9));
+  res.json({
+    telegramEnabled: telegramEnabled(),
+    requests: list.map((r) => ({ ...r, name: [r.first_name, r.last_name].filter(Boolean).join(' ') || 'Noma’lum', matchUser: match(r.phone) || null })),
+  });
+});
+
+r.post('/requests/:id/approve', async (req, res) => {
+  const reqRow = await get(`SELECT * FROM access_requests WHERE id = ? AND status = 'pending'`, req.params.id);
+  if (!reqRow) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
+  const b = req.body || {};
+  let userId;
+  let password = b.password || null;
+
+  if (b.mode === 'existing') {
+    const u = await get(`SELECT * FROM users WHERE id = ? AND role != 'agent'`, b.userId);
+    if (!u) return res.status(400).json({ error: 'Xodimni tanlang' });
+    if (!u.active) return res.status(400).json({ error: 'Bu xodim faolsizlantirilgan — avval faollashtiring' });
+    if (!u.email && !(b.login && password)) return res.status(400).json({ error: 'Bu xodimning logini yo‘q — login va parol kiriting' });
+    if (b.login && !u.email) { const e = await validate({ login: b.login }, u.id); if (e) return res.status(400).json({ error: e }); }
+    if (password && password.length < 6) return res.status(400).json({ error: 'Parol kamida 6 ta belgi bo‘lsin' });
+    await tx(async () => {
+      await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ?', reqRow.telegram_id);
+      await run('UPDATE users SET telegram_id = ? WHERE id = ?', reqRow.telegram_id, u.id);
+      if (b.login && !u.email) await run('UPDATE users SET email = ? WHERE id = ?', b.login.trim().toLowerCase(), u.id);
+      if (password) await run('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?', hashPassword(password), u.id);
+    });
+    userId = u.id;
+  } else {
+    if (!b.name?.trim()) return res.status(400).json({ error: 'Ism majburiy' });
+    if (!ROLES[b.role]) return res.status(400).json({ error: 'Rolni tanlang' });
+    if (!b.login || !password) return res.status(400).json({ error: 'Login va parol majburiy' });
+    const err = await validate(b);
+    if (err) return res.status(400).json({ error: err });
+    await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ?', reqRow.telegram_id);
+    userId = await insertUser({ ...b, phone: b.phone || reqRow.phone }, req.user.id, reqRow.telegram_id);
+  }
+
+  await run(`UPDATE access_requests SET status = 'approved', user_id = ?, decided_by = ?, decided_at = ? WHERE id = ?`, userId, req.user.id, nowIso(), reqRow.id);
+  // shu Telegram'dan qolgan eski so'rovlar ham yopiladi
+  await run(`UPDATE access_requests SET status = 'approved', user_id = ?, decided_by = ?, decided_at = ? WHERE telegram_id = ? AND status = 'pending'`, userId, req.user.id, nowIso(), reqRow.telegram_id);
+  const u = await get('SELECT * FROM users WHERE id = ?', userId);
+  const sent = await sendCredentials(u, password, '✅ <b>Sizga Airoconcept tizimiga kirish ruxsati berildi!</b>');
+  emit('access.approved', { actor: req.user, entity: 'user', entityId: userId, details: `${u.name} (tg ${reqRow.telegram_id})`, scope: 'users' });
+  res.json({ user: view(u), sent, login: u.email });
+});
+
+r.post('/requests/:id/reject', async (req, res) => {
+  const reqRow = await get(`SELECT * FROM access_requests WHERE id = ? AND status = 'pending'`, req.params.id);
+  if (!reqRow) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
+  await run(`UPDATE access_requests SET status = 'rejected', decided_by = ?, decided_at = ? WHERE id = ?`, req.user.id, nowIso(), reqRow.id);
+  await sendMessage(reqRow.telegram_id, '❌ Kirish so‘rovingiz rad etildi. Savollar bo‘lsa, rahbarga murojaat qiling.');
+  emit('access.rejected', { actor: req.user, entity: 'access_request', entityId: reqRow.id, scope: 'users' });
+  res.json({ ok: true });
+});
+
 // Yangi xodim
 r.post('/', async (req, res) => {
   const b = req.body || {};
@@ -64,12 +155,7 @@ r.post('/', async (req, res) => {
   if (b.login && !b.password) return res.status(400).json({ error: 'Login berilsa, parol ham kerak' });
   if (!b.login && b.password) return res.status(400).json({ error: 'Parol uchun login kiriting' });
 
-  const { id } = await run(
-    `INSERT INTO users (name, title, role, email, phone, password_hash, initials, permissions, active, created_by) VALUES (?,?,?,?,?,?,?,?,1,?)`,
-    b.name.trim(), (b.title || ROLES[b.role]).trim(), b.role, b.login ? b.login.trim().toLowerCase() : null,
-    b.phone ? b.phone.trim() : null, b.password ? hashPassword(b.password) : null, initialsOf(b.name),
-    cleanPerms(b.role, b.permissions), req.user.id,
-  );
+  const id = await insertUser(b, req.user.id);
   emit('user.created', { actor: req.user, entity: 'user', entityId: id, details: `${b.name} (${b.role})`, scope: 'users' });
   res.status(201).json(view(await get('SELECT * FROM users WHERE id = ?', id)));
 });
@@ -106,6 +192,22 @@ r.patch('/:id', async (req, res) => {
     deactivated ? 1 : 0, // faolsizlantirilsa, ochiq sessiyalari darhol yopiladi
     u.id);
 
+  if (b.unlinkTelegram && u.telegram_id) {
+    await run('UPDATE users SET telegram_id = NULL WHERE id = ?', u.id);
+    await sendMessage(u.telegram_id, 'ℹ️ Telegram hisobingiz Airoconcept tizimidan uzildi.');
+    await resetMenuButton(u.telegram_id);
+  }
+  // xodimni Telegram orqali xabardor qilish
+  if (u.telegram_id && !b.unlinkTelegram) {
+    if (deactivated) {
+      await sendMessage(u.telegram_id, '⛔ Hisobingiz faolsizlantirildi. Tizimga kira olmaysiz.');
+      await resetMenuButton(u.telegram_id);
+    } else if (!u.active && active) {
+      await sendMessage(u.telegram_id, '✅ Hisobingiz qayta faollashtirildi.', webAppKeyboard());
+      await setMenuButton(u.telegram_id);
+    }
+  }
+
   const type = b.active === undefined ? 'user.updated' : active ? 'user.activated' : 'user.deactivated';
   emit(type, { actor: req.user, entity: 'user', entityId: u.id, details: u.name, scope: 'users' });
   if (deactivated || permsChanged) broadcast('account', { userId: u.id }); // o'sha xodimning paneli yangilanadi
@@ -127,7 +229,9 @@ r.post('/:id/password', async (req, res) => {
   await run('UPDATE users SET email = ?, password_hash = ?, token_version = token_version + 1 WHERE id = ?', login, hashPassword(password), u.id);
   emit('user.password_set', { actor: req.user, entity: 'user', entityId: u.id, details: u.name, scope: 'users' });
   broadcast('account', { userId: u.id });
-  res.json(view(await get('SELECT * FROM users WHERE id = ?', u.id)));
+  const fresh = await get('SELECT * FROM users WHERE id = ?', u.id);
+  const sent = fresh.active && req.body?.sendTelegram !== false ? await sendCredentials(fresh, password, '🔑 <b>Kirish ma’lumotlaringiz yangilandi</b>') : false;
+  res.json({ ...view(fresh), sent });
 });
 
 export default r;

@@ -5,7 +5,9 @@ export const usersMeta = { label: 'Xodimlar', sub: ['Barcha xodimlar', 'Rollar v
 
 let filter = 'all';
 let query = '';
-let ref = null; // { users, roles, permissions, defaults, meId }
+let ref = null;
+let me = null;
+const ctxPerms = () => me?.permissions || []; // { users, roles, permissions, defaults, meId }
 
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
 const SHORT = { crm: 'CRM', erp: 'ERP', coord: 'Koordinator', tasks: 'Vazifalar', 'purchases.approve': 'Xarid tasdig‘i', users: 'Xodimlar' };
@@ -19,7 +21,9 @@ function genPassword() {
 }
 
 export async function renderUsers(root, ctx) {
-  ref = await api.get('/users');
+  me = ctx.me;
+  const [users, reqs] = await Promise.all([api.get('/users'), api.get('/users/requests')]);
+  ref = { ...users, requests: reqs.requests, telegramEnabled: reqs.telegramEnabled };
   draw(root, ctx);
 }
 
@@ -44,6 +48,8 @@ function draw(root, ctx) {
     <div class="kpi"><span>Tizimga kira oladi</span><strong>${withLogin}</strong><small>Login-paroli bor faol xodimlar</small></div>
     <div class="kpi"><span>Faolsizlantirilgan</span><strong>${users.length - activeN}</strong><small class="muted">Ma’lumotlari saqlanadi</small></div>
   </div>
+
+  ${requestsBlock()}
 
   <section class="card">
     <div class="card-head">
@@ -88,6 +94,12 @@ function bind(root, ctx) {
   };
   root.querySelectorAll('[data-filter]').forEach((b) => (b.onclick = () => { filter = b.dataset.filter; draw(root, ctx); }));
   root.querySelector('#add-user').onclick = () => userForm(null, ctx);
+  root.querySelectorAll('[data-approve-req]').forEach((b) => (b.onclick = () => approveForm(ref.requests.find((r) => r.id === Number(b.dataset.approveReq)), ctx)));
+  root.querySelectorAll('[data-reject-req]').forEach((b) => (b.onclick = () => {
+    const r = ref.requests.find((x) => x.id === Number(b.dataset.rejectReq));
+    if (!window.confirm(`${r.name} so‘rovini rad etasizmi? Unga Telegram orqali xabar boradi.`)) return;
+    act(b, async () => { await api.post(`/users/requests/${r.id}/reject`); toast('So‘rov rad etildi'); ctx.refresh(); });
+  }));
   root.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => userForm(ref.users.find((u) => u.id === Number(b.dataset.edit)), ctx)));
   root.querySelectorAll('[data-pass]').forEach((b) => (b.onclick = () => passwordForm(ref.users.find((u) => u.id === Number(b.dataset.pass)), ctx)));
 
@@ -137,6 +149,7 @@ function userForm(u, ctx) {
         ${isNew ? `<label class="field">Parol<span class="pw"><input name="password" value="${pw}" autocomplete="new-password"><button type="button" class="btn sm" id="regen">Yangi</button></span></label>` : '<div class="field muted" style="justify-content:flex-end;font-weight:400">Parolni 🔑 tugmasi orqali almashtiring</div>'}
       </div>
     </fieldset>
+    ${!isNew && u.telegram ? `<label class="check-row"><input type="checkbox" name="unlinkTg"> Telegram bog‘lanishini uzish (xodim bot orqali kira olmaydi)</label>` : ''}
     <fieldset class="access">
       <legend>Ruxsatlar ${role === 'owner' ? '<small class="muted">(rahbarda hammasi yoqilgan)</small>' : ''}</legend>
       <div class="perm-grid">
@@ -180,6 +193,7 @@ function userForm(u, ctx) {
     if (isNew && wantsLogin) body.password = form.password.value;
     if (isNew && wantsLogin && !body.login) return toast('Login kiriting');
     if (!isNew && !body.login && !u.hasLogin) delete body.login;
+    if (form.unlinkTg?.checked) body.unlinkTelegram = true;
 
     btn.disabled = true;
     try {
@@ -220,7 +234,7 @@ function passwordForm(u, ctx) {
     try {
       const r = await api.post(`/users/${u.id}/password`, { password: form.password.value, login: form.login?.value.trim() });
       dlg.close();
-      showCredentials(u.name, r.login, form.password.value);
+      showCredentials(u.name, r.login, form.password.value, r.sent);
       ctx.refresh();
     } catch (err) { toast(err.message); } finally { btn.disabled = false; }
   };
@@ -228,13 +242,14 @@ function passwordForm(u, ctx) {
 }
 
 /** Yaratilgan login-parolni ko'rsatish (bir marta) va nusxalash */
-function showCredentials(name, login, password) {
+function showCredentials(name, login, password, sentToTelegram = false) {
   const dlg = document.getElementById('modal');
   const employeeUrl = location.hostname.endsWith('airoconcept.uz') ? 'https://my.airoconcept.uz/' : `${location.origin}/admin/`;
   const text = `Airoconcept tizimi\nManzil: ${employeeUrl}\nLogin: ${login}\nParol: ${password}`;
   dlg.innerHTML = `<form method="dialog">
     <h2>Kirish ma’lumotlari tayyor</h2>
-    <p class="muted" style="margin:0;font-size:13px">${esc(name)} uchun. Parol faqat hozir ko‘rinadi — nusxa olib, xodimga yuboring.</p>
+    ${sentToTelegram ? '<div class="result ok">✅ Login, parol va «Panelni ochish» tugmasi xodimga Telegram orqali yuborildi.</div>' : ''}
+    <p class="muted" style="margin:0;font-size:13px">${esc(name)} uchun. Parol faqat hozir ko‘rinadi${sentToTelegram ? '' : ' — nusxa olib, xodimga yuboring'}.</p>
     <pre class="creds">${esc(text)}</pre>
     <div class="actions"><button class="btn" type="button" id="copy">Nusxa olish</button><button class="btn primary" type="button" data-close>Tayyor</button></div>
   </form>`;
@@ -243,4 +258,147 @@ function showCredentials(name, login, password) {
     try { await navigator.clipboard.writeText(text); toast('Nusxa olindi'); } catch { toast('Nusxa olib bo‘lmadi — qo‘lda belgilang'); }
   };
   if (!dlg.open) dlg.showModal();
+}
+
+// ---------- Telegram kirish so'rovlari ----------
+const ago = (iso) => {
+  const m = Math.round((Date.now() - new Date(iso)) / 60000);
+  if (m < 1) return 'hozirgina';
+  if (m < 60) return `${m} daqiqa oldin`;
+  if (m < 1440) return `${Math.round(m / 60)} soat oldin`;
+  return new Date(iso).toLocaleDateString('ru-RU');
+};
+
+function requestsBlock() {
+  const list = ref.requests || [];
+  const warn = !ref.telegramEnabled
+    ? `<div class="result no">Telegram bot ulanmagan — xodimlarga xabar yuborilmaydi.${ctxPerms().includes('settings') ? ' <a href="#/sozlamalar">Sozlamalar</a> bo‘limida bot tokenini kiriting.' : ''}</div>` : '';
+  if (!list.length) return warn ? `<section class="card">${warn}</section>` : '';
+  return `<section class="card req-card" aria-label="Kirish so‘rovlari">
+    <div class="card-head"><h2>Telegram orqali kirish so‘rovlari <span class="nav-badge static">${list.length}</span></h2></div>
+    ${warn}
+    <div class="req-list">
+    ${list.map((r) => `
+      <div class="req">
+        <span class="avatar sm">${esc((r.name || '?').slice(0, 1).toUpperCase())}</span>
+        <div class="req-body">
+          <b>${esc(r.name)}</b>
+          <small>${r.username ? `@${esc(r.username)} · ` : ''}${r.phone ? esc(r.phone) : 'raqam yuborilmagan'} · ${ago(r.created_at)}</small>
+          ${r.matchUser ? `<small class="text-orange">Bu raqam «${esc(r.matchUser.name)}» xodimiga tegishli</small>` : ''}
+        </div>
+        <div class="req-actions">
+          <button class="btn primary sm" data-approve-req="${r.id}">Ruxsat berish</button>
+          <button class="btn sm" data-reject-req="${r.id}">Rad etish</button>
+        </div>
+      </div>`).join('')}
+    </div>
+  </section>`;
+}
+
+/** Kirish so'roviga ruxsat berish: yangi xodim yaratish yoki mavjud xodimga bog'lash */
+function approveForm(r, ctx) {
+  const dlg = document.getElementById('modal');
+  const candidates = ref.users.filter((u) => u.active && !u.telegram);
+  const role = 'sales';
+  const suggestLogin = (r.username || r.first_name || 'xodim').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 30) || 'xodim';
+  const mode0 = r.matchUser && candidates.some((u) => u.id === r.matchUser.id) ? 'existing' : 'new';
+
+  dlg.innerHTML = `<form method="dialog" class="user-form">
+    <h2>Ruxsat berish — ${esc(r.name)}</h2>
+    <p class="muted" style="margin:0;font-size:13px">${r.username ? `@${esc(r.username)} · ` : ''}${esc(r.phone || 'raqam yo‘q')}. Tasdiqlangach, login-parol va panel tugmasi unga Telegram orqali boradi.</p>
+    <div class="seg" role="tablist">
+      <button type="button" data-mode="new" class="${mode0 === 'new' ? 'on' : ''}">Yangi xodim</button>
+      <button type="button" data-mode="existing" class="${mode0 === 'existing' ? 'on' : ''}" ${candidates.length ? '' : 'disabled'}>Mavjud xodimga bog‘lash</button>
+    </div>
+
+    <div data-pane="existing" ${mode0 === 'existing' ? '' : 'hidden'}>
+      <label class="field">Xodim
+        <select name="userId">${candidates.map((u) => `<option value="${u.id}" ${r.matchUser?.id === u.id ? 'selected' : ''}>${esc(u.name)} — ${esc(u.roleName)}${u.hasLogin ? ` (login: ${esc(u.login)})` : ' (login yo‘q)'}</option>`).join('')}</select>
+      </label>
+      <label class="check-row" style="margin-top:10px"><input type="checkbox" name="newPass" checked> Yangi parol berish va Telegram’ga yuborish</label>
+    </div>
+
+    <div data-pane="new" ${mode0 === 'new' ? '' : 'hidden'} style="display:${mode0 === 'new' ? 'flex' : 'none'};flex-direction:column;gap:14px">
+      <div class="grid-2">
+        <label class="field">Ism familiya<input name="name" value="${esc(r.name)}"></label>
+        <label class="field">Lavozim<input name="title" value="${esc(ref.roles[role])}"></label>
+      </div>
+      <div class="grid-2">
+        <label class="field">Rol<select name="role">${Object.entries(ref.roles).map(([k, v]) => `<option value="${k}" ${k === role ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+        <label class="field">Telefon<input name="phone" value="${esc(r.phone || '')}"></label>
+      </div>
+      <fieldset class="access">
+        <legend>Ruxsatlar</legend>
+        <div class="perm-grid">
+          ${Object.entries(ref.permissions).map(([k, label]) => `<label class="check-row"><input type="checkbox" name="perm" value="${k}" ${(ref.defaults[role] || []).includes(k) ? 'checked' : ''}> ${esc(label)}</label>`).join('')}
+        </div>
+      </fieldset>
+    </div>
+
+    <fieldset class="access" data-login>
+      <legend>Kompyuterdan kirish uchun</legend>
+      <div class="grid-2">
+        <label class="field">Login<input name="login" value="${esc(suggestLogin)}" autocomplete="off"></label>
+        <label class="field">Parol<span class="pw"><input name="password" value="${genPassword()}" autocomplete="new-password"><button type="button" class="btn sm" id="regen">Yangi</button></span></label>
+      </div>
+      <small class="muted">Telegram ichida parol so‘ralmaydi — xodim Telegram ID orqali avtomatik kiradi.</small>
+    </fieldset>
+
+    <div class="actions">
+      <button class="btn" type="button" data-close>Bekor qilish</button>
+      <button class="btn primary" type="submit">Ruxsat berish</button>
+    </div>
+  </form>`;
+
+  const form = dlg.querySelector('form');
+  let mode = mode0;
+  dlg.querySelector('[data-close]').onclick = () => dlg.close();
+  form.querySelector('#regen').onclick = () => { form.password.value = genPassword(); };
+
+  const sync = () => {
+    form.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+    form.querySelectorAll('[data-pane]').forEach((p) => { const on = p.dataset.pane === mode; p.hidden = !on; p.style.display = on ? (p.dataset.pane === 'new' ? 'flex' : 'block') : 'none'; });
+    const sel = ref.users.find((u) => u.id === Number(form.userId?.value));
+    const needPass = mode === 'new' || form.newPass.checked;
+    form.querySelector('[data-login]').hidden = mode === 'existing' && !needPass;
+    form.login.disabled = mode === 'existing' && !!sel?.hasLogin;
+    if (mode === 'existing' && sel?.hasLogin) form.login.value = sel.login;
+  };
+  form.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => { if (!b.disabled) { mode = b.dataset.mode; sync(); } }));
+  form.userId && (form.userId.onchange = sync);
+  form.newPass.onchange = sync;
+  form.role.onchange = () => {
+    const rr = form.role.value;
+    const defs = new Set(ref.defaults[rr] || []);
+    form.querySelectorAll('[name=perm]').forEach((c) => { c.checked = rr === 'owner' || defs.has(c.value); c.disabled = rr === 'owner'; });
+    if (!form.title.value || Object.values(ref.roles).includes(form.title.value)) form.title.value = ref.roles[rr];
+  };
+  sync();
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]');
+    let body;
+    if (mode === 'existing') {
+      if (!form.userId.value) return toast('Xodimni tanlang');
+      const sel = ref.users.find((u) => u.id === Number(form.userId.value));
+      body = { mode, userId: Number(form.userId.value) };
+      if (form.newPass.checked || !sel.hasLogin) { body.password = form.password.value; if (!sel.hasLogin) body.login = form.login.value.trim(); }
+    } else {
+      body = {
+        mode, name: form.name.value.trim(), title: form.title.value.trim(), role: form.role.value, phone: form.phone.value.trim(),
+        login: form.login.value.trim(), password: form.password.value,
+        permissions: [...form.querySelectorAll('[name=perm]:checked')].map((c) => c.value),
+      };
+    }
+    btn.disabled = true;
+    try {
+      const res = await api.post(`/users/requests/${r.id}/approve`, body);
+      dlg.close();
+      if (body.password) showCredentials(res.user.name, res.login, body.password, res.sent);
+      else toast(res.sent ? `${res.user.name}ga ruxsat berildi va Telegram orqali xabar yuborildi` : `${res.user.name}ga ruxsat berildi`);
+      ctx.refresh();
+    } catch (err) { toast(err.message); } finally { btn.disabled = false; }
+  };
+  dlg.showModal();
 }

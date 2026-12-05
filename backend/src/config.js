@@ -12,6 +12,12 @@ export const config = {
   jwtExpires: '7d',
   databaseUrl: process.env.DATABASE_URL,
   botKey: process.env.BOT_API_KEY || 'airoconcept-bot-key',
+  // Telegram: backend xodimlarga login-parol va xabarlarni shu token orqali yuboradi
+  telegramToken: process.env.BOT_TOKEN || '',
+  // Telegram Bot API manzili (o'zgartirish shart emas; lokal Bot API server yoki test uchun)
+  telegramApiBase: (process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/$/, ''),
+  // Telegram WebApp manzili (HTTPS bo'lishi shart)
+  webappUrl: process.env.WEBAPP_URL || 'https://my.airoconcept.uz/admin/',
   agentIntervalSec: Number(process.env.AGENT_INTERVAL_SEC) || 60,
   adminDir: path.join(ROOT, 'admin'),
   frontendDir: path.join(ROOT, 'frontend'),

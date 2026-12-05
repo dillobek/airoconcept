@@ -259,3 +259,32 @@ select.inline { height: 32px; border: 1px solid var(--line-2); border-radius: 8p
 .user-form { width: min(620px, calc(100vw - 32px)); }
 .modal:has(.user-form) { width: min(620px, calc(100vw - 32px)); }
 @media (max-width: 720px) { .perm-grid { grid-template-columns: 1fr; } }
+
+/* ---------- Telegram kirish so'rovlari ---------- */
+.nav-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: #E5484D; color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.nav-badge.static { margin-left: 8px; vertical-align: 3px; }
+.req-card { border-color: #F5C9A0; background: linear-gradient(180deg, #FFF8F1 0%, #fff 60%); }
+.req-list { display: flex; flex-direction: column; }
+.req { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.req:first-child { border-top: 0; }
+.req-body { flex: 1 1 220px; display: flex; flex-direction: column; gap: 2px; }
+.req-body b { font-size: 14px; }
+.req-body small { font-size: 12px; color: var(--muted); }
+.req-actions { display: flex; gap: 8px; }
+.seg button:disabled { opacity: .45; cursor: not-allowed; }
+[hidden] { display: none !important; }
+/* Telegram ichida: kichik ekran uchun ixchamroq */
+.in-telegram .content { padding: 16px 14px 32px; }
+.in-telegram .sidebar { padding: 14px 12px; gap: 14px; }
+.in-telegram #sub-nav, .in-telegram #sub-label, .in-telegram .agent-status { display: none; }
+
+/* ---------- Sozlamalar ---------- */
+.bot-info { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; background: var(--bg); border-radius: 12px; padding: 14px 16px; }
+.bot-info div { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.bot-info a { color: var(--primary); }
+.bot-info code { font-size: 12px; }
+.settings-form { display: flex; flex-direction: column; gap: 14px; }
+.steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; line-height: 1.55; color: var(--text-2); }
+.steps a, .result a { color: var(--primary); font-weight: 600; text-decoration: underline; }
+.btn.danger { color: var(--red); border-color: #F3C2BE; }
+.btn.danger:hover { border-color: var(--red); }
