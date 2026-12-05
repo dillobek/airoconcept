@@ -6,6 +6,8 @@ import { renderCoord, coordMeta } from './views/koordinator.js';
 import { renderMyTasks, myTasksMeta } from './views/my-tasks.js';
 import { renderUsers, usersMeta } from './views/users.js';
 import { renderSettings, settingsMeta } from './views/settings.js';
+import { renderDashboard, dashboardMeta } from './views/dashboard.js';
+import { renderAi, aiMeta } from './views/ai.js';
 
 const root = document.getElementById('root');
 const tg = window.Telegram?.WebApp;
@@ -13,9 +15,11 @@ const inTelegram = !!tg?.initData;
 
 // hash -> bo'lim
 const ROUTES = {
+  dashboard: { section: 'dashboard', render: renderDashboard, meta: dashboardMeta, icon: icons.chart },
   crm: { section: 'crm', render: renderCrm, meta: crmMeta, icon: icons.crm },
   erp: { section: 'erp', render: renderErp, meta: erpMeta, icon: icons.erp },
   koordinator: { section: 'coord', render: renderCoord, meta: coordMeta, icon: icons.coord },
+  ai: { section: 'ai', render: renderAi, meta: aiMeta, icon: icons.brain },
   vazifalarim: { section: 'tasks', render: renderMyTasks, meta: myTasksMeta, icon: icons.list },
   xodimlar: { section: 'users', render: renderUsers, meta: usersMeta, icon: icons.team },
   sozlamalar: { section: 'settings', render: renderSettings, meta: settingsMeta, icon: icons.gear },
@@ -77,7 +81,7 @@ const store = {
   get(k, d = null) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* */ } },
 };
-const SHORT = { crm: 'CRM', erp: 'ERP', koordinator: 'Nazorat', vazifalarim: 'Vazifalar', xodimlar: 'Xodimlar', sozlamalar: 'Sozlamalar' };
+const SHORT = { dashboard: 'Asosiy', ai: 'AI agent', crm: 'CRM', erp: 'ERP', koordinator: 'Nazorat', vazifalarim: 'Vazifalar', xodimlar: 'Xodimlar', sozlamalar: 'Sozlamalar' };
 const svgI = (d, w = 18) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {
   chevron: svgI('<path d="M6 9l6 6 6-6"/>', 16),
@@ -193,8 +197,10 @@ function renderNav(key) {
 
   // pastki menyu: 5 tagacha, ko'p bo'lsa "Yana"
   const max = 5;
-  const tabs = routes.length > max ? routes.slice(0, max - 1) : routes;
-  const rest = routes.length > max ? routes.slice(max - 1) : [];
+  const PRIORITY = ['dashboard', 'crm', 'ai', 'vazifalarim', 'erp', 'koordinator', 'xodimlar', 'sozlamalar'];
+  const ordered = [...routes].sort((a, b) => PRIORITY.indexOf(a[0]) - PRIORITY.indexOf(b[0]));
+  const tabs = ordered.length > max ? ordered.slice(0, max - 1) : ordered;
+  const rest = ordered.length > max ? ordered.slice(max - 1) : [];
   const restActive = rest.some(([k]) => k === key);
   document.getElementById('tabbar').innerHTML = tabs.map(([k, v]) =>
     `<button type="button" class="tab ${k === key ? 'active' : ''}" data-go="${k}" ${k === key ? 'aria-current="page"' : ''}>${v.icon}<span class="lbl">${esc(SHORT[k] || v.meta.label)}</span>${badgeFor(k)}</button>`).join('')

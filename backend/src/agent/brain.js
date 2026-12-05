@@ -6,6 +6,7 @@ import { all, get, run, tx, nowIso } from '../db/index.js';
 import { bus, broadcast, emit } from '../events.js';
 import { waitingDays, orderView, taskView, nextOrderNumber, agentUser, mln, startOfToday, LEAD_STAGES } from '../domain.js';
 import { hasPerm } from '../auth.js';
+import { getAiConfig } from './config.js';
 
 const HOUR = 3_600_000;
 
@@ -19,13 +20,23 @@ async function exists(dedupKey) {
   ));
 }
 
-async function suggest(s) {
+/** Tavsiya yaratish. Mustaqillik darajasi: off — yaratilmaydi, auto — agent o'zi bajaradi, suggest — tasdiq kutadi */
+export async function suggest(s) {
+  const cfg = await getAiConfig();
+  const mode = cfg.autonomy[s.action_type] || 'suggest';
+  if (mode === 'off') return false;
   if ((await exists(s.dedup_key))) return false;
-  (await run(
+  const { id } = await run(
     `INSERT INTO suggestions (scope, kind, tone, text, action_label, action_type, payload, dedup_key) VALUES (?,?,?,?,?,?,?,?)`,
     s.scope, s.kind, s.tone, s.text, s.action_label, s.action_type, JSON.stringify(s.payload || {}), s.dedup_key,
-  ));
-  return true;
+  );
+  if (mode === 'auto') {
+    try { await execute(id, await agentUser(), { system: true }); } catch (e) { console.error('[agent auto]', e.message); }
+  } else if (cfg.enabled && s.action_type === 'reply_lead') {
+    // AI yoqilgan bo'lsa: mijozga javob qoralamasini LLM yozadi
+    import('./ai.js').then((m) => m.enrichSuggestion(id)).catch((e) => console.error('[ai enrich]', e.message));
+  }
+  return id;
 }
 
 const workerByTitle = async (word) => (await get(`SELECT * FROM users WHERE role = 'worker' AND active = 1 AND title LIKE ? LIMIT 1`, `%${word}%`));
@@ -136,11 +147,11 @@ export async function scan() {
 }
 
 /** Tavsiyani bajarish (foydalanuvchi tasdiqlagandan keyin) */
-export async function execute(id, user) {
+export async function execute(id, user, opts = {}) {
   const s = (await get('SELECT * FROM suggestions WHERE id = ?', id));
   if (!s) throw httpError(404, 'Tavsiya topilmadi');
   if (s.status !== 'pending') throw httpError(409, 'Bu tavsiya allaqachon hal qilingan');
-  if (!hasPerm(user, s.scope)) throw httpError(403, 'Bu tavsiyani bajarishga ruxsatingiz yo‘q');
+  if (!opts.system && !hasPerm(user, s.scope)) throw httpError(403, 'Bu tavsiyani bajarishga ruxsatingiz yo‘q');
   const p = JSON.parse(s.payload || '{}');
   const agent = (await agentUser());
   let message = 'Bajarildi';
@@ -191,12 +202,26 @@ export async function execute(id, user) {
         message = 'Xodimga eslatma yuborildi, muddat ertaga 12:00 ga ko‘chirildi';
         break;
       }
+      case 'create_task': {
+        const r = await run(`INSERT INTO tasks (title, order_id, assignee_id, due_at, hours, created_by) VALUES (?,?,?,?,?,?)`,
+          p.title, p.orderId || null, p.assigneeId || null, p.dueAt || at(0, 18), p.hours || 2, agent.id);
+        message = `Vazifa yaratildi: «${p.title}»${p.assigneeName ? ` — ${p.assigneeName}` : ''}`;
+        void r;
+        break;
+      }
+      case 'move_lead': {
+        const l = (await get('SELECT * FROM leads WHERE id = ?', p.leadId));
+        if (!l) break;
+        (await run('UPDATE leads SET stage = ?, last_contact_at = ?, updated_at = ? WHERE id = ?', p.stage, nowIso(), nowIso(), l.id));
+        message = `${l.name} «${LEAD_STAGES.find((x) => x.id === p.stage)?.name || p.stage}» bosqichiga o‘tkazildi`;
+        break;
+      }
       default: throw httpError(400, 'Noma’lum harakat');
     }
     (await run(`UPDATE suggestions SET status = 'done', resolved_by = ?, resolved_at = ? WHERE id = ?`, user.id, nowIso(), s.id));
   }));
 
-  emit('agent.executed', { actor: user, entity: 'suggestion', entityId: s.id, details: `${s.action_type}: ${message}`, scope: 'all', message });
+  emit(opts.system ? 'agent.auto' : 'agent.executed', { actor: user, entity: 'suggestion', entityId: s.id, details: `${s.action_type}: ${message}`, scope: 'all', message: opts.system ? `🤖 ${message}` : message });
   return { message };
 }
 

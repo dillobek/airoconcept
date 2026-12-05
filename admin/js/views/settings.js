@@ -12,7 +12,7 @@ const STATUS = {
 };
 
 export async function renderSettings(root, ctx) {
-  const s = await api.get('/settings/telegram');
+  const [s, demo] = await Promise.all([api.get('/settings/telegram'), api.get('/settings/demo')]);
   const [label, cls] = STATUS[s.bot.status] || STATUS.stopped;
   const botLink = s.username ? `https://t.me/${s.username}` : null;
 
@@ -73,6 +73,13 @@ export async function renderSettings(root, ctx) {
         </div>
       </section>` : ''}
       <section class="card">
+        <h2 class="sm">Demo ma’lumotlar</h2>
+        <p class="muted" style="margin:0;font-size:13px">Taqdimot uchun 6 oylik tarix: lidlar, buyurtmalar, kassa, vazifalar, Telegram mijozlari va agent faoliyati. Mavjud ma’lumotlarga tegilmaydi; o‘chirilganda faqat demo yozuvlar o‘chadi.</p>
+        ${demo.filled
+          ? '<div class="result ok">Demo ma’lumotlar qo‘shilgan.</div><button class="btn danger" type="button" id="demo-clear">Demo ma’lumotlarni o‘chirish</button>'
+          : '<button class="btn primary" type="button" id="demo-fill">Demo ma’lumotlar bilan to‘ldirish</button>'}
+      </section>
+      <section class="card">
         <h2 class="sm">Qanday ulanadi</h2>
         <ol class="steps">
           <li>Telegram'da <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> ga <code>/newbot</code> yozing, nom bering.</li>
@@ -103,6 +110,14 @@ export async function renderSettings(root, ctx) {
       ctx.refresh();
     });
   };
+  root.querySelector('#demo-fill')?.addEventListener('click', (e) => {
+    if (!window.confirm('Tizimga 6 oylik demo ma’lumot qo‘shilsinmi? Ular hisobotlarda real ma’lumotlar bilan birga ko‘rinadi. Keyin bitta tugma bilan o‘chirish mumkin.')) return;
+    act(e.currentTarget, async () => { const r = await api.post('/settings/demo'); toast(`Qo‘shildi: ${r.leads} lid, ${r.orders} buyurtma, ${r.transactions} kassa yozuvi`); ctx.refresh(); });
+  });
+  root.querySelector('#demo-clear')?.addEventListener('click', (e) => {
+    if (!window.confirm('Faqat demo ma’lumotlar o‘chiriladi. Davom etasizmi?')) return;
+    act(e.currentTarget, async () => { await api.del('/settings/demo'); toast('Demo ma’lumotlar o‘chirildi'); ctx.refresh(); });
+  });
   root.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast('Nusxa olindi'); } catch { toast(b.dataset.copy); }
   }));

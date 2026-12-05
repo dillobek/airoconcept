@@ -4,6 +4,8 @@ import { requirePerm } from '../auth.js';
 import { emit } from '../events.js';
 import { telegramState, saveTelegramSettings, checkToken, setDefaultMenuButton } from '../telegram.js';
 import { restartBot, stopBot, botStatus } from '../bot-runner.js';
+import { fillDemo, clearDemo, isDemoFilled } from '../db/demo-fill.js';
+import { broadcast } from '../events.js';
 
 const r = Router();
 r.use(requirePerm('settings'));
@@ -74,6 +76,21 @@ r.post('/telegram/restart', async (req, res) => {
   await restartBot();
   await new Promise((r2) => setTimeout(r2, 1500));
   res.json(view());
+});
+
+// Demo ma'lumotlar: qo'shish / o'chirish (faqat is_demo belgili yozuvlar)
+r.get('/demo', async (req, res) => res.json({ filled: await isDemoFilled() }));
+r.post('/demo', async (req, res) => {
+  const stats = await fillDemo();
+  emit('demo.filled', { actor: req.user, entity: 'settings', details: JSON.stringify(stats), scope: 'none' });
+  broadcast('change', { type: 'demo', scope: 'all', message: null });
+  res.json(stats);
+});
+r.delete('/demo', async (req, res) => {
+  await clearDemo();
+  emit('demo.cleared', { actor: req.user, entity: 'settings', scope: 'none' });
+  broadcast('change', { type: 'demo', scope: 'all', message: null });
+  res.json({ ok: true });
 });
 
 export default r;

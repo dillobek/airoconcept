@@ -15,6 +15,8 @@ export const PERMISSIONS = {
   'purchases.approve': 'Xarid va pul chiqimini tasdiqlash',
   users: 'Xodimlar va ruxsatlarni boshqarish',
   settings: 'Tizim sozlamalari (Telegram bot)',
+  dashboard: 'Dashboard — umumiy statistika',
+  ai: 'AI agent bo‘limi (suhbat, sozlamalar)',
 };
 export const ALL_PERMS = Object.keys(PERMISSIONS);
 

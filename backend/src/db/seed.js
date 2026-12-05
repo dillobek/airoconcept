@@ -135,6 +135,9 @@ await seed();
 const { scan } = await import('../agent/brain.js');
 const n = await scan();
 
+const { fillDemo } = await import('./demo-fill.js');
+const hist = await fillDemo();
+console.log(`✔ 6 oylik tarix qo‘shildi: ${hist.leads} lid, ${hist.orders} buyurtma, ${hist.transactions} kassa yozuvi`);
 console.log(`✔ Demo ma'lumotlar bazaga yozildi. Agent ${n} ta tavsiya/so‘rov yaratdi.`);
 console.log('  Kirish (parol hammasida: demo1234):');
 console.log('   ega@airoconcept.uz          — Rahbar (hamma panellar)');

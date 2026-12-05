@@ -90,6 +90,28 @@ Rahbar **Xodimlar** bo'limida:
 
 Himoya: rahbar o'zini faolsizlantira olmaydi, tizimda kamida bitta faol rahbar qoladi, parol almashtirilsa eski sessiyalar bekor bo'ladi, har bir o'zgarish audit log'ga yoziladi. Mavjud bazaga kerakli ustunlar server ishga tushganda avtomatik qo'shiladi (`schema.sql` oxiridagi migratsiya).
 
+## Dashboard
+
+Rahbar uchun umumiy statistika (`Dashboard` ruxsati): oy kirimi va rejaga nisbati, oy natijasi, kassa, qarzdorlik, yangi lidlar (30 kun, oldingi davr bilan), konversiya (90 kun), faol buyurtmalar va o'rtacha chek, vazifalar. Grafiklar: 6 oylik kirim/chiqim (hover tooltip va jadval ko'rinishi), lidlar manbalari, sotuv voronkasi, xarajat tarkibi, buyurtma bosqichlari, menejerlar reytingi, so'nggi faoliyat.
+
+## AI agent
+
+Alohida **AI agent** bo'limi (`AI agent` ruxsati). Agentning ikki qatlami bor:
+
+1. **Qoidalar** (doim ishlaydi, internetsiz): javobsiz lidlar, issiq lidlar, shartnomadan buyurtma, kam qolgan material, muddati o'tgan qarz, kechikkan vazifalar.
+2. **AI miyasi** (LLM): **AI agent → Sozlamalar**'da provayder (Anthropic Claude yoki OpenAI-mos API), model va kalit kiritiladi. Shundan keyin:
+   - **Suhbat**: rahbar oddiy tilda so'raydi ("bugun biznes qanday?", "kim kechikmoqda?", "Dilshodga ertaga vazifa ber"). Agent tizim ma'lumotlarini vositalar orqali o'qiydi (lidlar, buyurtmalar, vazifalar, ombor, moliya) va raqamlarni o'ylab topmaydi. Harakatlarni faqat **taklif** qiladi, ular suhbatda "Tasdiqlash" tugmasi bilan chiqadi.
+   - **Javob qoralamasi**: javobsiz lid uchun mijozga yuboriladigan xabarni AI yozadi.
+   - **Kunlik hisobot**: belgilangan vaqtda AI tahlil qilib, rahbarga Telegram orqali yuboradi.
+   - **Biznes yo'riqnomasi**: agent tayanadigan qoidalar va ma'lumotlar (narxlar siyosati, muddatlar, muomala uslubi).
+3. **Mustaqillik darajasi**: har bir harakat turi uchun "Tasdiq bilan", "Avtomatik" yoki "O'chiq". Xarid va pul chiqimi hech qachon avtomatik emas. Har bir harakat audit log'ga yoziladi.
+
+AI kalit bazada saqlanadi va adminkada yashirilgan holda ko'rsatiladi. Kalitni faqat "Tizim sozlamalari" ruxsati borlar o'zgartira oladi.
+
+## Demo ma'lumotlar
+
+**Sozlamalar → Demo ma'lumotlar** (yoki `npm run demo -w backend`) 6 oylik tarix qo'shadi: ~100 lid, ~30 buyurtma, ~120 kassa yozuvi, vazifalar, Telegram mijozlari va agent faoliyati. Mavjud ma'lumotlarga tegmaydi. Har bir demo yozuv `is_demo = 1` bilan belgilanadi va **Demo ma'lumotlarni o'chirish** (`npm run demo -w backend -- --clear`) faqat ularni o'chiradi.
+
 ## Tuzilishi
 
 ```
@@ -156,6 +178,12 @@ POST  /api/client/requests                 mijozdan yangi so'rov -> CRM
 GET   /api/settings/telegram               bot holati (token yashirilgan)
 PUT   /api/settings/telegram               {token?, webappUrl?} — tekshirib saqlash, botni qayta ishga tushirish
 DELETE /api/settings/telegram              botni uzish
+GET   /api/dashboard                       umumiy statistika
+GET   /api/ai                              AI holati, tavsiyalar, tarix, kunlik hisobot
+POST  /api/ai/chat                         {message} — AI bilan suhbat (vositalar bilan)
+PUT   /api/ai/config                       provayder, model, kalit, yo'riqnoma, mustaqillik
+POST  /api/ai/report                       {send?} — kunlik hisobot (Telegram'ga yuborish)
+POST  /api/settings/demo  · DELETE         demo ma'lumotlar qo'shish / o'chirish
 GET   /api/agent/suggestions               agent tavsiyalari
 POST  /api/agent/suggestions/:id/execute   tavsiyani bajarish
 POST  /api/public/leads                    saytdan lid (ochiq)
