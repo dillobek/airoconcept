@@ -5,4 +5,5 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+UMask=0022
 ExecStart=/bin/bash /opt/airoconcept/deploy/auto-deploy.sh

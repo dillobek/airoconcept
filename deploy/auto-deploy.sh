@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 
 exec 9>/run/lock/airoconcept-deploy.lock
 flock -n 9 || exit 0
