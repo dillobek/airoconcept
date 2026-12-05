@@ -56,7 +56,7 @@ export function createBot({ token, apiUrl, botKey, apiRoot }) {
         firstName: ctx.from.first_name,
         lastName: ctx.from.last_name,
         username: ctx.from.username,
-        mode: payload === 'xodim' || payload === 'staff' ? 'staff' : 'client',
+        mode: payload === 'xodim' || payload === 'staff' ? 'staff' : /^ad_[a-z0-9_]{1,40}$/.test(payload) ? payload : 'client',
       });
 
       if (r.status === 'client') {
@@ -223,6 +223,19 @@ export function createBot({ token, apiUrl, botKey, apiRoot }) {
       await ctx.editMessageText(`${ctx.callbackQuery.message.text}\n\n${ok ? '✅ Tasdiqlandi' : '✖️ Rad etildi'}`);
       await ctx.answerCallbackQuery(ok ? 'Tasdiqlandi' : 'Rad etildi');
     } catch (e) { await ctx.answerCallbackQuery({ text: e.message, show_alert: true }); }
+  });
+
+  // Mijozning oddiy matni → backend'dagi Yozishmalar bo'limiga (operator va avto-javob shu yerdan javob beradi).
+  // Xodimlar xabarlari backend'da o'tkazib yuboriladi; parol dialogi bu yergacha yetib kelmaydi.
+  bot.on('message:text', async (ctx) => {
+    const text = ctx.message.text;
+    if (text.startsWith('/') || [BTN_TASKS, BTN_REPORT, BTN_CREDS].includes(text)) return;
+    try {
+      await call('POST', '/message', {
+        telegramId: String(ctx.from.id), firstName: ctx.from.first_name, lastName: ctx.from.last_name,
+        username: ctx.from.username, text, messageId: ctx.message.message_id,
+      });
+    } catch (e) { console.error('[bot] message:', e.message); }
   });
 
   bot.catch((err) => console.error('[bot]', err.message));

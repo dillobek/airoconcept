@@ -15,10 +15,13 @@ import { loadTelegramSettings } from './telegram.js';
 import { restartBot } from './bot-runner.js';
 import { authRouter, agentRouter, eventsRouter, publicRouter, botRouter } from './routes/misc.js';
 import { startAgent } from './agent/brain.js';
+import { webhookRouter, inboxRouter, adsRouter, metaSettingsRouter } from './routes/meta.js';
 
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+// Meta webhook imzosi xom (raw) tana ustida tekshiriladi — JSON parserdan oldin ulanadi
+app.use('/api/webhooks', webhookRouter);
 app.use(express.json({ limit: '200kb' }));
 
 // Oddiy xavfsizlik sarlavhalari
@@ -44,9 +47,12 @@ app.use('/api/crm', requireAuth, crmRouter);
 app.use('/api/erp', requireAuth, erpRouter);
 app.use('/api/coord', requireAuth, coordRouter);
 app.use('/api/users', requireAuth, usersRouter);
+app.use('/api/settings/meta', requireAuth, metaSettingsRouter);
 app.use('/api/settings', requireAuth, settingsRouter);
 app.use('/api/dashboard', requireAuth, dashboardRouter);
 app.use('/api/ai', requireAuth, aiRouter);
+app.use('/api/inbox', requireAuth, inboxRouter);
+app.use('/api/ads', requireAuth, adsRouter);
 app.use('/api/client', clientRouter); // mijozlar ilovasi — o'z autentifikatsiyasi bilan
 app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint topilmadi' }));
 

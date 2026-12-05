@@ -54,6 +54,7 @@ export const api = {
   events(onChange, onAccount) {
     const es = new EventSource(`${API}/events?token=${encodeURIComponent(token.get() || '')}`);
     es.addEventListener('change', (e) => { try { onChange(JSON.parse(e.data)); } catch { /* */ } });
+    es.addEventListener('inbox', (e) => { try { onChange({ ...JSON.parse(e.data), type: 'inbox', scope: 'inbox' }); } catch { /* */ } });
     es.addEventListener('account', (e) => { try { onAccount?.(JSON.parse(e.data)); } catch { /* */ } });
     return es;
   },

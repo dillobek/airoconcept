@@ -55,6 +55,8 @@ async function cleanup() {
       valid = !!(await get(`SELECT id FROM leads WHERE id = ? AND stage = 'contacted'`, p.leadId));
     } else if (s.action_type === 'create_order') {
       valid = !!(await get(`SELECT id FROM leads WHERE id = ? AND stage = 'contract'`, p.leadId)) && !(await get('SELECT id FROM orders WHERE lead_id = ?', p.leadId));
+    } else if (s.action_type === 'pause_campaign') {
+      valid = !!(await get(`SELECT id FROM ad_campaigns WHERE id = ? AND status = 'ACTIVE'`, p.campaignId));
     } else if (s.action_type === 'remind_debt') {
       const o = (await get('SELECT * FROM orders WHERE id = ?', p.orderId));
       valid = !!o && orderView(o).overdue && !(await get(`SELECT id FROM tasks WHERE order_id = ? AND done = 0 AND title LIKE 'Qoldiq%'`, o.id));
@@ -139,6 +141,26 @@ export async function scan() {
     }))) created++;
   }
 
+  const som = (v) => `${Math.round(v).toLocaleString('ru-RU').replace(/\u00a0/g, ' ')} so‘m`;
+  // 7) Reklama: pul ketayapti, lid yo'q yoki lid narxi o'rtachadan 2 baravar qimmat
+  const camps = await all(`SELECT a.*, (SELECT COUNT(*) FROM leads l WHERE l.campaign_id = a.id) AS crm_leads FROM ad_campaigns a WHERE a.platform = 'meta' AND a.status = 'ACTIVE' AND a.spend > 0`);
+  const withLeads = camps.map((c) => ({ ...c, n: Math.max(Number(c.crm_leads), Number(c.platform_leads)) }));
+  const tot = withLeads.reduce((a, c) => ({ s: a.s + Number(c.spend), n: a.n + c.n }), { s: 0, n: 0 });
+  const avgCpl = tot.n ? tot.s / tot.n : 0;
+  for (const c of withLeads) {
+    const spend = Number(c.spend);
+    const cpl = c.n ? spend / c.n : null;
+    const bad = (!c.n && avgCpl && spend >= avgCpl * 2) || (cpl && avgCpl && cpl >= avgCpl * 2 && withLeads.length > 1);
+    if (!bad) continue;
+    if ((await suggest({
+      scope: 'ads', kind: 'QIMMAT REKLAMA', tone: 'orange',
+      text: c.n
+        ? `«${c.name}»: 1 ta lid ${som(cpl)} ga tushmoqda — o‘rtachadan (${som(avgCpl)}) ${Math.round(cpl / avgCpl * 10) / 10} baravar qimmat. Kampaniyani to‘xtatib, byudjetni samaraliroqqa o‘tkazishni tavsiya qilaman.`
+        : `«${c.name}»: ${som(spend)} sarflandi, lekin birorta ham lid kelmadi. Kampaniyani to‘xtataymi?`,
+      action_label: 'To‘xtatish', action_type: 'pause_campaign', payload: { campaignId: c.id }, dedup_key: `pause:${c.id}:${Math.round(spend / 100000)}`,
+    }))) created++;
+  }
+
   if (created || cleaned) broadcast('change', { type: 'agent.scan', scope: 'all', message: null });
   return created;
   } finally {
@@ -214,6 +236,12 @@ export async function execute(id, user, opts = {}) {
         if (!l) break;
         (await run('UPDATE leads SET stage = ?, last_contact_at = ?, updated_at = ? WHERE id = ?', p.stage, nowIso(), nowIso(), l.id));
         message = `${l.name} «${LEAD_STAGES.find((x) => x.id === p.stage)?.name || p.stage}» bosqichiga o‘tkazildi`;
+        break;
+      }
+      case 'pause_campaign': {
+        const { setCampaignStatus } = await import('../meta/graph.js');
+        const c = await setCampaignStatus(p.campaignId, 'PAUSED');
+        message = `Reklama to‘xtatildi: «${c.name}»`;
         break;
       }
       default: throw httpError(400, 'Noma’lum harakat');

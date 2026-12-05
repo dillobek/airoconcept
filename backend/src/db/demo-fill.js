@@ -23,7 +23,7 @@ export async function isDemoFilled() {
 }
 
 export async function fillDemo() {
-  if (await isDemoFilled()) return { skipped: true };
+  if (await isDemoFilled()) { const m = await fillMarketingDemo(); return { skipped: !m.campaigns, ...m }; }
   const R = rng(20261205);
   const pick = (arr) => arr[Math.floor(R() * arr.length)];
   const between = (a, b) => a + R() * (b - a);
@@ -167,7 +167,100 @@ export async function fillDemo() {
 
     await run(`INSERT INTO settings (key, value) VALUES ('demo_filled_at', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, nowIso());
   });
+  Object.assign(stats, await fillMarketingDemo());
   return stats;
+}
+
+// ---------- Reklama kampaniyalari va yozishmalar (alohida: eski demo ustiga ham qo'shiladi) ----------
+const META_CAMPAIGNS = [
+  ['Oshxona — Toshkent, 25-45 yosh', 'OUTCOME_LEADS', 180_000, 4_350_000, 61_200, 1_480, 'Instagram'],
+  ['Shkaf-kupe — Reels', 'OUTCOME_ENGAGEMENT', 120_000, 2_910_000, 48_900, 1_120, 'Instagram'],
+  ['Lead Ads forma — Yotoqxona', 'OUTCOME_LEADS', 150_000, 3_600_000, 39_400, 690, 'Facebook'],
+  ['Retarget — saytga kirganlar', 'OUTCOME_TRAFFIC', 70_000, 1_640_000, 22_800, 410, 'Instagram'],
+  ['Ofis mebeli — B2B', 'OUTCOME_LEADS', 90_000, 1_980_000, 15_300, 260, 'Facebook'],
+];
+const TG_CAMPAIGNS = [
+  ['tg_uy_kanal', '«Uy-joy Toshkent» kanali', 2_400_000, 38_000, 412],
+  ['tg_ads_mebel', 'Telegram Ads — mebel kanallari', 3_100_000, 92_000, 655],
+];
+const DIALOGS = [
+  ['instagram', 'Assalomu alaykum, oshxona mebeli narxi qancha?', 'auto', 'Narx o‘lcham, material va furnituraga bog‘liq. Bepul o‘lchovga yozib qo‘yaylikmi? Telefon raqamingizni qoldiring 🙌', '+998 90 123 45 67', 'Rahmat! Raqamingizni oldik, menejerimiz tez orada qo‘ng‘iroq qiladi ✅', true],
+  ['instagram', 'Shkaf-kupe 2.4 metrga necha kunda tayyor bo‘ladi?', 'ai', 'Odatda 12–15 ish kunida tayyor bo‘ladi 😊 Aniq muddat va narx o‘lchovdan keyin aytiladi. O‘lchovchini qachon yuboraylik?', 'Shanba kuni tushdan keyin bo‘ladimi?', null, false],
+  ['facebook', 'Ofis uchun 6 ta ish stoli kerak edi', 'operator', 'Assalomu alaykum! Albatta, ofis mebelini ham buyurtma asosida qilamiz. Ofisingiz qaysi tumanda?', 'Chilonzor, 9-kvartal', null, false],
+  ['telegram', 'Salom, bolalar xonasiga mebel qilasizlarmi?', 'auto', 'Assalomu alaykum! Airo Concept’ga yozganingiz uchun rahmat 😊 Qanday mebel kerak? Xona o‘lchami va telefon raqamingizni qoldirsangiz, menejerimiz tez orada bog‘lanadi.', 'Xona 3x4, raqam 93 555 12 12', 'Rahmat! Raqamingizni oldik, menejerimiz tez orada qo‘ng‘iroq qiladi ✅', true],
+  ['instagram', 'Manzilingiz qayerda? Showroom bormi?', 'auto', 'Showroom’imiz Toshkentda. Aniq manzil va mo‘ljalni menejerimiz yuboradi — telefon raqamingizni qoldiring.', null, null, true],
+  ['telegram', 'Yotoqxona to‘plami katalogini yubora olasizmi?', 'operator', 'Albatta! Hozir katalog va so‘nggi ishlarimizdan rasmlar yuboraman 👇', 'Rahmat, ko‘rib chiqaman', null, false],
+  ['instagram', 'Dahliz uchun kichik shkaf kerak, 1.2 m', 'ai', 'Ajoyib, 1.2 metrli dahliz shkafini ko‘zgu bilan ham qilish mumkin. Bepul o‘lchov uchun telefon raqamingizni qoldirasizmi?', null, null, false],
+  ['facebook', 'Narxlar qanaqa? Oshxona 3 metr', 'auto', 'Narx o‘lcham, material va furnituraga bog‘liq. Bepul o‘lchovga yozib qo‘yaylikmi? Telefon raqamingizni qoldiring 🙌', '97 700 30 30', 'Rahmat! Raqamingizni oldik, menejerimiz tez orada qo‘ng‘iroq qiladi ✅', false],
+];
+
+export async function fillMarketingDemo() {
+  if (await get('SELECT id FROM ad_campaigns WHERE is_demo = 1 LIMIT 1')) return { campaigns: 0, conversations: 0 };
+  const R = rng(5122026);
+  const pick = (arr) => arr[Math.floor(R() * arr.length)];
+  const now = Date.now();
+  const iso = (ms) => new Date(Math.min(ms, now - 60_000)).toISOString();
+  const out = { campaigns: 0, conversations: 0, messages: 0 };
+  const sales = await all(`SELECT id, name FROM users WHERE role = 'sales' AND active = 1`);
+
+  await tx(async () => {
+    const metaIds = { Instagram: [], Facebook: [] };
+    for (const [i, [nm, obj, budget, spend, imp, clicks, src]] of META_CAMPAIGNS.entries()) {
+      const status = i === 4 ? 'ACTIVE' : i === 3 ? 'PAUSED' : 'ACTIVE';
+      const { id } = await run(`INSERT INTO ad_campaigns (platform, external_id, name, status, objective, daily_budget, spend, impressions, clicks, platform_leads, currency, synced_at, is_demo)
+        VALUES ('meta',?,?,?,?,?,?,?,?,0,'UZS',?,1)`, `demo_${120210000000 + i}`, nm, status, obj, budget, spend, imp, clicks, iso(now - 2 * 3600_000));
+      metaIds[src].push(id); out.campaigns++;
+    }
+    const tgIds = [];
+    for (const [code, nm, spend, imp, clicks] of TG_CAMPAIGNS) {
+      const exists = await get('SELECT id FROM ad_campaigns WHERE code = ?', code);
+      if (exists) continue;
+      const { id } = await run(`INSERT INTO ad_campaigns (platform, code, name, status, spend, impressions, clicks, currency, notes, is_demo) VALUES ('telegram',?,?,'ACTIVE',?,?,?,'UZS',?,1)`,
+        code, nm, spend, imp, clicks, 'Xarajat qo‘lda kiritilgan (demo)');
+      tgIds.push(id); out.campaigns++;
+    }
+    // Oxirgi 30 kundagi demo lidlarni manbasiga qarab kampaniyalarga bog'lash
+    const since = new Date(now - 30 * 86400000).toISOString();
+    const recent = await all(`SELECT id, source FROM leads WHERE is_demo = 1 AND created_at >= ? AND campaign_id IS NULL`, since);
+    for (const l of recent) {
+      if (R() < 0.25) continue; // bir qismi organik
+      // "Ofis mebeli — B2B" (oxirgi) kampaniyasi ataylab natijasiz: agent uni to'xtatishni taklif qiladi
+      const pool = l.source === 'Telegram' ? tgIds : (metaIds[l.source] || []).filter((x) => x !== metaIds.Facebook[1]);
+      if (pool.length) await run('UPDATE leads SET campaign_id = ? WHERE id = ?', pick(pool), l.id);
+    }
+    await run(`UPDATE ad_campaigns a SET platform_leads = (SELECT COUNT(*) FROM leads l WHERE l.campaign_id = a.id) + 2 WHERE a.is_demo = 1 AND a.platform = 'meta' AND a.id <> ?`, metaIds.Facebook[1] || 0);
+
+    // ---------- Yozishmalar ----------
+    for (const [i, [channel, first, replyBy, reply, second, third, unreadLast]] of DIALOGS.entries()) {
+      const start = now - (i * 5 + 1) * 3600_000 - R() * 3600_000;
+      const nm = `${pick(FIRST)} ${pick(LAST)}`;
+      const ext = channel === 'telegram' ? `99100000${String(i).padStart(2, '0')}` : `demo_${channel}_${1000 + i}`;
+      const src = channel === 'instagram' ? 'Instagram' : channel === 'facebook' ? 'Facebook' : 'Telegram';
+      const camp = channel === 'telegram' ? tgIds[0] : metaIds[src]?.[0];
+      const { id: leadId } = await run(`INSERT INTO leads (name, phone, item, source, temp, stage, note, campaign_id, last_contact_at, created_at, updated_at, is_demo)
+        VALUES (?,?,?,?, 'warm', ?, ?, ?, ?, ?, ?, 1)`, nm, null, 'Yozishmadan (aniqlanmoqda)', src, replyBy === 'operator' ? 'contacted' : 'new',
+        `Birinchi xabar: ${first}`, R() < 0.7 ? camp || null : null, iso(start), iso(start), iso(start));
+      const { id: convId } = await run(`INSERT INTO conversations (channel, external_id, name, username, lead_id, status, unread, created_at, is_demo) VALUES (?,?,?,?,?, 'open', 0, ?, 1)`,
+        channel, ext, nm, channel === 'instagram' ? nm.split(' ')[0].toLowerCase().replace(/[^a-z]/g, '') + `_${10 + i}` : null, leadId, iso(start));
+      const op = sales.length ? pick(sales) : null;
+      const msgs = [['in', 'client', first, 0], [ 'out', replyBy === 'operator' ? (op?.name || 'Menejer') : replyBy, reply, replyBy === 'operator' ? 14 : 0.2]];
+      if (second) msgs.push(['in', 'client', second, 25]);
+      if (third) msgs.push(['out', 'auto', third, 25.1]);
+      let unread = 0; let last = null;
+      for (const [dir, sender, text, min] of msgs) {
+        const at = iso(start + min * 60_000);
+        await run(`INSERT INTO messages (conversation_id, direction, sender, user_id, text, status, created_at) VALUES (?,?,?,?,?,?,?)`,
+          convId, dir, sender, dir === 'out' && !['auto', 'ai'].includes(sender) ? op?.id ?? null : null, text, dir === 'in' ? 'received' : 'sent', at);
+        unread = dir === 'in' ? unread + 1 : 0; last = { text, at }; out.messages++;
+      }
+      const phoneM = (second || '').match(/\d[\d\s]{7,}/);
+      if (phoneM) await run('UPDATE leads SET phone = ? WHERE id = ?', `+998${phoneM[0].replace(/\D/g, '').slice(-9)}`, leadId);
+      await run('UPDATE conversations SET last_text = ?, last_message_at = ?, unread = ?, last_human_at = ? WHERE id = ?',
+        last.text.slice(0, 200), last.at, unreadLast ? Math.max(unread, 1) : unread, replyBy === 'operator' ? iso(start + 14 * 60_000) : null, convId);
+      out.conversations++;
+    }
+  });
+  return out;
 }
 
 export async function clearDemo() {
@@ -177,6 +270,12 @@ export async function clearDemo() {
     await run(`DELETE FROM transactions WHERE is_demo = 1 OR order_id IN (${demoOrders})`);
     await run(`DELETE FROM suggestions WHERE is_demo = 1`);
     await run(`DELETE FROM orders WHERE is_demo = 1`);
+    await run(`DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE is_demo = 1)`);
+    await run(`DELETE FROM conversations WHERE is_demo = 1`);
+    await run(`UPDATE conversations SET lead_id = NULL WHERE lead_id IN (SELECT id FROM leads WHERE is_demo = 1)`);
+    await run(`UPDATE leads SET campaign_id = NULL WHERE campaign_id IN (SELECT id FROM ad_campaigns WHERE is_demo = 1)`);
+    await run(`UPDATE clients SET campaign_id = NULL WHERE campaign_id IN (SELECT id FROM ad_campaigns WHERE is_demo = 1)`);
+    await run(`DELETE FROM ad_campaigns WHERE is_demo = 1`);
     await run(`UPDATE orders SET lead_id = NULL WHERE lead_id IN (SELECT id FROM leads WHERE is_demo = 1)`);
     await run(`DELETE FROM leads WHERE is_demo = 1`);
     await run(`UPDATE leads SET client_id = NULL WHERE client_id IN (SELECT id FROM clients WHERE is_demo = 1)`);

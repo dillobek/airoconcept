@@ -137,6 +137,33 @@ const TOOLS = [
     },
   },
   {
+    name: 'ads_performance',
+    description: 'Reklama kampaniyalari (Meta Ads va Telegram Ads): xarajat, lidlar, 1 lid narxi, shartnomalar, daromad. Qaysi reklama samarali/samarasiz ekanini aniqlash uchun.',
+    schema: { type: 'object', properties: { platform: { type: 'string', enum: ['meta', 'telegram'] } } },
+    allowed: (u) => hasPerm(u, 'ads'),
+    run: async (a) => {
+      const rows = await all(`SELECT a.*, (SELECT COUNT(*) FROM leads l WHERE l.campaign_id = a.id) AS leads,
+          (SELECT COUNT(*) FROM leads l WHERE l.campaign_id = a.id AND l.stage = 'contract') AS contracts,
+          (SELECT COALESCE(SUM(o.total),0) FROM orders o JOIN leads l ON l.id = o.lead_id WHERE l.campaign_id = a.id) AS revenue
+        FROM ad_campaigns a ${a.platform ? 'WHERE a.platform = ?' : ''} ORDER BY a.spend DESC`, ...(a.platform ? [a.platform] : []));
+      return rows.map((c) => {
+        const n = Math.max(Number(c.leads), Number(c.platform_leads));
+        return { kampaniya: c.name, platforma: c.platform, holat: c.status, xarajat: Number(c.spend), lidlar: n, birLidNarxi: n ? Math.round(c.spend / n) : null, shartnomalar: Number(c.contracts), daromad: Number(c.revenue) };
+      });
+    },
+  },
+  {
+    name: 'inbox_overview',
+    description: 'Yozishmalar: Instagram/Facebook/Telegram bo‘yicha suhbatlar soni, javobsiz (o‘qilmagan) suhbatlar va oxirgi xabarlari.',
+    schema: { type: 'object', properties: {} },
+    allowed: (u) => hasPerm(u, 'inbox'),
+    run: async () => {
+      const counts = await all(`SELECT channel, COUNT(*) total, SUM(CASE WHEN unread > 0 THEN 1 ELSE 0 END) unread FROM conversations GROUP BY channel`);
+      const waiting = await all(`SELECT name, channel, last_text, last_message_at FROM conversations WHERE unread > 0 ORDER BY last_message_at DESC LIMIT 10`);
+      return { kanallar: counts.map((c) => ({ kanal: c.channel, jami: Number(c.total), javobsiz: Number(c.unread) })), javobKutayotganlar: waiting.map((w) => ({ mijoz: w.name, kanal: w.channel, oxirgiXabar: w.last_text, vaqt: fmtDate(w.last_message_at) })) };
+    },
+  },
+  {
     name: 'finance_by_month',
     description: 'Oxirgi oylar bo‘yicha kirim (sotuv) va chiqim, toifalar bo‘yicha xarajat.',
     schema: { type: 'object', properties: { months: { type: 'integer' } } },
@@ -334,3 +361,31 @@ export async function testConnection() {
 }
 
 export { ORDER_STAGES };
+
+// ---------------------------------------------------------------- Yozishmalar: mijozga javob
+/** Instagram/Facebook/Telegram yozishmasi uchun AI javobi. history: [{direction, text}] */
+export async function inboxReply(history, { channel, name } = {}) {
+  const cfg = await getAiConfig();
+  if (!cfg.enabled) throw Object.assign(new Error('AI yoqilmagan (AI agent → Sozlamalar)'), { status: 400 });
+  const msgs = [];
+  for (const m of history.slice(-12)) {
+    const role = m.direction === 'in' ? 'user' : 'assistant';
+    if (msgs.length && msgs[msgs.length - 1].role === role) msgs[msgs.length - 1].content += `\n${m.text}`;
+    else msgs.push({ role, content: m.text });
+  }
+  while (msgs.length && msgs[0].role !== 'user') msgs.shift();
+  if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return null;
+  const r = await llm({
+    system: [
+      'Sen Airo Concept (buyurtma asosida mebel ishlab chiqarish) kompaniyasining savdo yordamchisisan.',
+      `Mijoz ${channel || 'ijtimoiy tarmoq'} orqali yozmoqda${name ? `, ismi: ${name}` : ''}.`,
+      'Qisqa (1-3 gap), samimiy, o‘zbek tilida (mijoz rus tilida yozsa — rus tilida) javob ber.',
+      'Narxni aniq aytma: narx o‘lchov va materialga bog‘liq, bepul o‘lchovga taklif qil va telefon raqamini so‘ra.',
+      'Bilmagan narsangni o‘ylab topma — menejer tez orada bog‘lanishini ayt.',
+      cfg.instructions ? `Qo‘shimcha ko‘rsatma: ${cfg.instructions}` : '',
+    ].filter(Boolean).join('\n'),
+    messages: msgs,
+    maxTokens: 300,
+  });
+  return r.text ? r.text.slice(0, 900) : null;
+}

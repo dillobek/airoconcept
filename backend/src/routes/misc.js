@@ -10,6 +10,7 @@ import { emit, sseHandler } from '../events.js';
 import { execute, dismiss, summary } from '../agent/brain.js';
 import { SOURCES, taskView, mln } from '../domain.js';
 import { approvePurchase, rejectPurchase } from './purchase-actions.js';
+import { recordIncoming } from '../meta/inbox.js';
 
 // ---------- Auth ----------
 export const authRouter = Router();
@@ -48,7 +49,8 @@ agentRouter.get('/status', async (req, res) => {
   const pending = (await get(`SELECT COUNT(*) c FROM suggestions WHERE status = 'pending'`)).c;
   const purchases = (await get(`SELECT COUNT(*) c FROM purchase_requests WHERE status = 'pending'`)).c;
   const accessRequests = hasPerm(req.user, 'users') ? Number((await get(`SELECT COUNT(*) c FROM access_requests WHERE status = 'pending'`)).c) : 0;
-  res.json({ actionsToday: Number(actionsToday), pending: Number(pending), purchasesPending: Number(purchases), accessRequests });
+  const inboxUnread = hasPerm(req.user, 'inbox') ? Number((await get(`SELECT COUNT(*) c FROM conversations WHERE unread > 0`)).c) : 0;
+  res.json({ actionsToday: Number(actionsToday), pending: Number(pending), purchasesPending: Number(purchases), accessRequests, inboxUnread });
 });
 agentRouter.get('/audit', async (req, res) => {
   if (!hasPerm(req.user, 'users')) return res.status(403).json({ error: 'Faqat rahbar uchun' });
@@ -114,6 +116,16 @@ botRouter.post('/start', async (req, res) => {
   // Oddiy /start — mijoz
   if (b.mode !== 'staff') {
     const client = await upsertClient({ telegramId: tg, name: [b.firstName, b.lastName].filter(Boolean).join(' '), username: b.username });
+    // Telegram Ads: t.me/<bot>?start=ad_<kod> — mijoz qaysi reklamadan kelgani yoziladi (birinchi tegish)
+    const adCode = /^ad_([a-z0-9_]{1,40})$/.exec(String(b.mode || ''))?.[1];
+    if (adCode && !client.campaign_id) {
+      const camp = await get(`SELECT id, name FROM ad_campaigns WHERE platform = 'telegram' AND code = ?`, adCode);
+      if (camp) {
+        await run('UPDATE clients SET campaign_id = ? WHERE id = ?', camp.id, client.id);
+        await run(`UPDATE ad_campaigns SET clicks = clicks + 1 WHERE id = ?`, camp.id);
+        emit('ads.click', { actor: { name: 'Telegram' }, entity: 'campaign', entityId: camp.id, details: tg, scope: 'ads' });
+      }
+    }
     return res.json({ status: 'client', clientUrl: getClientUrl(), phoneVerified: !!client.phone_verified });
   }
   if (last?.status === 'rejected' && Date.now() - new Date(last.decided_at).getTime() < 24 * 3600 * 1000) return res.json({ status: 'rejected' });
@@ -125,6 +137,24 @@ botRouter.post('/start', async (req, res) => {
   emit('access.requested', { actor: { id: null, name: 'Telegram' }, entity: 'access_request', entityId: id, details: name, scope: 'users', message: `Yangi kirish so‘rovi: ${name}` });
   await notifyAdmins(`🔔 <b>Yangi kirish so‘rovi</b>\n${escHtml(name)}${b.username ? ` (@${escHtml(b.username)})` : ''}\n\nRuxsat berish uchun Xodimlar bo‘limini oching.`);
   res.json({ status: 'pending', isNew: true });
+});
+
+// Mijozning botga yozgan oddiy matni — Yozishmalarga saqlanadi (xodimlar va maxfiy dialoglar bu yerga kelmaydi)
+botRouter.post('/message', async (req, res) => {
+  const b = req.body || {};
+  const tg = String(b.telegramId || '');
+  if (!/^\d{3,20}$/.test(tg) || !String(b.text || '').trim()) return res.status(400).json({ error: 'Noto‘g‘ri so‘rov' });
+  if (await get('SELECT id FROM users WHERE telegram_id = ?', tg)) return res.json({ ok: true, skipped: 'staff' });
+  const client = await upsertClient({ telegramId: tg, name: [b.firstName, b.lastName].filter(Boolean).join(' '), username: b.username });
+  const r = await recordIncoming({
+    channel: 'telegram', externalId: tg, name: client.name, username: client.username,
+    text: String(b.text).slice(0, 4000), mid: b.messageId ? `tgin:${tg}:${b.messageId}` : null, campaignId: client.campaign_id || null,
+  });
+  if (r?.conversationId) {
+    const conv = await get('SELECT lead_id FROM conversations WHERE id = ?', r.conversationId);
+    if (conv?.lead_id) await run('UPDATE leads SET client_id = COALESCE(client_id, ?) WHERE id = ?', client.id, conv.lead_id);
+  }
+  res.json({ ok: true });
 });
 
 // Xodim so'rovga telefon raqamini qo'shadi (rahbar tanishi oson bo'lsin)

@@ -9,3 +9,13 @@ The Telegram bot runs inside the backend process (`backend/src/bot-runner.js`). 
 The live virtual host is `/etc/nginx/sites-available/sir.airoconcept.uz`; Certbot manages its HTTPS certificate and renewal. DNS for `sir.airoconcept.uz` points to the server before certificate issuance.
 
 Employees use `https://my.airoconcept.uz/`, which redirects to the admin login. Its Nginx virtual host is in `my.airoconcept.uz.nginx` and uses the existing `airoconcept.uz` certificate covering the `my` subdomain.
+
+## Meta (Instagram, Facebook, Ads) and Telegram Ads
+
+Meta credentials (Page ID, Instagram account ID, Page access token, App Secret, Ad Account ID, Ads token, Graph API version — default `v26.0`) are entered in the admin panel (Sozlamalar → Meta) and stored in the `settings` table; no env changes are needed.
+
+In the Meta app, configure the webhook callback URL `https://sir.airoconcept.uz/api/webhooks/meta` (or the `my.` domain — both proxy to the same backend) with the verify token shown in Sozlamalar. Subscribe the `page` object to `messages` and `leadgen`, and the `instagram` object to `messages`. Every POST is verified with `X-Hub-Signature-256` (HMAC-SHA256 of the raw body with the App Secret); unsigned or mis-signed requests get 401.
+
+All messages (incoming and outgoing, including auto-replies) are stored in the `conversations` and `messages` tables. Telegram client messages reach the same inbox through the bot (`POST /api/bot/message`); staff messages and the password dialog are never stored there.
+
+Telegram Ads has no public advertiser API. Each Telegram campaign gets a bot deep link `https://t.me/<bot>?start=ad_<code>`; users who start the bot through it are attributed to the campaign (`clients.campaign_id` → `leads.campaign_id`). Spend and impressions are entered manually.

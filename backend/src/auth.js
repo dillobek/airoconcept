@@ -17,6 +17,8 @@ export const PERMISSIONS = {
   settings: 'Tizim sozlamalari (Telegram bot)',
   dashboard: 'Dashboard — umumiy statistika',
   ai: 'AI agent bo‘limi (suhbat, sozlamalar)',
+  inbox: 'Yozishmalar — Instagram, Facebook, Telegram',
+  ads: 'Reklama — Meta Ads va Telegram Ads',
 };
 export const ALL_PERMS = Object.keys(PERMISSIONS);
 
@@ -31,7 +33,7 @@ export const ROLES = {
 /** Rol tanlanganda taklif qilinadigan standart ruxsatlar */
 export const DEFAULT_PERMS = {
   owner: ALL_PERMS,
-  sales: ['crm', 'tasks'],
+  sales: ['crm', 'inbox', 'tasks'],
   accountant: ['erp', 'tasks'],
   coordinator: ['coord', 'tasks'],
   worker: ['tasks'],
@@ -49,7 +51,7 @@ export function userPerms(u) {
 export const hasPerm = (u, perm) => userPerms(u).includes(perm);
 
 /** Agent tavsiyalari qaysi bo'limga tegishli bo'lsa, o'sha ruxsat kerak */
-export const SCOPES = ['crm', 'erp', 'coord'];
+export const SCOPES = ['crm', 'erp', 'coord', 'ads'];
 
 export function publicUser(u) {
   return {

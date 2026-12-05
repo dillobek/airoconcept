@@ -8,6 +8,8 @@ import { renderUsers, usersMeta } from './views/users.js';
 import { renderSettings, settingsMeta } from './views/settings.js';
 import { renderDashboard, dashboardMeta } from './views/dashboard.js';
 import { renderAi, aiMeta } from './views/ai.js';
+import { renderInbox, inboxMeta } from './views/inbox.js';
+import { renderAds, adsMeta } from './views/ads.js';
 
 const root = document.getElementById('root');
 const tg = window.Telegram?.WebApp;
@@ -19,12 +21,15 @@ const ROUTES = {
   crm: { section: 'crm', render: renderCrm, meta: crmMeta, icon: icons.crm },
   erp: { section: 'erp', render: renderErp, meta: erpMeta, icon: icons.erp },
   koordinator: { section: 'coord', render: renderCoord, meta: coordMeta, icon: icons.coord },
+  yozishmalar: { section: 'inbox', render: renderInbox, meta: inboxMeta, icon: icons.chat },
+  reklama: { section: 'ads', render: renderAds, meta: adsMeta, icon: icons.megaphone },
   ai: { section: 'ai', render: renderAi, meta: aiMeta, icon: icons.brain },
   vazifalarim: { section: 'tasks', render: renderMyTasks, meta: myTasksMeta, icon: icons.list },
   xodimlar: { section: 'users', render: renderUsers, meta: usersMeta, icon: icons.team },
   sozlamalar: { section: 'settings', render: renderSettings, meta: settingsMeta, icon: icons.gear },
 };
 
+const SUB_TABS = { yozishmalar: true, reklama: true };
 let me = null;
 let events = null;
 let rendering = false;
@@ -81,7 +86,7 @@ const store = {
   get(k, d = null) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* */ } },
 };
-const SHORT = { dashboard: 'Asosiy', ai: 'AI agent', crm: 'CRM', erp: 'ERP', koordinator: 'Nazorat', vazifalarim: 'Vazifalar', xodimlar: 'Xodimlar', sozlamalar: 'Sozlamalar' };
+const SHORT = { dashboard: 'Asosiy', yozishmalar: 'Chat', reklama: 'Reklama', ai: 'AI agent', crm: 'CRM', erp: 'ERP', koordinator: 'Nazorat', vazifalarim: 'Vazifalar', xodimlar: 'Xodimlar', sozlamalar: 'Sozlamalar' };
 const svgI = (d, w = 18) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {
   chevron: svgI('<path d="M6 9l6 6 6-6"/>', 16),
@@ -94,7 +99,7 @@ const I = {
 
 let collapsed = store.get('airo-collapsed') === '1';
 let openGroup = null;
-let statusCache = { actionsToday: 0, pending: 0, purchasesPending: 0, accessRequests: 0 };
+let statusCache = { actionsToday: 0, pending: 0, purchasesPending: 0, accessRequests: 0, inboxUnread: 0 };
 const mq = window.matchMedia('(max-width: 1023px)');
 
 // ---- Tungi / kunduzgi rejim ----
@@ -177,6 +182,7 @@ function renderShell() {
 
 function badgeFor(key) {
   if (key === 'xodimlar' && statusCache.accessRequests) return `<span class="nav-badge" title="Kirish so‘rovlari">${statusCache.accessRequests}</span>`;
+  if (key === 'yozishmalar' && statusCache.inboxUnread) return `<span class="nav-badge" title="O‘qilmagan yozishmalar">${statusCache.inboxUnread}</span>`;
   return '';
 }
 
@@ -191,13 +197,13 @@ function renderNav(key) {
       <button type="button" class="snav-item ${active ? 'active' : ''}" data-go="${k}" ${active ? 'aria-current="page"' : ''} title="${esc(v.meta.label)}">
         ${v.icon}<span class="label">${esc(v.meta.label)}</span>${badgeFor(k)}${hasSub ? `<span class="chev" data-toggle="${k}">${I.chevron}</span>` : ''}
       </button>
-      ${hasSub ? `<div class="snav-sub">${v.meta.sub.map((s, i) => `<button type="button" class="${active && i === 0 ? 'on' : ''}" data-sub="${esc(s)}" data-route="${k}" data-first="${i === 0 ? 1 : 0}">${esc(s)}</button>`).join('')}</div>` : ''}
+      ${hasSub ? `<div class="snav-sub">${v.meta.sub.map((s, i) => `<button type="button" class="${active && i === 0 ? 'on' : ''}" data-sub="${esc(s)}" data-route="${k}" data-idx="${i}" data-first="${i === 0 ? 1 : 0}">${esc(s)}</button>`).join('')}</div>` : ''}
     </div>`;
   }).join('');
 
   // pastki menyu: 5 tagacha, ko'p bo'lsa "Yana"
   const max = 5;
-  const PRIORITY = ['dashboard', 'crm', 'ai', 'vazifalarim', 'erp', 'koordinator', 'xodimlar', 'sozlamalar'];
+  const PRIORITY = ['dashboard', 'crm', 'yozishmalar', 'ai', 'vazifalarim', 'reklama', 'erp', 'koordinator', 'xodimlar', 'sozlamalar'];
   const ordered = [...routes].sort((a, b) => PRIORITY.indexOf(a[0]) - PRIORITY.indexOf(b[0]));
   const tabs = ordered.length > max ? ordered.slice(0, max - 1) : ordered;
   const rest = ordered.length > max ? ordered.slice(max - 1) : [];
@@ -217,6 +223,11 @@ function renderNav(key) {
     location.hash = `#/${k}`;
   }));
   document.querySelectorAll('.snav-sub [data-sub]').forEach((b) => (b.onclick = () => {
+    if (SUB_TABS[b.dataset.route]) { // ichki tablari bor bo'limlar: Yozishmalar, Reklama
+      sessionStorage.setItem(`sub:${b.dataset.route}`, b.dataset.idx);
+      if (location.hash === `#/${b.dataset.route}`) renderRoute(); else location.hash = `#/${b.dataset.route}`;
+      return;
+    }
     if (b.dataset.first === '1') { location.hash = `#/${b.dataset.route}`; return; }
     toast(`«${b.dataset.sub}» bo‘limi keyingi bosqichda qo‘shiladi`);
   }));
@@ -319,6 +330,12 @@ function startApp() {
   let t;
   events = api.events((ev) => {
     if (ev.scope === 'none') return;
+    // Yangi xabar: Yozishmalar ochiq bo'lsa — o'sha sahifa yangilanadi, aks holda faqat menyudagi hisoblagich
+    if (ev.type === 'inbox') {
+      clearTimeout(t);
+      t = setTimeout(() => (currentKey() === 'yozishmalar' ? renderRoute() : updateAgentStatus(currentKey())), 250);
+      return;
+    }
     if (ev.message && ev.by !== me?.name) toast(ev.message);
     clearTimeout(t);
     t = setTimeout(renderRoute, 250); // bir nechta hodisani bittaga yig'amiz

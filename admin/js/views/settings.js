@@ -12,14 +12,15 @@ const STATUS = {
 };
 
 export async function renderSettings(root, ctx) {
-  const [s, demo] = await Promise.all([api.get('/settings/telegram'), api.get('/settings/demo')]);
+  const [s, demo, meta] = await Promise.all([api.get('/settings/telegram'), api.get('/settings/demo'), api.get('/settings/meta')]);
+  const hook = `${location.origin}/api/webhooks/meta`;
   const [label, cls] = STATUS[s.bot.status] || STATUS.stopped;
   const botLink = s.username ? `https://t.me/${s.username}` : null;
 
   root.innerHTML = `
   ${ctx.topbar()}
   <div class="page-head">
-    <div><h1>Sozlamalar</h1><p>Telegram bot va xodimlar uchun WebApp</p></div>
+    <div><h1>Sozlamalar</h1><p>Telegram bot, Meta (Instagram, Facebook, reklama) va WebApp</p></div>
   </div>
 
   <div class="split">
@@ -90,7 +91,75 @@ export async function renderSettings(root, ctx) {
         <p class="muted" style="margin:0;font-size:12px">Token maxfiy: u faqat serverda saqlanadi va bu yerda to‘liq ko‘rsatilmaydi.</p>
       </section>
     </aside>
+  </div>
+
+  <div class="split" id="meta">
+    <section class="card main settings-card">
+      <div class="card-head">
+        <h2>Meta — Instagram, Facebook, reklama</h2>
+        <span class="pill ${meta.messagingReady ? 'p-ok' : 'p-late'}">${meta.messagingReady ? 'Xabarlar ulangan' : 'Ulanmagan'}</span>
+      </div>
+      <div class="bot-info">
+        <div><span class="muted">Webhook URL</span><code>${esc(hook)}</code></div>
+        <div><span class="muted">Verify token</span><code>${esc(meta.verifyToken)}</code></div>
+        ${meta.pageToken ? `<div><span class="muted">Sahifa tokeni</span><code>${esc(meta.pageToken)}</code></div>` : ''}
+        ${meta.adsToken ? `<div><span class="muted">Reklama tokeni</span><code>${esc(meta.adsToken)}</code></div>` : ''}
+      </div>
+      <form id="meta-form" class="settings-form" autocomplete="off">
+        <div class="grid-2">
+          <label class="field">Facebook sahifa ID<input name="pageId" value="${esc(meta.pageId)}" placeholder="1029384756" inputmode="numeric"></label>
+          <label class="field">Instagram biznes akkaunt ID<input name="igId" value="${esc(meta.igId)}" placeholder="17841400000000000" inputmode="numeric"></label>
+        </div>
+        <label class="field">${meta.pageToken ? 'Yangi sahifa tokeni (almashtirish uchun)' : 'Sahifa tokeni (Page access token)'}<input name="pageToken" type="password" placeholder="EAAG…" autocomplete="off" spellcheck="false"></label>
+        <label class="field">${meta.appSecret ? 'Yangi App Secret (almashtirish uchun)' : 'App Secret (webhook imzosini tekshirish uchun)'}<input name="appSecret" type="password" placeholder="${meta.appSecret ? '••••••••' : 'a1b2c3…'}" autocomplete="off" spellcheck="false"></label>
+        <div class="grid-2">
+          <label class="field">Reklama kabineti (Ad Account ID)<input name="adAccount" value="${esc(meta.adAccount ? `act_${meta.adAccount}` : '')}" placeholder="act_1234567890"></label>
+          <label class="field">Graph API versiyasi<input name="version" value="${esc(meta.version)}" placeholder="v26.0"></label>
+        </div>
+        <label class="field">${meta.adsToken ? 'Yangi reklama tokeni' : 'Reklama tokeni (ads_read, ads_management) — bo‘sh qolsa sahifa tokeni ishlatiladi'}<input name="adsToken" type="password" placeholder="EAAG…" autocomplete="off" spellcheck="false"></label>
+        <div class="actions" style="justify-content:flex-start">
+          <button class="btn primary" type="submit">Saqlash</button>
+          ${meta.messagingReady || meta.adsReady ? '<button class="btn" type="button" id="meta-test">Ulanishni tekshirish</button>' : ''}
+          ${meta.messagingReady ? '<button class="btn danger" type="button" data-meta-del="messaging">Xabarlarni uzish</button>' : ''}
+          ${meta.adsToken ? '<button class="btn danger" type="button" data-meta-del="ads">Reklama tokenini o‘chirish</button>' : ''}
+        </div>
+      </form>
+    </section>
+    <aside class="side">
+      <section class="card">
+        <h2 class="sm">Meta qanday ulanadi</h2>
+        <ol class="steps">
+          <li><a href="https://developers.facebook.com/apps" target="_blank" rel="noopener">developers.facebook.com</a> da <b>Business</b> turidagi ilova yarating, <b>Messenger</b>, <b>Instagram</b> va <b>Marketing API</b> mahsulotlarini qo‘shing.</li>
+          <li><b>Webhooks</b>: yuqoridagi URL va verify token’ni kiriting. <code>page</code> uchun <code>messages</code> va <code>leadgen</code>, <code>instagram</code> uchun <code>messages</code> maydonlariga obuna bo‘ling.</li>
+          <li>Sahifa tokenini (<code>pages_messaging</code>, <code>instagram_manage_messages</code>, <code>leads_retrieval</code>) va App Secret’ni shu yerga kiriting.</li>
+          <li>Reklama uchun Ad Account ID va <code>ads_read</code> + <code>ads_management</code> ruxsatli tokenni kiriting, keyin <b>Reklama</b> bo‘limida «Meta’dan yangilash» ni bosing.</li>
+        </ol>
+        <p class="muted" style="margin:0;font-size:12px">Tokenlar faqat serverda saqlanadi. Webhook so‘rovlari App Secret bilan imzolanadi — imzosiz so‘rovlar rad etiladi.</p>
+      </section>
+    </aside>
   </div>`;
+
+  const mf = root.querySelector('#meta-form');
+  mf.onsubmit = (e) => {
+    e.preventDefault();
+    const body = {};
+    for (const k of ['pageId', 'igId', 'adAccount', 'version']) {
+      const cur = k === 'adAccount' ? (meta.adAccount ? `act_${meta.adAccount}` : '') : (meta[k] || '');
+      if (mf[k].value.trim() !== cur) body[k] = mf[k].value.trim();
+    }
+    for (const k of ['pageToken', 'appSecret', 'adsToken']) if (mf[k].value.trim()) body[k] = mf[k].value.trim();
+    if (!Object.keys(body).length) return toast('O‘zgartirish yo‘q');
+    act(mf.querySelector('[type=submit]'), async () => { await api.put('/settings/meta', body); toast('Meta sozlamalari saqlandi'); ctx.refresh(); });
+  };
+  root.querySelector('#meta-test')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
+    const r = await api.post('/settings/meta/test');
+    const parts = [r.page && `Sahifa: ${r.page}`, r.pageError, r.adAccount && `Kabinet: ${r.adAccount}`, r.adsError].filter(Boolean);
+    toast(parts.join(' · ') || 'Tekshiradigan narsa yo‘q');
+  }));
+  root.querySelectorAll('[data-meta-del]').forEach((b) => (b.onclick = () => {
+    if (!window.confirm(b.dataset.metaDel === 'ads' ? 'Reklama tokeni o‘chirilsinmi?' : 'Instagram/Facebook xabarlari uzilsinmi? Yangi xabarlar kelmay qoladi.')) return;
+    act(b, async () => { await api.del(`/settings/meta/${b.dataset.metaDel}`); toast('Uzildi'); ctx.refresh(); });
+  }));
 
   const form = root.querySelector('#tg-form');
   root.querySelector('#toggle-token').onclick = (e) => {

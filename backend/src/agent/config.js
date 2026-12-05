@@ -10,6 +10,7 @@ export const ACTIONS = {
   nudge_task: { label: 'Kechikkan vazifani eslatish', default: 'suggest' },
   create_task: { label: 'AI taklif qilgan vazifa', default: 'suggest' },
   move_lead: { label: 'AI taklif qilgan lid bosqichi', default: 'suggest' },
+  pause_campaign: { label: 'Qimmat reklama kampaniyasini to‘xtatish', default: 'suggest' },
 };
 // Xarid / pul chiqimi hech qachon avtomatik emas — doim rahbar tasdiqlaydi.
 
