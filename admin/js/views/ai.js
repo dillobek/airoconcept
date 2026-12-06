@@ -1,10 +1,10 @@
 import { api } from '../api.js';
 import { esc, icons, toast, act, tone, ic } from '../ui.js';
 
-export const aiMeta = { label: 'AI agent', sub: ['Suhbat', 'Faoliyat', 'Sozlamalar'], current: () => SUB.indexOf(tab) };
+export const aiMeta = { label: 'AI agent', sub: ['Suhbat', 'Faoliyat'], current: () => SUB.indexOf(tab) };
 
 let tab = 'chat';
-const SUB = ['chat', 'activity', 'settings'];
+const SUB = ['chat', 'activity']; // ulanishlar sozlamasi — Sozlamalar → AI ulanishlari
 let state = null;
 let chatLog = [];
 let busy = false;
@@ -42,7 +42,7 @@ export async function renderAi(root, ctx) {
   const sub = sessionStorage.getItem('sub:ai');
   if (sub !== null) { tab = SUB[Number(sub)] || 'chat'; sessionStorage.removeItem('sub:ai'); }
   chatLog = log.map((m) => ({ role: m.role, content: m.content, proposals: m.proposals, tools: m.tools }));
-  if (tab === 'settings' && !state.canConfigure) tab = 'chat';
+  if (!SUB.includes(tab)) tab = 'chat';
   draw(root, ctx);
 }
 
@@ -57,7 +57,7 @@ function draw(root, ctx) {
       <h1>AI agent</h1>
       <p>${c.enabled
         ? `Miyasi ulangan: <b>${esc(c.connections[c.provider]?.label || c.provider)}</b> · ${esc(c.model)}${c.fallback ? ` · zaxira: ${esc(c.connections[c.fallback]?.label || '')}` : ''}. Agent tizimni kuzatadi, savollaringizga javob beradi va harakat taklif qiladi.`
-        : 'Hozir agent <b>qoidalar rejimida</b> ishlayapti (javobsiz lidlar, qarzlar, kechikishlar). AI miyasini ulash uchun Sozlamalar’da kalit kiriting.'}</p>
+        : 'Hozir agent <b>qoidalar rejimida</b> ishlayapti (javobsiz lidlar, qarzlar, kechikishlar). AI miyasini ulash: Sozlamalar → AI ulanishlari.'}</p>
     </div>
     <span class="pill ${c.enabled ? 'p-ok' : 'p-today'}">${c.enabled ? 'AI ulangan' : 'Qoidalar rejimi'}</span>
   </section>
@@ -69,16 +69,15 @@ function draw(root, ctx) {
   </div>
 
   <div class="seg ai-tabs" role="tablist">
-    ${[['chat', 'Suhbat'], ['activity', `Faoliyat${st.pending ? ` (${st.pending})` : ''}`], ...(state.canConfigure ? [['settings', 'Sozlamalar']] : [])]
+    ${[['chat', 'Suhbat'], ['activity', `Faoliyat${st.pending ? ` (${st.pending})` : ''}`]]
       .map(([k, l]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('')}
   </div>
 
-  <div id="ai-body">${tab === 'chat' ? chatView() : tab === 'activity' ? activityView() : settingsView()}</div>`;
+  <div id="ai-body">${tab === 'chat' ? chatView() : activityView()}</div>`;
 
   root.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; draw(root, ctx); }));
   if (tab === 'chat') bindChat(root, ctx);
   if (tab === 'activity') bindActivity(root, ctx);
-  if (tab === 'settings') bindSettings(root, ctx);
 }
 
 // ------------------------------------------------------------------ Suhbat
@@ -89,7 +88,7 @@ function chatView() {
       <div class="ai-orb">${icons.spark}</div>
       <h2>AI miyasi hali ulanmagan</h2>
       <p class="muted">Anthropic (Claude) yoki OpenAI kalitini kiriting — shundan keyin agent bilan oddiy tilda gaplashasiz: “bugun nima bo‘ldi?”, “kim kechikmoqda?”, “Dilshodga vazifa ber”.</p>
-      ${state.canConfigure ? '<button class="btn primary" data-tab-go="settings">Sozlamalarni ochish</button>' : '<p class="muted">Rahbardan AI’ni ulashni so‘rang.</p>'}
+      ${state.canConfigure ? '<button class="btn primary" data-tab-go="settings">Sozlamalar → AI ulanishlari</button>' : '<p class="muted">Rahbardan AI’ni ulashni so‘rang.</p>'}
     </div></section>`;
   }
   return `<section class="card chat-card">
@@ -121,7 +120,7 @@ function msgHtml(m) {
 }
 
 function bindChat(root, ctx) {
-  root.querySelector('[data-tab-go]')?.addEventListener('click', () => { tab = 'settings'; draw(root, ctx); });
+  root.querySelector('[data-tab-go]')?.addEventListener('click', () => { sessionStorage.setItem('sub:sozlamalar', '2'); location.hash = '#/sozlamalar'; });
   const log = root.querySelector('#chat-log');
   if (log) log.scrollTop = log.scrollHeight;
   const form = root.querySelector('#chat-form');
@@ -300,6 +299,14 @@ function connCard(c, isPrimary, isFallback, u) {
     </div>
     ${status[0] === 'err' ? `<p class="conn-err">${ic('alert')}${esc(u.lastError.error)} · ${ago(u.lastError.created_at)}</p>` : ''}
   </div>`;
+}
+
+/** Sozlamalar → AI ulanishlari (Claude, Codex, zaxira, yo'riqnoma, mustaqillik) */
+export async function renderAiSettings(el, ctx) {
+  try { state = await api.get('/ai'); } catch (e) { el.innerHTML = `<section class="card"><p class="muted" style="margin:0">${esc(e.message)} — AI ulanishlari uchun «AI agent» ruxsati kerak.</p></section>`; return; }
+  if (!state.canConfigure) { el.innerHTML = '<section class="card"><p class="muted" style="margin:0">AI ulanishlarini faqat «Tizim sozlamalari» ruxsati bor xodim o‘zgartiradi.</p></section>'; return; }
+  el.innerHTML = settingsView();
+  bindSettings(el, ctx);
 }
 
 function settingsView() {

@@ -1,7 +1,13 @@
 import { api } from '../api.js';
 import { esc, toast, act, ic } from '../ui.js';
+import { renderAiSettings } from './ai.js';
 
-export const settingsMeta = { label: 'Sozlamalar', sub: ['Telegram bot', 'Meta (Instagram, Facebook)', 'Demo ma’lumotlar'] };
+// Barcha sozlamalar shu yerda: Telegram, Meta, AI ulanishlari, demo
+export const settingsMeta = { label: 'Sozlamalar', sub: ['Telegram bot', 'Meta (Instagram, Facebook)', 'AI ulanishlari (Claude, Codex)', 'Demo ma’lumotlar'], current: () => (stab === 'ai' ? 2 : lastIdx) };
+let stab = 'main'; // main | ai
+let lastIdx = 0;
+const stabs = () => `<div class="seg" role="tablist">${[['main', 'plane', 'Telegram va Meta'], ['ai', 'sparkles', 'AI ulanishlari']]
+  .map(([k, i, l]) => `<button type="button" role="tab" class="${stab === k ? 'on' : ''}" aria-selected="${stab === k}" data-stab="${k}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
 
 const STATUS = {
   running: ['Ishlayapti', 'p-ok'],
@@ -12,6 +18,15 @@ const STATUS = {
 };
 
 export async function renderSettings(root, ctx) {
+  const sub = sessionStorage.getItem('sub:sozlamalar');
+  if (sub !== null) { stab = sub === '2' ? 'ai' : 'main'; lastIdx = Number(sub); }
+  if (stab === 'ai') {
+    sessionStorage.removeItem('sub:sozlamalar');
+    root.innerHTML = `${ctx.topbar()}<div class="page-head"><div><h1>Sozlamalar</h1><p>AI agent miyasi: Claude va Codex (obuna yoki API kalit), zaxira, yo‘riqnoma</p></div>${stabs()}</div><div id="ai-set"></div>`;
+    root.querySelectorAll('[data-stab]').forEach((b) => (b.onclick = () => { stab = b.dataset.stab; lastIdx = stab === 'ai' ? 2 : 0; ctx.refresh(); }));
+    await renderAiSettings(root.querySelector('#ai-set'), ctx);
+    return;
+  }
   const [s, demo, meta] = await Promise.all([api.get('/settings/telegram'), api.get('/settings/demo'), api.get('/settings/meta')]);
   const hook = `${location.origin}/api/webhooks/meta`;
   const [label, cls] = STATUS[s.bot.status] || STATUS.stopped;
@@ -20,7 +35,8 @@ export async function renderSettings(root, ctx) {
   root.innerHTML = `
   ${ctx.topbar()}
   <div class="page-head">
-    <div><h1>Sozlamalar</h1><p>Telegram bot, Meta (Instagram, Facebook, reklama) va WebApp</p></div>
+    <div><h1>Sozlamalar</h1><p>Telegram bot, Meta (Instagram, Facebook, reklama), demo ma’lumotlar</p></div>
+    ${stabs()}
   </div>
 
   <div class="split" id="tg-sec">
@@ -167,10 +183,10 @@ export async function renderSettings(root, ctx) {
   }));
 
   // yon menyudagi kichik bo'lim → shu qismga aylantirish
-  const sub = sessionStorage.getItem('sub:sozlamalar');
+  root.querySelectorAll('[data-stab]').forEach((b) => (b.onclick = () => { stab = b.dataset.stab; lastIdx = stab === 'ai' ? 2 : 0; ctx.refresh(); }));
   if (sub !== null) {
     sessionStorage.removeItem('sub:sozlamalar');
-    const el = root.querySelector(['#tg-sec', '#meta', '#demo-sec'][Number(sub)] || '#tg-sec');
+    const el = root.querySelector({ 0: '#tg-sec', 1: '#meta', 3: '#demo-sec' }[Number(sub)] || '#tg-sec');
     requestAnimationFrame(() => { el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); el?.classList.add('flash'); setTimeout(() => el?.classList.remove('flash'), 1400); });
   }
 

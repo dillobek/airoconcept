@@ -1,23 +1,24 @@
 import express from 'express';
-import { config } from './config.js';
+import { config } from './core/config.js';
 import { get, initSchema } from './db/index.js';
-import { requireAuth } from './auth.js';
-import crmRouter from './routes/crm.js';
-import erpRouter from './routes/erp.js';
-import coordRouter from './routes/coord.js';
-import usersRouter from './routes/users.js';
-import settingsRouter from './routes/settings.js';
-import clientRouter from './routes/client.js';
-import dashboardRouter from './routes/dashboard.js';
-import aiRouter from './routes/ai.js';
-import { startReportScheduler } from './agent/ai.js';
-import { loadTelegramSettings } from './telegram.js';
-import { restartBot } from './bot-runner.js';
-import { authRouter, agentRouter, eventsRouter, publicRouter, botRouter } from './routes/misc.js';
-import { startAgent } from './agent/brain.js';
-import { mcpRouter } from './agent/codex-sub.js';
-import { redirectHandler, trackerScript } from './links.js';
-import { webhookRouter, inboxRouter, adsRouter, metaSettingsRouter } from './routes/meta.js';
+import { requireAuth } from './core/auth.js';
+import crmRouter from './modules/crm/routes.js';
+import erpRouter from './modules/production/routes.js';
+import coordRouter from './modules/coord/routes.js';
+import usersRouter from './modules/users/routes.js';
+import settingsRouter from './modules/settings/routes.js';
+import clientRouter from './modules/crm/client-routes.js';
+import dashboardRouter from './modules/dashboard/routes.js';
+import aiRouter from './modules/ai/routes.js';
+import { startReportScheduler } from './modules/ai/ai.js';
+import { loadTelegramSettings } from './core/telegram.js';
+import { restartBot } from './core/bot-runner.js';
+import { authRouter, agentRouter, eventsRouter, publicRouter, botRouter } from './modules/system/routes.js';
+import { startAgent } from './modules/ai/brain.js';
+import { mcpRouter } from './modules/ai/codex-sub.js';
+import { redirectHandler, trackerScript } from './modules/ads/links.js';
+import { webhookRouter, inboxRouter, metaSettingsRouter } from './modules/inbox/routes.js';
+import { adsRouter } from './modules/ads/routes.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -76,7 +77,7 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 });
 
 await initSchema();
-await (await import('./sales.js')).migrateProcess();
+await (await import('./modules/crm/sales.js')).migrateProcess();
 
 // Baza bo'sh bo'lsa, ogohlantiramiz
 if (!(await get('SELECT id FROM users LIMIT 1'))) {

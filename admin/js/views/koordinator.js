@@ -1,13 +1,14 @@
 import { api } from '../api.js';
 import { esc, icons, tone, toast, openModal, act, fmtDT, mln, ic } from '../ui.js';
 
-export const coordMeta = { label: 'Koordinator', sub: ['Bugungi nazorat', 'Vazifalar', 'Xodimlar', 'Kunlik hisobotlar', 'Kalendar'], current: () => TABS.findIndex((t) => t[0] === tab) };
+export const coordMeta = { label: 'Koordinator', sub: ['Bugungi nazorat', 'Xodimlar', 'Kunlik hisobotlar', 'Kalendar'], current: () => TABS.findIndex((t) => t[0] === tab) };
 
 const DUE = { ok: 'p-ok', today: 'p-today', late: 'p-late' };
 const DAYS = ['Yakshanba', 'Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'];
 const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
 
-const TABS = [['today', 'Bugungi nazorat'], ['tasks', 'Vazifalar'], ['team', 'Xodimlar'], ['reports', 'Kunlik hisobotlar'], ['calendar', 'Kalendar']];
+// Vazifalar ro'yxati alohida «Vazifalar» bo'limida (my-tasks.js → «Barcha xodimlar»)
+const TABS = [['today', 'Bugungi nazorat'], ['team', 'Xodimlar'], ['reports', 'Kunlik hisobotlar'], ['calendar', 'Kalendar']];
 let tab = 'today';
 const tabsHtml = () => `<div class="seg coord-tabs" role="tablist">${TABS.map(([k, l]) => `<button type="button" role="tab" class="${tab === k ? 'on' : ''}" aria-selected="${tab === k}" data-ctab="${k}">${l}</button>`).join('')}</div>`;
 function bindTabs(root, ctx) { root.querySelectorAll('[data-ctab]').forEach((b) => (b.onclick = () => { tab = b.dataset.ctab; ctx.refresh(); })); }
@@ -15,7 +16,6 @@ function bindTabs(root, ctx) { root.querySelectorAll('[data-ctab]').forEach((b) 
 export async function renderCoord(root, ctx) {
   const sub = sessionStorage.getItem('sub:koordinator');
   if (sub !== null) { tab = TABS[Number(sub)]?.[0] || 'today'; sessionStorage.removeItem('sub:koordinator'); }
-  if (tab === 'tasks') return renderTasks(root, ctx);
   if (tab === 'team') return renderTeam(root, ctx);
   if (tab === 'reports') return renderReports(root, ctx);
   if (tab === 'calendar') return renderCalendar(root, ctx);
@@ -147,14 +147,15 @@ export function taskForm(btn, ctx, task = null) {
 // Vazifalar (filtr, tahrirlash, o'chirish)
 // =====================================================================================
 const tf = { status: 'open', assignee: '', q: '' };
-async function renderTasks(root, ctx) {
+/** Barcha xodimlar vazifalari — «Vazifalar» bo'limida ko'rsatiladi (tabs — o'sha bo'lim tablari) */
+export async function renderTasks(root, ctx, tabs = '') {
   const qs = new URLSearchParams({ status: tf.status, ...(tf.assignee ? { assignee: tf.assignee } : {}), ...(tf.q ? { q: tf.q } : {}) });
   const [d, opt] = await Promise.all([api.get(`/coord/tasks?${qs}`), api.get('/coord/options')]);
   root.innerHTML = `
   ${ctx.topbar(`<label class="search">${icons.search}<span class="sr-only">Qidiruv</span><input id="t-search" placeholder="Vazifa, buyurtma yoki mijoz" value="${esc(tf.q)}"></label>`)}
   <div class="page-head"><div><h1>Vazifalar</h1><p>${d.counts.open} ta ochiq · <b class="${d.counts.late ? 'text-red' : ''}">${d.counts.late} ta kechikkan</b> · 7 kunda ${d.counts.doneWeek} ta bajarildi</p></div>
     <button class="btn primary" id="add-task">+ Vazifa berish</button></div>
-  ${tabsHtml()}
+  ${tabs}
   <section class="card">
     <div class="toolbar">
       <div class="seg sm">${[['open', 'Ochiq'], ['late', 'Kechikkan'], ['done', 'Bajarilgan'], ['all', 'Hammasi']].map(([k, l]) => `<button type="button" class="${tf.status === k ? 'on' : ''}" data-ts="${k}">${l}</button>`).join('')}</div>
@@ -173,7 +174,6 @@ async function renderTasks(root, ctx) {
       </tr>`).join('') || '<tr><td colspan="6" class="muted">Vazifa topilmadi</td></tr>'}</tbody>
     </table></div>
   </section>`;
-  bindTabs(root, ctx);
   root.querySelector('#add-task').onclick = (e) => taskForm(e.currentTarget, ctx);
   root.querySelectorAll('[data-ts]').forEach((b) => (b.onclick = () => { tf.status = b.dataset.ts; ctx.refresh(); }));
   root.querySelector('#t-who').onchange = (e) => { tf.assignee = e.target.value; ctx.refresh(); };

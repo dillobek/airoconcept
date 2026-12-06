@@ -373,3 +373,13 @@ CREATE TABLE IF NOT EXISTS ai_usage (
   created_at    TEXT NOT NULL DEFAULT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 );
 CREATE INDEX IF NOT EXISTS idx_ai_usage_at ON ai_usage(created_at);
+
+-- ===================== Yaxlitlik: bitta lidga — bitta buyurtma (ikki marta hisoblanmasin) =====================
+DO $$ BEGIN
+  CREATE UNIQUE INDEX IF NOT EXISTS orders_lead_unique ON orders (lead_id) WHERE lead_id IS NOT NULL;
+EXCEPTION WHEN unique_violation THEN
+  RAISE NOTICE 'orders_lead_unique: bir lidga bir nechta buyurtma bor — indeks qo‘yilmadi';
+END $$;
+CREATE INDEX IF NOT EXISTS leads_created_at ON leads (created_at);
+CREATE INDEX IF NOT EXISTS leads_ad_link ON leads (ad_link_id) WHERE ad_link_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS transactions_date ON transactions (date);

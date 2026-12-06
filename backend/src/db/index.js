@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import pg from 'pg';
-import { config } from '../config.js';
+import { config } from '../core/config.js';
 
 const { Pool, types } = pg;
 types.setTypeParser(20, Number); // Monetary BIGINT values stay numeric in API responses.

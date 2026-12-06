@@ -2,7 +2,7 @@
 // Mavjud ma'lumotlarga TEGMAYDI — faqat qo'shadi va har bir yozuvni is_demo = 1 bilan belgilaydi.
 // clearDemo() faqat shu belgili yozuvlarni o'chiradi.
 import { all, get, run, tx, nowIso } from './index.js';
-import { ORDER_STAGES, POSITIONS, LOST_REASONS, addWorkDays } from '../process.js';
+import { ORDER_STAGES, POSITIONS, LOST_REASONS, addWorkDays } from '../rules/process.js';
 
 // Takrorlanadigan tasodifiy sonlar (har safar bir xil "tarix")
 function rng(seed) {

@@ -90,18 +90,9 @@ function draw(root, ctx) {
     </section>
 
     <section class="card">
-      <div class="card-head"><h2>Lidlar manbalari (90 kun)</h2></div>
-      ${hbars(data.sources.map((s) => ({ label: s.source, value: s.count, text: `${s.count} · ${s.count ? Math.round((s.won / s.count) * 100) : 0}% shartnoma` })), 'var(--c-income)')}
-    </section>
-
-    <section class="card">
-      <div class="card-head"><h2>Sotuv voronkasi (90 kun)</h2></div>
-      ${funnel()}
-    </section>
-
-    <section class="card">
-      <div class="card-head"><h2>Yo‘qotilgan lid sabablari (90 kun)</h2></div>
-      ${data.lostReasons?.length ? hbars(data.lostReasons.map((r) => ({ label: r.name, value: r.count, text: `${r.count}` })), 'var(--c-expense)') : '<p class="muted">Yo‘qotilgan lid yo‘q</p>'}
+      <div class="card-head"><h2>Sotuv (90 kun)</h2><button class="btn sm" type="button" id="to-funnel">${ic('chart')}<span>Batafsil tahlil</span></button></div>
+      ${funnelMini()}
+      <p class="muted dash-note">Manbalar, yo‘qotish sabablari, menejer va reklama kesimlari — CRM → Analitika bo‘limida.</p>
     </section>
 
     <section class="card">
@@ -126,6 +117,7 @@ function draw(root, ctx) {
   </div>`;
 
   drawMonthly();
+  root.querySelector('#to-funnel')?.addEventListener('click', () => { sessionStorage.setItem('sub:crm', '2'); location.hash = '#/crm'; });
 }
 
 /** Gorizontal ustunlar (bitta qator — bitta rang, qiymat matn rangida) */
@@ -139,15 +131,12 @@ function hbars(rows, color) {
     </div>`).join('')}</div>`;
 }
 
-/** Voronka: har bosqichga yetib kelgan lidlar (yo'qotilganlar "Aloqa"gacha yetgan deb hisoblanadi) */
-function funnel() {
-  const total = data.funnel[0]?.count || 0;
-  const reached = data.funnel.map((f) => [f.name, f.count]);
-  return `<div class="funnel">${reached.map(([label, n], i) => `
-    <div class="fstep">
-      <div class="fbar" style="width:${total ? Math.max(8, (n / total) * 100) : 8}%"><span>${n}</span></div>
-      <div class="flabel">${label}${i ? `<em>${total ? Math.round((n / total) * 100) : 0}%</em>` : ''}</div>
-    </div>`).join('')}</div>`;
+/** Qisqa voronka: asosiy 4 bosqich (to'liq tahlil — CRM → Analitika) */
+function funnelMini() {
+  const by = Object.fromEntries(data.funnel.map((f) => [f.id, f.count]));
+  const total = by.new || 0;
+  const steps = [['new', 'Lidlar'], ['measure', 'O‘lchov'], ['contract', 'Shartnoma'], ['won', 'Sotuv']];
+  return `<div class="fmini">${steps.map(([id, label], i) => `<div class="fmini-step"><b>${by[id] ?? 0}</b><span>${label}</span>${i ? `<em>${total ? Math.round(((by[id] ?? 0) / total) * 100) : 0}%</em>` : '<em>&nbsp;</em>'}</div>`).join(`<i class="fmini-ar">${ic('arrowRight')}</i>`)}</div>`;
 }
 
 /** 6 oylik guruhli ustunli grafik (SVG) + hover tooltip */

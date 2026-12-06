@@ -1,15 +1,32 @@
 import { api } from '../api.js';
 import { esc, icons, toast, act, ic } from '../ui.js';
+import { renderTasks } from './koordinator.js';
 
 
-export const myTasksMeta = { label: 'Mening vazifalarim', sub: ['Bugun', 'Hammasi'], current: () => (mtab === 'all' ? 1 : 0) };
+// Barcha vazifalar shu bo'limda: o'zimniki (Bugun / Hammasi) va koordinator uchun — barcha xodimlarniki
+export const myTasksMeta = {
+  label: 'Vazifalar',
+  sub: (me) => ['Mening — bugun', 'Mening — hammasi', ...(me?.permissions.includes('coord') ? ['Barcha xodimlar'] : [])],
+  current: () => ['today', 'all', 'team'].indexOf(mtab),
+};
 
 const DUE = { ok: 'p-ok', today: 'p-today', late: 'p-late' };
 
 let mtab = 'today';
 export async function renderMyTasks(root, ctx) {
   const sub = sessionStorage.getItem('sub:vazifalarim');
-  if (sub !== null) { mtab = sub === '1' ? 'all' : 'today'; sessionStorage.removeItem('sub:vazifalarim'); }
+  if (sub !== null) { mtab = ['today', 'all', 'team'][Number(sub)] || 'today'; sessionStorage.removeItem('sub:vazifalarim'); }
+  const canTeam = ctx.me.permissions.includes('coord');
+  const canMine = ctx.me.permissions.includes('tasks');
+  if (!canMine && canTeam) mtab = 'team';
+  if (mtab === 'team' && !canTeam) mtab = 'today';
+  const tabs = `<div class="seg" role="tablist">${[...(canMine ? [['today', 'Bugun'], ['all', 'Hammasi (30 kun)']] : []), ...(canTeam ? [['team', 'Barcha xodimlar']] : [])]
+    .map(([k, l]) => `<button type="button" role="tab" class="${mtab === k ? 'on' : ''}" aria-selected="${mtab === k}" data-mtab="${k}">${l}</button>`).join('')}</div>`;
+  if (mtab === 'team') {
+    await renderTasks(root, ctx, tabs);
+    root.querySelectorAll('[data-mtab]').forEach((b) => (b.onclick = () => { mtab = b.dataset.mtab; ctx.refresh(); }));
+    return;
+  }
   const { tasks, qcChecks } = await api.get(`/coord/my-tasks${mtab === 'all' ? '?all=1' : ''}`);
   const open = tasks.filter((t) => !t.done);
   const late = open.filter((t) => t.status === 'late').length;
@@ -17,8 +34,8 @@ export async function renderMyTasks(root, ctx) {
   root.innerHTML = `
   ${ctx.topbar()}
   <div class="page-head">
-    <div><h1>Mening vazifalarim</h1><p>${open.length ? `${open.length} ta ochiq vazifa${late ? `, ${late} tasi kechikkan` : ''}` : 'Hamma vazifalar bajarilgan'}</p></div>
-    <div class="seg" role="tablist">${[['today', 'Bugun'], ['all', 'Hammasi (30 kun)']].map(([k, l]) => `<button type="button" role="tab" class="${mtab === k ? 'on' : ''}" aria-selected="${mtab === k}" data-mtab="${k}">${l}</button>`).join('')}</div>
+    <div><h1>Vazifalar</h1><p>${open.length ? `${open.length} ta ochiq vazifa${late ? `, ${late} tasi kechikkan` : ''}` : 'Hamma vazifalar bajarilgan'}</p></div>
+    ${tabs}
   </div>
 
   <div class="kpis">

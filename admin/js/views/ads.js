@@ -1,18 +1,28 @@
 // Reklama: Meta Ads (Facebook/Instagram — Marketing API orqali) va Telegram Ads (deep-link + qo'lda xarajat)
 import { api } from '../api.js';
 import { esc, money, mln, toast, act, openModal, icons, tone, ic } from '../ui.js';
+import { renderLinks } from './ads-links.js';
 
-export const adsMeta = { label: 'Reklama', sub: ['Meta Ads', 'Telegram Ads'], current: () => (st.tab === 'telegram' ? 1 : 0) };
+export const adsMeta = { label: 'Reklama', sub: ['Meta Ads', 'Telegram Ads', 'Havolalar (UTM)'], current: () => ['meta', 'telegram', 'links'].indexOf(st.tab) };
 
 const st = { tab: 'meta' };
 const OBJ = { OUTCOME_LEADS: 'Lidlar', OUTCOME_ENGAGEMENT: 'Faollik', OUTCOME_TRAFFIC: 'Trafik', OUTCOME_SALES: 'Sotuv', OUTCOME_AWARENESS: 'Tanilish', MESSAGES: 'Xabarlar' };
 const num = (n) => (n == null ? '—' : money(n));
 const som = (n) => (n == null ? '—' : n >= 1_000_000 ? `${mln(n)}` : `${money(n)}`);
+const adsTabs = () => `<div class="seg" role="tablist">${[['meta', 'megaphone', 'Meta Ads'], ['telegram', 'plane', 'Telegram Ads'], ['links', 'link', 'Havolalar (UTM)']]
+  .map(([k, i, l]) => `<button type="button" class="${st.tab === k ? 'on' : ''}" data-tab="${k}" role="tab" aria-selected="${st.tab === k}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
 const isMobile = () => document.documentElement.classList.contains('m');
 
 export async function renderAds(root, ctx) {
   const sub = sessionStorage.getItem('sub:reklama');
-  if (sub !== null) { st.tab = sub === '1' ? 'telegram' : 'meta'; sessionStorage.removeItem('sub:reklama'); }
+  if (sub !== null) { st.tab = ['meta', 'telegram', 'links'][Number(sub)] || 'meta'; sessionStorage.removeItem('sub:reklama'); }
+  if (st.tab === 'links') {
+    // Reklama havolalari (UTM + qisqa redirect) — shu bo'limning uchinchi tabi
+    await renderLinks(root, ctx, () => `${ctx.topbar()}<div class="page-head"><div><h1>Reklama</h1><p>Har bir reklama uchun qisqa havola: qaysi reklamadan nechta klik, lid va sotuv kelgani</p></div>
+      <div class="ads-head-actions">${adsTabs()}</div></div>`);
+    root.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { st.tab = b.dataset.tab; ctx.refresh(); }));
+    return;
+  }
   const [d, tips] = await Promise.all([api.get('/ads'), api.get('/agent/suggestions?scope=ads').catch(() => [])]);
   const list = d[st.tab];
   const t = d.totals[st.tab];
@@ -26,10 +36,7 @@ export async function renderAds(root, ctx) {
   <div class="page-head">
     <div><h1>Reklama</h1><p>${st.tab === 'meta' ? `Facebook va Instagram kampaniyalari${d.lastSync ? ` · yangilangan: ${new Date(d.lastSync).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}` : 'Telegram kanallaridagi reklamalar — bot havolasi orqali kuzatiladi'}</p></div>
     <div class="ads-head-actions">
-      <div class="seg" role="tablist">
-        <button type="button" class="${st.tab === 'meta' ? 'on' : ''}" data-tab="meta" role="tab" aria-selected="${st.tab === 'meta'}">Meta Ads</button>
-        <button type="button" class="${st.tab === 'telegram' ? 'on' : ''}" data-tab="telegram" role="tab" aria-selected="${st.tab === 'telegram'}">Telegram Ads</button>
-      </div>
+      ${adsTabs()}
       ${st.tab === 'meta' && d.metaConnected ? '<button class="btn primary sm" id="ads-sync" type="button">↻ Meta’dan yangilash</button>' : ''}
       ${st.tab === 'telegram' ? '<button class="btn primary sm" id="tg-add" type="button">+ Kampaniya</button>' : ''}
     </div>
@@ -42,7 +49,7 @@ export async function renderAds(root, ctx) {
     <div class="kpi"><span>Xarajat</span><strong>${som(t.spend)}</strong><small>${st.tab === 'meta' ? 'Oxirgi 30 kun' : 'Kiritilgan jami'}</small></div>
     <div class="kpi"><span>Lidlar</span><strong>${t.leads}</strong><small>${cpl ? `1 lid ≈ ${money(cpl)} so‘m` : 'Hali lid yo‘q'}</small></div>
     <div class="kpi"><span>Shartnomalar</span><strong>${t.contracts}</strong><small>${t.leads ? `Konversiya ${Math.round((t.contracts / t.leads) * 100)}%` : '—'}</small></div>
-    <div class="kpi"><span>Daromad (ROI)</span><strong>${som(t.revenue)}</strong><small class="${roi != null && roi < 0 ? 'text-red' : ''}">${roi == null ? '—' : `ROI ${roi > 0 ? '+' : ''}${roi}%`}</small></div>
+    <div class="kpi"><span title="Sotuvga (70% avans) yetgan bitimlar summasi">Sotuv summasi (ROI)</span><strong>${som(t.revenue)}</strong><small class="${roi != null && roi < 0 ? 'text-red' : ''}">${roi == null ? '—' : `ROI ${roi > 0 ? '+' : ''}${roi}%`}</small></div>
   </div>
 
   ${st.tab === 'meta' && tips.length ? `<section class="card ads-tips">
@@ -60,7 +67,7 @@ export async function renderAds(root, ctx) {
         ${st.tab === 'meta' ? '<th class="r">Kunlik byudjet</th>' : '<th>Bot havolasi</th>'}
         <th class="r">Xarajat</th><th class="r">${st.tab === 'meta' ? 'Ko‘rishlar' : 'Botga kirgan'}</th>
         ${st.tab === 'meta' ? '<th class="r">CTR</th>' : ''}
-        <th class="r">Lidlar</th><th>1 lid narxi</th><th class="r">Shartnoma</th><th class="r">Daromad</th>${st.tab === 'telegram' ? '<th></th>' : ''}
+        <th class="r">Lidlar</th><th>1 lid narxi</th><th class="r" title="Shartnoma bosqichiga yetganlar (sotuvlar bilan)">Shartnoma</th><th class="r" title="Sotuvga yetgan bitimlar summasi">Sotuv summasi</th>${st.tab === 'telegram' ? '<th></th>' : ''}
       </tr></thead>
       <tbody>${list.map((c) => row(c, d, maxCpl)).join('')}</tbody>
     </table></div>`) : `<p class="empty">${st.tab === 'meta' ? (d.metaConnected ? 'Kampaniyalar yo‘q. «Meta’dan yangilash» tugmasini bosing.' : 'Kampaniyalar yo‘q.') : 'Hali Telegram kampaniyasi yo‘q. «+ Kampaniya» tugmasini bosing — bot havolasi tayyorlanadi.'}</p>`}

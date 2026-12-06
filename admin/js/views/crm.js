@@ -2,11 +2,11 @@
 // tezkor lid, to'liq lid kartasi (bosqich strelkalari, maydonlar, lenta va kompozer).
 // Jarayon qoidasi: har bir faol kartada mas'ul + keyingi harakat + aniq muddat.
 import { api } from '../api.js';
-import { renderFunnel, renderLinks } from './crm-analytics.js';
+import { renderFunnel } from './crm-analytics.js';
 import { ic, srcIc } from '../ui.js';
 import { esc, mln, money, pct, icons, tone, toast, openModal, act, openDrawer, toLocalInput, toDateInput, fromLocalInput, fmtDT } from '../ui.js';
 
-export const crmMeta = { label: 'CRM', sub: ['Voronka', 'Ro‘yxat', 'Sotuv voronkasi', 'Reklama havolalari', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'], current: () => overlaySub ?? ['board', 'list', 'funnel', 'links'].indexOf(view) };
+export const crmMeta = { label: 'CRM', sub: ['Kanban', 'Ro‘yxat', 'Analitika', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'], current: () => overlaySub ?? ['board', 'list', 'funnel'].indexOf(view) };
 
 const TEMP = { hot: ['Issiq', 't-hot'], warm: ['Iliq', 't-warm'], cold: ['Sovuq', 't-cold'] };
 export const STAGE_COLORS = {
@@ -17,7 +17,7 @@ const SRC_ICON = new Proxy({}, { get: (_, k) => srcIc(k) });
 const isMobile = () => document.documentElement.classList.contains('m');
 const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
-let view = 'board'; // board | list | funnel | links
+let view = 'board'; // board | list | funnel
 let overlaySub = null; // yon menyudan ochilgan qo'llanma / yo'qotilganlar oynasi
 const selected = new Set(); // ro'yxatda belgilangan lidlar (ommaviy amallar)
 let query = '';
@@ -34,29 +34,29 @@ export async function renderCrm(root, ctx) {
   me = ctx.me;
   lastCtx = ctx;
   const sub = sessionStorage.getItem('sub:crm');
-  overlaySub = sub === '4' || sub === '5' ? Number(sub) : null;
-  if (overlaySub !== null && (view === 'funnel' || view === 'links')) view = 'board';
+  overlaySub = sub === '3' || sub === '4' ? Number(sub) : null;
+  if (overlaySub !== null && view === 'funnel') view = 'board';
   if (sub !== null) {
     sessionStorage.removeItem('sub:crm');
-    const v = ['board', 'list', 'funnel', 'links'][Number(sub)];
+    const v = ['board', 'list', 'funnel'][Number(sub)];
     if (v) view = v;
   }
-  if (view === 'funnel' || view === 'links') {
-    const head = (cur) => `${ctx.topbar('')}<div class="crm-head"><div class="crm-title"><h1>${cur === 'funnel' ? 'Sotuv voronkasi — analitika' : 'Reklama havolalari'}</h1>
-      <span class="crm-sub">${cur === 'funnel' ? 'Lid qayerdan keldi, qaysi bosqichda to‘xtadi va qancha sotuv bo‘ldi' : 'UTM + qisqa havola: qaysi reklamadan nechta klik, lid va sotuv'}</span></div>
+  if (view === 'funnel') {
+    const head = () => `${ctx.topbar('')}<div class="crm-head"><div class="crm-title"><h1>Sotuv voronkasi — analitika</h1>
+      <span class="crm-sub">Lid qayerdan keldi, qaysi bosqichda to‘xtadi va qancha sotuv bo‘ldi</span></div>
       <div class="crm-actions">${viewTabs()}</div></div>`;
-    await (view === 'funnel' ? renderFunnel : renderLinks)(root, ctx, head);
+    await renderFunnel(root, ctx, head);
     root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; ctx.refresh(); }));
     return;
   }
   [data, tips] = await Promise.all([api.get('/crm/board'), api.get('/agent/suggestions?scope=crm')]);
   draw(root, ctx);
-  if (sub === '4') openGuide();
-  if (sub === '5') openLost();
+  if (sub === '3') openGuide();
+  if (sub === '4') openLost();
   if (card && document.getElementById('leadcard')?.open) card.rerender();
 }
 
-const viewTabs = () => `<div class="seg" role="tablist" aria-label="Ko‘rinish">${[['board', 'kanban', 'Kanban'], ['list', 'list', 'Ro‘yxat'], ['funnel', 'chart', 'Analitika'], ['links', 'link', 'Havolalar']]
+const viewTabs = () => `<div class="seg" role="tablist" aria-label="Ko‘rinish">${[['board', 'kanban', 'Kanban'], ['list', 'list', 'Ro‘yxat'], ['funnel', 'chart', 'Analitika']]
   .map(([k, i, l]) => `<button type="button" role="tab" class="${view === k ? 'on' : ''}" aria-selected="${view === k}" data-view="${k}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
 
 const stageOf = (id) => data.stages.find((s) => s.id === id) || { id, name: id === 'lost' ? 'Yo‘qotilgan' : id };
@@ -101,7 +101,7 @@ function draw(root, ctx) {
   <div class="crm-stats">
     <div><span>Bugun yangi</span><b>${kpis.newToday}</b><small class="${kpis.newDiff > 0 ? 'up' : kpis.newDiff < 0 ? 'down' : ''}">${kpis.newDiff === 0 ? 'kechagidek' : `${ic(kpis.newDiff > 0 ? 'up' : 'down')} ${Math.abs(kpis.newDiff)}`}</small></div>
     <div><span>Lid → sotuv (90 kun)</span><b>${String(kpis.conversion).replace('.', ',')}%</b><small>70% avans</small></div>
-    <div><span>Oy savdosi</span><b>${mln(kpis.monthSales)}</b><small>rejaning ${pct(kpis.monthSales, kpis.monthPlan)}%</small><i class="mini-bar"><i style="width:${Math.min(100, pct(kpis.monthSales, kpis.monthPlan))}%"></i></i></div>
+    <div title="Shu oy kassaga tushgan to‘lovlar (avans va qoldiq)"><span>Oy tushumi</span><b>${mln(kpis.monthSales)}</b><small>rejaning ${pct(kpis.monthSales, kpis.monthPlan)}%</small><i class="mini-bar"><i style="width:${Math.min(100, pct(kpis.monthSales, kpis.monthPlan))}%"></i></i></div>
     <button type="button" class="${flt.late ? 'on' : ''}" id="kpi-late"><span>Muddati o‘tgan</span><b class="${kpis.late ? 'text-red' : ''}">${kpis.late}</b><small>${kpis.noNext ? `${kpis.noNext} tasida harakat yo‘q` : 'saralash uchun bosing'}</small></button>
     ${tips.length ? `<button type="button" class="ai-strip" id="ai-tips"><span class="ai-icon">${icons.spark}</span><span>AI agent</span><b>${tips.length}</b><small>${esc(tips[0].kind.toLowerCase())}…</small></button>` : ''}
   </div>
@@ -216,7 +216,7 @@ function bind(root, ctx) {
     draw(root, ctx);
     const el = root.querySelector('#crm-search'); el.focus(); el.setSelectionRange(pos, pos);
   };
-  root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; if (view === 'funnel' || view === 'links') ctx.refresh(); else draw(root, ctx); }));
+  root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; if (view === 'funnel') ctx.refresh(); else draw(root, ctx); }));
   root.querySelector('#crm-export').onclick = (e) => act(e.currentTarget, () => api.download('/crm/export.csv', `lidlar-${new Date().toISOString().slice(0, 10)}.csv`));
   // ommaviy amallar (ro'yxat)
   root.querySelectorAll('[data-sel]').forEach((c) => (c.onchange = () => { c.checked ? selected.add(Number(c.dataset.sel)) : selected.delete(Number(c.dataset.sel)); draw(root, ctx); }));

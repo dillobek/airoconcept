@@ -1385,3 +1385,22 @@ dialog.xcard[open] { animation: xc-in .18s ease-out; }
 .sort-ar { margin-left: 4px; color: var(--brand); }
 .sub-step .ic, .cx-wait .ic { width: 15px; height: 15px; }
 .m .seg button { flex-direction: column; gap: 3px; }
+
+/* Demo ma'lumotlar ogohlantirishi */
+.demo-banner { display: flex; align-items: center; gap: 12px; background: var(--orange-bg); border: 1px solid color-mix(in srgb, var(--orange) 30%, transparent); color: var(--text); border-radius: 14px; padding: 10px 14px; font-size: 13px; }
+.demo-banner > .ic { width: 20px; height: 20px; color: var(--orange); }
+.demo-banner > div { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.demo-banner span { color: var(--text-2); }
+.m .demo-banner { flex-wrap: wrap; }
+
+/* Dashboard: qisqa voronka */
+.fmini { display: flex; align-items: stretch; gap: 6px; }
+.fmini-step { flex: 1; background: var(--line-soft); border-radius: 12px; padding: 10px 8px; text-align: center; display: flex; flex-direction: column; gap: 2px; }
+.fmini-step b { font-family: var(--display); font-size: 22px; }
+.fmini-step span { font-size: 12px; color: var(--muted); }
+.fmini-step em { font-style: normal; font-size: 12px; font-weight: 600; color: var(--primary); }
+.fmini-step:last-child { background: var(--mint); }
+[data-theme="dark"] .fmini-step:last-child { background: color-mix(in srgb, var(--brand) 14%, var(--surface)); }
+.fmini-ar { display: flex; align-items: center; color: var(--line-2); }
+.fmini-ar .ic { width: 14px; height: 14px; }
+.dash-note { font-size: 12px; margin: 10px 0 0; }

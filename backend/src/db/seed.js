@@ -2,7 +2,7 @@
 // Faqat bo'sh bazaga demo ma'lumot yozadi; mavjud ma'lumotlarni o'chirmaydi.
 import bcrypt from 'bcryptjs';
 import { get, run, tx, initSchema } from './index.js';
-import { startOfToday, startOfMonth } from '../domain.js';
+import { startOfToday, startOfMonth } from '../rules/domain.js';
 
 const DAY = 86_400_000;
 const PASSWORD = 'demo1234';
@@ -130,10 +130,10 @@ async function seed() {
 }
 
 await seed();
-await (await import('../sales.js')).migrateProcess();
+await (await import('../modules/crm/sales.js')).migrateProcess();
 
 // Agent birinchi ko'rikni qiladi (tavsiyalar va xarid so'rovlari bazaga yoziladi)
-const { scan } = await import('../agent/brain.js');
+const { scan } = await import('../modules/ai/brain.js');
 const n = await scan();
 
 const { fillDemo } = await import('./demo-fill.js');

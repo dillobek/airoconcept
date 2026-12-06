@@ -6,7 +6,7 @@ Buyurtmaga mebel ishlab chiqaruvchi biznes uchun boshqaruv tizimi. Hamma narsa J
 |---|---|---|
 | Backend + REST API | `backend/` | Node.js 22+, Express 5, JWT, rollar (RBAC) |
 | Ma'lumotlar bazasi | PostgreSQL 16+ | `DATABASE_URL` orqali ulanadi; ma'lumotlar Git checkout'dan tashqarida saqlanadi |
-| AI agent | `backend/src/agent/brain.js` | Tizimni kuzatadi, tavsiya beradi, tasdiqlansa bajaradi |
+| AI agent | `backend/src/modules/ai/brain.js` | Tizimni kuzatadi, tavsiya beradi, tasdiqlansa bajaradi |
 | Real vaqt | `/api/events` | Server-Sent Events: o'zgarish bo'lsa, panel o'zi yangilanadi |
 | Admin panel | `admin/` | Oddiy JS (ES modullar), build kerak emas |
 | Sayt (lid formasi) | `frontend/` | Formadan kelgan so'rov CRM'ga "Yangi" bo'lib tushadi |
@@ -114,18 +114,25 @@ AI kalit bazada saqlanadi va adminkada yashirilgan holda ko'rsatiladi. Kalitni f
 
 ## Tuzilishi
 
+Batafsil: [ARCHITECTURE.md](ARCHITECTURE.md) — har bir bo'lim qayerda, qaysi qoida qayerda hisoblanadi.
+
 ```
 airoconcept/
-├─ backend/
-│  ├─ src/server.js            Express ilova, statik admin va sayt
-│  ├─ src/config.js            Sozlamalar (.env)
-│  ├─ src/auth.js              Login, JWT, rollar va ruxsatlar
-│  ├─ src/domain.js            Biznes qoidalari (kechikish, qarz, kassa, oy natijasi)
-│  ├─ src/events.js            Hodisalar, audit log, real vaqt (SSE)
-│  ├─ src/agent/brain.js       AI agent: kuzatish → tavsiya → bajarish
-│  ├─ src/routes/              crm.js, erp.js, coord.js, users.js, misc.js (auth, agent, sayt, bot)
-│  └─ src/db/                  PostgreSQL sxemasi, ulanish va demo ma'lumotlar
-├─ admin/                      Boshqaruv paneli: CRM, ERP, Koordinator, Mening vazifalarim, Xodimlar
+├─ backend/src/
+│  ├─ server.js                Ilovani yig'adi: bo'limlar routerlari, statik fayllar
+│  ├─ core/                    Umumiy infratuzilma: config (.env, Toshkent vaqti), auth, events, telegram, bot-runner
+│  ├─ rules/                   Biznes qoidalari: process.js (bosqichlar), domain.js, metrics.js (BARCHA hisob-kitob)
+│  ├─ modules/                 Har bir bo'lim alohida papkada:
+│  │  ├─ crm/                  lidlar, savdo jarayoni, voronka tahlili, mijozlar ilovasi
+│  │  ├─ ads/                  reklama: Meta/Telegram kampaniyalari, UTM havolalar, qisqa redirect
+│  │  ├─ production/           ERP: buyurtmalar, 13 bosqich, kassa, ombor, xaridlar
+│  │  ├─ coord/                koordinator: vazifalar, jamoa, hisobot, kalendar
+│  │  ├─ inbox/                Meta (Instagram/Facebook) yozishmalar
+│  │  ├─ ai/                   AI agent, Claude/Codex ulanishlari
+│  │  ├─ users/ dashboard/ settings/ system/
+│  ├─ db/                      PostgreSQL sxemasi, ulanish, demo ma'lumotlar
+│  └─ scripts/check-calcs.mjs  Hisob-kitoblar mosligini tekshirish (npm run check -w backend)
+├─ admin/                      Boshqaruv paneli (har bo'lim — js/views/<bo'lim>.js)
 ├─ frontend/                   Mijozlar uchun sayt va lid formasi
 └─ bot/                        Telegram bot
 ```

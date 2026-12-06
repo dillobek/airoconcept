@@ -1,5 +1,5 @@
 import { api, token } from './api.js';
-import { esc, icons, toast, openModal } from './ui.js';
+import { esc, icons, toast, openModal, ic } from './ui.js';
 import { renderCrm, crmMeta } from './views/crm.js';
 import { renderErp, erpMeta } from './views/erp.js';
 import { renderCoord, coordMeta } from './views/koordinator.js';
@@ -24,7 +24,7 @@ const ROUTES = {
   yozishmalar: { section: 'inbox', render: renderInbox, meta: inboxMeta, icon: icons.chat },
   reklama: { section: 'ads', render: renderAds, meta: adsMeta, icon: icons.megaphone },
   ai: { section: 'ai', render: renderAi, meta: aiMeta, icon: icons.brain },
-  vazifalarim: { section: 'tasks', render: renderMyTasks, meta: myTasksMeta, icon: icons.list },
+  vazifalarim: { section: ['tasks', 'coord'], render: renderMyTasks, meta: myTasksMeta, icon: icons.list },
   xodimlar: { section: 'users', render: renderUsers, meta: usersMeta, icon: icons.team },
   sozlamalar: { section: 'settings', render: renderSettings, meta: settingsMeta, icon: icons.gear },
 };
@@ -40,7 +40,7 @@ const DEMO = [
   ['sotuv@airoconcept.uz', 'Sotuv menejeri', 'CRM'],
   ['hisob@airoconcept.uz', 'Buxgalter', 'ERP'],
   ['koordinator@airoconcept.uz', 'Koordinator', 'Nazorat'],
-  ['bobur', 'Ishchi (Bobur)', 'Mening vazifalarim'],
+  ['bobur', 'Ishchi (Bobur)', 'Vazifalar'],
 ];
 const showDemo = ['localhost', '127.0.0.1'].includes(location.hostname);
 
@@ -131,8 +131,10 @@ function applyMode() { document.documentElement.classList.toggle('m', isMobile()
 mq.addEventListener?.('change', () => { applyMode(); closePopups(); if (me) renderRoute(); }); // telefon/kompyuter ko'rinishi almashsa, sahifa qayta chiziladi
 
 function allowedRoutes() {
-  return Object.entries(ROUTES).filter(([, r]) => me.permissions.includes(r.section));
+  // section — bitta ruxsat yoki ulardan biri yetarli bo'lgan ro'yxat
+  return Object.entries(ROUTES).filter(([, r]) => [].concat(r.section).some((s) => me.permissions.includes(s)));
 }
+const subsOf = (v) => (typeof v.meta.sub === 'function' ? v.meta.sub(me) : v.meta.sub);
 
 function currentKey() {
   const key = location.hash.replace('#/', '');
@@ -213,12 +215,13 @@ function renderNav(key) {
   document.getElementById('snav-list').innerHTML = routes.map(([k, v]) => {
     const active = k === key;
     const open = openGroup === k || (openGroup === null && active);
-    const hasSub = v.meta.sub.length > 1;
+    const subs = subsOf(v);
+    const hasSub = subs.length > 1;
     return `<div class="snav-group ${open && hasSub ? 'open' : ''}">
       <button type="button" class="snav-item ${active ? 'active' : ''}" data-go="${k}" ${active ? 'aria-current="page"' : ''} title="${esc(v.meta.label)}">
         ${v.icon}<span class="label">${esc(v.meta.label)}</span>${badgeFor(k)}${hasSub ? `<span class="chev" data-toggle="${k}">${I.chevron}</span>` : ''}
       </button>
-      ${hasSub ? `<div class="snav-sub">${v.meta.sub.map((s, i) => `<button type="button" class="${active && i === currentSub(k) ? 'on' : ''}" data-sub="${esc(s)}" data-route="${k}" data-idx="${i}" data-first="${i === 0 ? 1 : 0}">${esc(s)}</button>`).join('')}</div>` : ''}
+      ${hasSub ? `<div class="snav-sub">${subs.map((s, i) => `<button type="button" class="${active && i === currentSub(k) ? 'on' : ''}" data-sub="${esc(s)}" data-route="${k}" data-idx="${i}" data-first="${i === 0 ? 1 : 0}">${esc(s)}</button>`).join('')}</div>` : ''}
     </div>`;
   }).join('');
 
@@ -358,7 +361,24 @@ async function updateAgentStatus(key) {
     const bell = document.getElementById('bell-btn');
     if (bell) { bell.querySelector('.badge-dot')?.remove(); if (total) bell.insertAdjacentHTML('beforeend', '<span class="badge-dot"></span>'); }
     if (key) renderNav(key);
+    demoBanner(key, s.demo);
   } catch { /* */ }
+}
+
+// Demo (sinov) ma'lumotlari haqiqiy hisobotlarga aralashmasin: statistikali bo'limlarda ogohlantirish
+function demoBanner(key, demo) {
+  const app = document.getElementById('app');
+  app?.querySelector('.demo-banner')?.remove();
+  if (!app || !demo?.any || !['dashboard', 'crm', 'erp', 'reklama', 'koordinator'].includes(key)) return;
+  const canClear = me.permissions.includes('settings');
+  app.insertAdjacentHTML('afterbegin', `<div class="demo-banner" role="status">${ic('alert')}
+    <div><b>Hisobotlarda demo (sinov) ma’lumotlar bor</b><span>${demo.leads} ta lid, ${demo.orders} ta buyurtma, ${demo.transactions} ta kassa yozuvi — raqamlar haqiqiy holatni ko‘rsatmaydi.${demo.realLeads ? ` Haqiqiy lidlar: ${demo.realLeads} ta.` : ''}</span></div>
+    ${canClear ? '<button class="btn sm" type="button" id="demo-clear">Demo ma’lumotlarni o‘chirish</button>' : ''}</div>`);
+  app.querySelector('#demo-clear')?.addEventListener('click', async (e) => {
+    if (!window.confirm('Faqat demo (sinov) belgili yozuvlar o‘chiriladi: lidlar, buyurtmalar, kassa, vazifalar, demo xodimlar. Haqiqiy ma’lumotlarga tegilmaydi. Davom etamizmi?')) return;
+    e.currentTarget.disabled = true;
+    try { await api.del('/settings/demo'); toast('Demo ma’lumotlar o‘chirildi — hisobotlar endi faqat haqiqiy ma’lumotdan'); renderRoute(); } catch (err) { toast(err.message); e.currentTarget.disabled = false; }
+  });
 }
 
 function startApp() {
