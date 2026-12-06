@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { esc, toast, act } from '../ui.js';
 
-export const settingsMeta = { label: 'Sozlamalar', sub: ['Telegram bot'] };
+export const settingsMeta = { label: 'Sozlamalar', sub: ['Telegram bot', 'Meta (Instagram, Facebook)', 'Demo ma’lumotlar'] };
 
 const STATUS = {
   running: ['Ishlayapti', 'p-ok'],
@@ -23,7 +23,7 @@ export async function renderSettings(root, ctx) {
     <div><h1>Sozlamalar</h1><p>Telegram bot, Meta (Instagram, Facebook, reklama) va WebApp</p></div>
   </div>
 
-  <div class="split">
+  <div class="split" id="tg-sec">
     <section class="card main settings-card">
       <div class="card-head">
         <h2>Telegram bot</h2>
@@ -73,7 +73,7 @@ export async function renderSettings(root, ctx) {
           <button class="btn sm" type="button" data-copy="${esc(s.staffLink)}">Nusxa</button>
         </div>
       </section>` : ''}
-      <section class="card">
+      <section class="card" id="demo-sec">
         <h2 class="sm">Demo ma’lumotlar</h2>
         <p class="muted" style="margin:0;font-size:13px">Taqdimot uchun 6 oylik tarix: lidlar, buyurtmalar, kassa, vazifalar, Telegram mijozlari va agent faoliyati. Mavjud ma’lumotlarga tegilmaydi; o‘chirilganda faqat demo yozuvlar o‘chadi.</p>
         ${demo.filled
@@ -165,6 +165,14 @@ export async function renderSettings(root, ctx) {
     if (!window.confirm(b.dataset.metaDel === 'ads' ? 'Reklama tokeni o‘chirilsinmi?' : 'Instagram/Facebook xabarlari uzilsinmi? Yangi xabarlar kelmay qoladi.')) return;
     act(b, async () => { await api.del(`/settings/meta/${b.dataset.metaDel}`); toast('Uzildi'); ctx.refresh(); });
   }));
+
+  // yon menyudagi kichik bo'lim → shu qismga aylantirish
+  const sub = sessionStorage.getItem('sub:sozlamalar');
+  if (sub !== null) {
+    sessionStorage.removeItem('sub:sozlamalar');
+    const el = root.querySelector(['#tg-sec', '#meta', '#demo-sec'][Number(sub)] || '#tg-sec');
+    requestAnimationFrame(() => { el?.scrollIntoView({ behavior: 'smooth', block: 'start' }); el?.classList.add('flash'); setTimeout(() => el?.classList.remove('flash'), 1400); });
+  }
 
   const form = root.querySelector('#tg-form');
   root.querySelector('#toggle-token').onclick = (e) => {

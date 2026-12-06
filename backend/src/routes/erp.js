@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, get, run, nowIso } from '../db/index.js';
-import { requireSection, requirePerm } from '../auth.js';
+import { hasPerm, requireSection, requirePerm } from '../auth.js';
 import { emit } from '../events.js';
 import { approvePurchase, rejectPurchase } from './purchase-actions.js';
 import { recordPayment } from '../sales.js';
@@ -101,6 +101,68 @@ r.post('/purchases/:id/reject', requirePerm('purchases.approve'), async (req, re
   if (!(await rejectPurchase(Number(req.params.id), req.user))) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
   res.json({ ok: true });
 });
+
+// ---------------------------------------------------------------- Kassa harakatlari (filtr bilan)
+r.get('/transactions', wrap(async (req, res) => {
+  const { days = 30, type = 'all', q, method } = req.query;
+  const where = [`category != 'boshlangich'`, 'date >= ?']; const p = [new Date(Date.now() - Math.min(366, Number(days) || 30) * 86_400_000).toISOString()];
+  if (type === 'in') where.push('amount > 0'); else if (type === 'out') where.push('amount < 0');
+  if (['naqd', 'karta'].includes(method)) { where.push('method = ?'); p.push(method); }
+  if (q?.trim()) { where.push('t.title ILIKE ?'); p.push(`%${q.trim()}%`); }
+  const rows = await all(`SELECT t.*, u.name AS created_by_name FROM transactions t LEFT JOIN users u ON u.id = t.created_by WHERE ${where.join(' AND ')} ORDER BY date DESC, t.id DESC LIMIT 500`, ...p);
+  const income = rows.filter((x) => x.amount > 0).reduce((a, x) => a + Number(x.amount), 0);
+  const expense = rows.filter((x) => x.amount < 0).reduce((a, x) => a - Number(x.amount), 0);
+  res.json({ rows: rows.map((x) => ({ ...x, amount: Number(x.amount) })), income, expense, categories: CATEGORY_NAMES, cash: await cashBalances() });
+}));
+
+// ---------------------------------------------------------------- Ombor
+r.get('/stock', wrap(async (req, res) => {
+  res.json({
+    items: (await all('SELECT * FROM stock_items ORDER BY name')).map((x) => ({ ...x, qty: Number(x.qty), unit_price: Number(x.unit_price) })),
+    purchases: await all(`SELECT p.*, c.name AS created_by_name, d.name AS decided_by_name FROM purchase_requests p LEFT JOIN users c ON c.id = p.created_by
+      LEFT JOIN users d ON d.id = p.decided_by ORDER BY CASE p.status WHEN 'pending' THEN 0 ELSE 1 END, p.created_at DESC LIMIT 60`),
+    canApprove: hasPerm(req.user, 'purchases.approve'),
+  });
+}));
+const num = (v, d = 0) => (v === undefined || v === null || v === '' ? d : Math.round(Number(v)) || 0);
+r.post('/stock', wrap(async (req, res) => {
+  const b = req.body || {};
+  if (!b.name?.trim() || !b.unit?.trim()) return res.status(400).json({ error: 'Nomi va o‘lchov birligi majburiy' });
+  const { id } = await run(`INSERT INTO stock_items (name, unit, qty, min_qty, max_qty, unit_price, supplier) VALUES (?,?,?,?,?,?,?)`,
+    b.name.trim(), b.unit.trim(), Math.max(0, num(b.qty)), Math.max(0, num(b.min)), Math.max(1, num(b.max, 100)), Math.max(0, num(b.price)), b.supplier?.trim() || null);
+  emit('stock.created', { actor: req.user, entity: 'stock', entityId: id, details: b.name, scope: 'erp' });
+  res.status(201).json(await get('SELECT * FROM stock_items WHERE id = ?', id));
+}));
+
+// Tahrirlash yoki kirim/chiqim (delta): { delta: +40 | -12, reason }
+r.patch('/stock/:id', wrap(async (req, res) => {
+  const it = await get('SELECT * FROM stock_items WHERE id = ?', req.params.id);
+  if (!it) return res.status(404).json({ error: 'Material topilmadi' });
+  const b = req.body || {};
+  const delta = num(b.delta);
+  if (it.qty + delta < 0) return res.status(400).json({ error: `Omborda faqat ${it.qty} ${it.unit} bor` });
+  await run(`UPDATE stock_items SET name = ?, unit = ?, min_qty = ?, max_qty = ?, unit_price = ?, supplier = ?, qty = qty + ? WHERE id = ?`,
+    b.name?.trim() || it.name, b.unit?.trim() || it.unit, b.min !== undefined ? Math.max(0, num(b.min)) : it.min_qty, b.max !== undefined ? Math.max(1, num(b.max)) : it.max_qty,
+    b.price !== undefined ? Math.max(0, num(b.price)) : it.unit_price, b.supplier !== undefined ? (b.supplier?.trim() || null) : it.supplier, delta, it.id);
+  emit(delta ? 'stock.moved' : 'stock.updated', { actor: req.user, entity: 'stock', entityId: it.id, scope: 'erp',
+    details: delta ? `${it.name}: ${delta > 0 ? '+' : ''}${delta} ${it.unit}${b.reason ? ` — ${b.reason}` : ''}` : it.name });
+  res.json(await get('SELECT * FROM stock_items WHERE id = ?', it.id));
+}));
+
+// Xarid so'rovi (pul chiqimi — faqat rahbar tasdig'i bilan)
+r.post('/purchases', wrap(async (req, res) => {
+  const b = req.body || {};
+  const it = b.stockId ? await get('SELECT * FROM stock_items WHERE id = ?', b.stockId) : null;
+  const qty = Math.max(1, num(b.qty, 1));
+  const sum = Math.max(0, num(b.sum, it ? it.unit_price * qty : 0));
+  const title = it ? `${it.name} — ${qty} ${it.unit}` : String(b.title || '').trim();
+  if (!title) return res.status(400).json({ error: 'Nima xarid qilinishini yozing' });
+  if (!sum) return res.status(400).json({ error: 'Summani kiriting' });
+  const { id } = await run(`INSERT INTO purchase_requests (stock_item_id, title, text, supplier, qty, sum, created_by) VALUES (?,?,?,?,?,?,?)`,
+    it?.id ?? null, title, b.note?.trim() || `${req.user.name} so‘rovi`, b.supplier?.trim() || it?.supplier || null, qty, sum, req.user.id);
+  emit('purchase.requested', { actor: req.user, entity: 'purchase', entityId: id, details: `${title}: ${sum}`, scope: 'erp', message: `🛒 Xarid so‘rovi: ${title}` });
+  res.status(201).json({ id });
+}));
 
 // Excel (CSV) eksport
 r.get('/export/orders.csv', async (req, res) => {

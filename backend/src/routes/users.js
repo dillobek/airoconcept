@@ -86,6 +86,18 @@ async function sendCredentials(u, password, intro) {
 }
 
 // ---------- Telegram orqali kirish so'rovlari ----------
+// Faoliyat tarixi (audit): kim, qachon, nima qildi
+r.get('/audit', async (req, res) => {
+  const { q, user, entity, days } = req.query;
+  const where = ['created_at >= ?']; const p = [new Date(Date.now() - Math.min(365, Number(days) || 30) * 86_400_000).toISOString()];
+  if (user === 'agent') where.push(`action LIKE 'agent.%'`);
+  else if (user) { where.push('actor_id = ?'); p.push(Number(user)); }
+  if (entity) { where.push('entity = ?'); p.push(String(entity)); }
+  if (q?.trim()) { where.push('(details ILIKE ? OR action ILIKE ? OR actor_name ILIKE ?)'); const like = `%${q.trim()}%`; p.push(like, like, like); }
+  const rows = await all(`SELECT id, actor_id, actor_name, action, entity, entity_id, details, created_at FROM audit_log WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 300`, ...p);
+  res.json(rows);
+});
+
 r.get('/requests', async (req, res) => {
   const list = await all(`SELECT * FROM access_requests WHERE status = 'pending' ORDER BY id DESC`);
   const users = await all(`SELECT id, phone, name FROM users WHERE phone IS NOT NULL AND role != 'agent'`);

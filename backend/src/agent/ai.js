@@ -9,49 +9,138 @@ import { LEAD_STAGES, ORDER_STAGES, waitingDays, orderView, taskView, cashBalanc
 import { sendMessage, webAppKeyboard, escHtml } from '../telegram.js';
 
 // ---------------------------------------------------------------- LLM chaqiruvi
-async function llm({ system, messages, tools = [], maxTokens = 1200 }) {
-  const cfg = await getAiConfig();
-  if (!cfg.apiKey) throw Object.assign(new Error('AI kaliti kiritilmagan (AI agent → Sozlamalar)'), { status: 400 });
-  const signal = AbortSignal.timeout(60_000);
+// ---------------------------------------------------------------- LLM chaqiruvi (Claude / Codex / OpenAI-mos)
+const httpErr = (msg, status = 502, retriable = true) => Object.assign(new Error(msg), { status, retriable });
 
-  if (cfg.provider === 'anthropic') {
-    const res = await fetch(`${cfg.baseUrl}/v1/messages`, {
-      method: 'POST', signal,
-      headers: { 'content-type': 'application/json', 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({
-        model: cfg.model, max_tokens: maxTokens, system, messages,
-        ...(tools.length ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema })) } : {}),
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(`AI xatosi: ${data.error?.message || res.status}`), { status: 502 });
-    return {
-      text: (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(),
-      toolCalls: (data.content || []).filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, input: b.input || {} })),
-      assistantMessage: { role: 'assistant', content: data.content || [] },
-      toolResultsMessage: (results) => ({ role: 'user', content: results.map((r) => ({ type: 'tool_result', tool_use_id: r.id, content: r.content })) }),
-    };
+async function logUsage(row) {
+  try {
+    await run(`INSERT INTO ai_usage (provider, model, ok, input_tokens, output_tokens, ms, purpose, error) VALUES (?,?,?,?,?,?,?,?)`,
+      row.provider, row.model, row.ok ? 1 : 0, row.input || 0, row.output || 0, row.ms || null, row.purpose || null, row.error ? String(row.error).slice(0, 300) : null);
+  } catch { /* statistika — muhim emas */ }
+}
+
+async function postJson(url, headers, body) {
+  let res;
+  try {
+    res = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(90_000), headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  } catch (e) {
+    throw httpErr(`AI bilan aloqa yo‘q: ${e.name === 'TimeoutError' ? 'javob kutish vaqti tugadi' : e.message}`);
   }
-
-  // OpenAI-mos (Chat Completions)
-  const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
-    method: 'POST', signal,
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.apiKey}` },
-    body: JSON.stringify({
-      model: cfg.model, max_tokens: maxTokens,
-      messages: [{ role: 'system', content: system }, ...messages],
-      ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) } : {}),
-    }),
-  });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(`AI xatosi: ${data.error?.message || res.status}`), { status: 502 });
+  if (!res.ok) {
+    const msg = data.error?.message || data.message || `HTTP ${res.status}`;
+    // 401/403/400 — kalit yoki so'rov xatosi; 429/5xx — vaqtinchalik
+    throw httpErr(`AI xatosi (${res.status}): ${msg}`, 502, res.status === 429 || res.status >= 500 || res.status === 401 || res.status === 403);
+  }
+  return data;
+}
+
+/** Claude — Anthropic Messages API */
+async function callClaude(p, { system, messages, tools, maxTokens }) {
+  const data = await postJson(`${p.baseUrl}/v1/messages`, { 'x-api-key': p.apiKey, 'anthropic-version': '2023-06-01' }, {
+    model: p.model, max_tokens: maxTokens, system, messages,
+    ...(tools.length ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema })) } : {}),
+  });
+  return {
+    text: (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim(),
+    toolCalls: (data.content || []).filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, input: b.input || {} })),
+    assistantMessage: { role: 'assistant', content: data.content || [] },
+    toolResultsMessage: (results) => ({ role: 'user', content: results.map((r) => ({ type: 'tool_result', tool_use_id: r.id, content: r.content })) }),
+    usage: { input: data.usage?.input_tokens, output: data.usage?.output_tokens },
+  };
+}
+
+/** Codex — OpenAI Responses API (gpt-5.x / *-codex modellari faqat shu API'da ishlaydi) */
+async function callCodex(p, { system, messages, tools, maxTokens }) {
+  const last = messages[messages.length - 1];
+  const body = {
+    model: p.model,
+    instructions: system,
+    max_output_tokens: maxTokens + 3000, // fikrlash (reasoning) tokenlari uchun zaxira
+    reasoning: { effort: 'low' },
+    ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.schema })) } : {}),
+  };
+  if (last?._codexOutputs) {
+    // vosita natijalari: avvalgi javobga zanjir bilan ulanamiz
+    body.previous_response_id = last._prevId;
+    body.input = last._codexOutputs.map((o) => ({ type: 'function_call_output', call_id: o.id, output: o.content }));
+  } else {
+    body.input = messages.filter((m) => typeof m.content === 'string').map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
+  }
+  const data = await postJson(`${p.baseUrl}/responses`, { authorization: `Bearer ${p.apiKey}` }, body);
+  const out = data.output || [];
+  const text = out.filter((o) => o.type === 'message').flatMap((o) => o.content || []).filter((c) => c.type === 'output_text').map((c) => c.text).join('\n').trim();
+  const calls = out.filter((o) => o.type === 'function_call').map((o) => {
+    let input = {}; try { input = JSON.parse(o.arguments || '{}'); } catch { /* */ }
+    return { id: o.call_id, name: o.name, input };
+  });
+  return {
+    text, toolCalls: calls,
+    assistantMessage: { role: 'assistant', content: text, _responseId: data.id },
+    toolResultsMessage: (results) => ({ role: 'tool', _prevId: data.id, _codexOutputs: results }),
+    usage: { input: data.usage?.input_tokens, output: data.usage?.output_tokens },
+  };
+}
+
+/** Boshqa OpenAI-mos API (Chat Completions) */
+async function callChat(p, { system, messages, tools, maxTokens }) {
+  const data = await postJson(`${p.baseUrl}/chat/completions`, { authorization: `Bearer ${p.apiKey}` }, {
+    model: p.model, max_tokens: maxTokens,
+    messages: [{ role: 'system', content: system }, ...messages],
+    ...(tools.length ? { tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.schema } })) } : {}),
+  });
   const msg = data.choices?.[0]?.message || {};
   return {
     text: (msg.content || '').trim(),
     toolCalls: (msg.tool_calls || []).map((c) => { let input = {}; try { input = JSON.parse(c.function.arguments || '{}'); } catch { /* */ } return { id: c.id, name: c.function.name, input }; }),
     assistantMessage: { role: 'assistant', content: msg.content || '', ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}) },
     toolResultsMessage: (results) => results.map((r) => ({ role: 'tool', tool_call_id: r.id, content: r.content })),
+    usage: { input: data.usage?.prompt_tokens, output: data.usage?.completion_tokens },
   };
+}
+
+const CALLERS = { anthropic: callClaude, responses: callCodex, chat: callChat };
+
+/** Bitta provayderga so'rov (statistika bilan) */
+export async function callProvider(p, args, purpose = null) {
+  if (!p?.apiKey) throw httpErr(`${p?.label || 'AI'}: kalit kiritilmagan`, 400, false);
+  const t0 = Date.now();
+  try {
+    const r = await CALLERS[p.api](p, { tools: [], maxTokens: 1200, ...args });
+    void logUsage({ provider: p.id, model: p.model, ok: true, input: r.usage?.input, output: r.usage?.output, ms: Date.now() - t0, purpose });
+    return { ...r, provider: p.id, model: p.model };
+  } catch (e) {
+    void logUsage({ provider: p.id, model: p.model, ok: false, ms: Date.now() - t0, purpose, error: e.message });
+    throw e;
+  }
+}
+
+/**
+ * Asosiy provayder bilan so'rov; u ishlamasa — zaxira provayderga o'tiladi.
+ * session: bir suhbat (vositalar zanjiri) davomida bitta provayderda qolish uchun.
+ */
+async function llm({ system, messages, tools = [], maxTokens = 1200, session = null, purpose = null }) {
+  const cfg = await getAiConfig();
+  const order = session?.provider ? [session.provider] : [cfg.provider, cfg.fallback].filter(Boolean);
+  if (!cfg.providers[order[0]]?.apiKey) {
+    if (!cfg.fallback) throw httpErr('AI kaliti kiritilmagan (AI agent → Sozlamalar → Ulanishlar)', 400, false);
+    order.shift();
+  }
+  let lastErr;
+  for (const id of order) {
+    const p = cfg.providers[id];
+    if (!p?.apiKey) continue;
+    try {
+      const r = await callProvider(p, { system, messages, tools, maxTokens }, purpose);
+      if (session) session.provider = id;
+      return r;
+    } catch (e) {
+      lastErr = e;
+      if (!e.retriable || session?.provider) break;
+      console.warn(`[ai] ${p.label} ishlamadi, zaxiraga o‘tilmoqda: ${e.message}`);
+    }
+  }
+  throw lastErr || httpErr('AI ishlamadi');
 }
 
 // ---------------------------------------------------------------- Vositalar (tools)
@@ -257,8 +346,9 @@ export async function chat(user, text) {
   const proposals = [];
   const used = [];
   let reply = '';
+  const session = {};
   for (let step = 0; step < 6; step++) {
-    const r = await llm({ system: await systemPrompt(user), messages, tools });
+    const r = await llm({ system: await systemPrompt(user), messages, tools, session, purpose: 'chat' });
     if (!r.toolCalls.length) { reply = r.text; break; }
     messages.push(r.assistantMessage);
     const results = [];
@@ -279,7 +369,7 @@ export async function chat(user, text) {
   const props = proposals.length
     ? await all(`SELECT id, scope, kind, text, action_label, status FROM suggestions WHERE id IN (${proposals.map(() => '?').join(',')})`, ...proposals)
     : [];
-  return { reply, proposals: props, tools: [...new Set(used)] };
+  return { reply, proposals: props, tools: [...new Set(used)], provider: session.provider };
 }
 
 // ---------------------------------------------------------------- Javob qoralamasi
@@ -355,9 +445,15 @@ export function startReportScheduler() {
   }, 60_000);
 }
 
-export async function testConnection() {
-  const r = await llm({ system: 'Faqat "OK" deb javob ber.', messages: [{ role: 'user', content: 'ping' }], maxTokens: 10 });
-  return r.text || 'OK';
+/** Bitta provayderni tekshirish (saqlanmagan kalit bilan ham) */
+export async function testConnection(providerId = null, override = {}) {
+  const cfg = await getAiConfig();
+  const base = cfg.providers[providerId || cfg.provider];
+  if (!base) throw httpErr('Provayder noto‘g‘ri', 400, false);
+  const p = { ...base, ...Object.fromEntries(Object.entries(override).filter(([, v]) => v)) };
+  const t0 = Date.now();
+  const r = await callProvider(p, { system: 'Faqat "OK" deb javob ber.', messages: [{ role: 'user', content: 'ping' }], maxTokens: 16 }, 'test');
+  return { reply: (r.text || 'OK').slice(0, 40), model: p.model, ms: Date.now() - t0 };
 }
 
 export { ORDER_STAGES };

@@ -4,6 +4,7 @@ import { esc, icons, toast, act, tone } from '../ui.js';
 export const aiMeta = { label: 'AI agent', sub: ['Suhbat', 'Faoliyat', 'Sozlamalar'] };
 
 let tab = 'chat';
+const SUB = ['chat', 'activity', 'settings'];
 let state = null;
 let chatLog = [];
 let busy = false;
@@ -38,6 +39,8 @@ function rich(text) {
 export async function renderAi(root, ctx) {
   const [s, log] = await Promise.all([api.get('/ai'), api.get('/ai/chat')]);
   state = s;
+  const sub = sessionStorage.getItem('sub:ai');
+  if (sub !== null) { tab = SUB[Number(sub)] || 'chat'; sessionStorage.removeItem('sub:ai'); }
   chatLog = log.map((m) => ({ role: m.role, content: m.content, proposals: m.proposals, tools: m.tools }));
   if (tab === 'settings' && !state.canConfigure) tab = 'chat';
   draw(root, ctx);
@@ -53,7 +56,7 @@ function draw(root, ctx) {
     <div class="ai-hero-text">
       <h1>AI agent</h1>
       <p>${c.enabled
-        ? `Miyasi ulangan: <b>${esc(c.providers[c.provider]?.label || c.provider)}</b> · ${esc(c.model)}. Agent tizimni kuzatadi, savollaringizga javob beradi va harakat taklif qiladi.`
+        ? `Miyasi ulangan: <b>${esc(c.connections[c.provider]?.label || c.provider)}</b> · ${esc(c.model)}${c.fallback ? ` · zaxira: ${esc(c.connections[c.fallback]?.label || '')}` : ''}. Agent tizimni kuzatadi, savollaringizga javob beradi va harakat taklif qiladi.`
         : 'Hozir agent <b>qoidalar rejimida</b> ishlayapti (javobsiz lidlar, qarzlar, kechikishlar). AI miyasini ulash uchun Sozlamalar’da kalit kiriting.'}</p>
     </div>
     <span class="pill ${c.enabled ? 'p-ok' : 'p-today'}">${c.enabled ? 'AI ulangan' : 'Qoidalar rejimi'}</span>
@@ -210,82 +213,123 @@ function bindActivity(root, ctx) {
 }
 
 // ------------------------------------------------------------------ Sozlamalar
+const LOGOS = {
+  claude: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2.5l1.6 6.1 6.1-2.3-4.2 4.9 5.3 3.6-6.4.4.9 6.3L12 16.4 8.7 21.5l.9-6.3-6.4-.4 5.3-3.6-4.2-4.9 6.1 2.3z"/></svg>',
+  codex: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg>',
+  custom: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+};
+const fmtN = (n) => Number(n || 0).toLocaleString('ru-RU').replace(/ /g, ' ');
+const ago = (iso) => { if (!iso) return ''; const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 60 ? `${Math.max(1, m)} daq oldin` : m < 1440 ? `${Math.round(m / 60)} soat oldin` : `${Math.round(m / 1440)} kun oldin`; };
+
+function connCard(c, isPrimary, isFallback, u) {
+  const status = !c.hasKey ? ['off', 'Ulanmagan'] : u?.lastError && (!u.lastOkAt || u.lastError.created_at > u.lastOkAt) ? ['err', 'Xato'] : ['on', 'Ulangan'];
+  return `<div class="conn ${isPrimary ? 'primary' : ''} conn-${c.id}" data-conn="${c.id}">
+    <div class="conn-head">
+      <span class="conn-logo">${LOGOS[c.id] || ''}</span>
+      <div class="conn-title"><b>${esc(c.label)}</b><small>${esc(c.vendor)}${c.api === 'responses' ? ' · Responses API' : c.api === 'anthropic' ? ' · Messages API' : ' · Chat Completions'}</small></div>
+      <span class="conn-status ${status[0]}">${status[1]}</span>
+    </div>
+    <div class="conn-roles">
+      <label class="chip-radio"><input type="radio" name="primary" value="${c.id}" ${isPrimary ? 'checked' : ''}> Asosiy</label>
+      ${isFallback ? '<span class="pill p-today">Zaxira</span>' : ''}
+    </div>
+    <label class="field">API kalit ${c.hasKey ? `<span class="muted" style="font-weight:400"><code>${esc(c.keyMasked)}</code></span>` : ''}
+      <input name="key_${c.id}" type="password" placeholder="${c.hasKey ? 'Almashtirish uchun yangi kalit' : esc(c.keyHint)}" autocomplete="off" spellcheck="false"></label>
+    ${c.models.length ? `<label class="field">Model<select name="model_${c.id}">${c.models.map((m) => `<option value="${m.id}" ${m.id === c.model ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+      ${c.models.some((m) => m.id === c.model) ? '' : `<option value="${esc(c.model)}" selected>${esc(c.model)}</option>`}</select></label>`
+      : `<label class="field">Model<input name="model_${c.id}" value="${esc(c.model)}" placeholder="masalan, deepseek-chat"></label>`}
+    <details ${c.id === 'custom' ? 'open' : ''}><summary class="muted">API manzili</summary>
+      <label class="field" style="margin-top:8px"><input name="url_${c.id}" value="${esc(c.baseUrl)}"></label></details>
+    <div class="conn-foot">
+      <span class="muted">${u ? `Bugun ${u.today} so‘rov · 30 kun ${fmtN(u.calls)} · ${fmtN(u.input + u.output)} token${u.ms ? ` · ~${(u.ms / 1000).toFixed(1)} s` : ''}` : 'Hali ishlatilmagan'}</span>
+      <span class="conn-btns">
+        ${c.keyUrl ? `<a class="btn sm" href="${c.keyUrl}" target="_blank" rel="noopener">Kalit olish ↗</a>` : ''}
+        <button class="btn sm" type="button" data-test="${c.id}">Tekshirish</button>
+        ${c.hasKey ? `<button class="btn sm danger" type="button" data-rm="${c.id}" aria-label="${esc(c.label)} kalitini o‘chirish">✕</button>` : ''}
+      </span>
+    </div>
+    ${status[0] === 'err' ? `<p class="conn-err">⚠ ${esc(u.lastError.error)} · ${ago(u.lastError.created_at)}</p>` : ''}
+  </div>`;
+}
+
 function settingsView() {
   const c = state.config;
-  return `<form class="card ai-settings" id="ai-form" autocomplete="off">
-    <div class="card-head"><h2>AI miyasi</h2>
-      <label class="switch"><input type="checkbox" name="enabled" ${c.switchedOn ? 'checked' : ''} aria-label="AI yoqilgan"><span></span><em>${c.switchedOn ? 'Yoqilgan' : 'O‘chiq'}</em></label>
-    </div>
-    <div class="grid-2">
-      <label class="field">Provayder
-        <select name="provider">${Object.entries(c.providers).map(([k, p]) => `<option value="${k}" ${k === c.provider ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>
-      </label>
-      <label class="field">Model<input name="model" value="${esc(c.model)}" placeholder="${esc(c.providers[c.provider]?.model || '')}"></label>
-    </div>
-    <label class="field">API kalit ${c.hasKey ? `<span class="muted" style="font-weight:400">(hozirgi: <code>${esc(c.keyMasked)}</code>)</span>` : ''}
-      <span class="pw"><input name="apiKey" type="password" placeholder="${c.hasKey ? 'Almashtirish uchun yangi kalit' : 'sk-ant-… yoki sk-…'}" autocomplete="off" spellcheck="false"><button type="button" class="btn sm" id="test-btn">Tekshirish</button></span>
-    </label>
-    <details><summary class="muted" style="cursor:pointer;font-size:13px">Qo‘shimcha: API manzili</summary>
-      <label class="field" style="margin-top:10px">API manzili<input name="baseUrl" value="${esc(c.baseUrl)}"></label>
-    </details>
-    <label class="field">Biznes haqida yo‘riqnoma (agent shunga tayanadi)
-      <textarea name="instructions" rows="5" placeholder="Masalan: Biz Toshkentda buyurtmaga mebel ishlab chiqaramiz. O‘lchov bepul. Oshxona 3–4 haftada tayyor bo‘ladi. Mijozlarga “Siz” deb murojaat qilinadi.">${esc(c.instructions)}</textarea>
-    </label>
+  const conns = Object.values(c.connections);
+  return `<form class="ai-settings-wrap" id="ai-form" autocomplete="off">
+    <section class="card">
+      <div class="card-head"><div><h2>AI ulanishlari</h2><p class="muted" style="margin:4px 0 0;font-size:13px">Asosiy provayder ishlamasa (limit, uzilish, kalit xatosi), agent avtomatik zaxiraga o‘tadi.</p></div>
+        <label class="switch"><input type="checkbox" name="enabled" ${c.switchedOn ? 'checked' : ''} aria-label="AI yoqilgan"><span></span><em>${c.switchedOn ? 'Yoqilgan' : 'O‘chiq'}</em></label>
+      </div>
+      <div class="conns">${conns.filter((x) => x.id !== 'custom').map((x) => connCard(x, x.id === c.provider, x.id === c.fallback, c.usage[x.id])).join('')}</div>
+      <details class="conn-more" ${c.connections.custom.hasKey ? 'open' : ''}><summary>Boshqa OpenAI-mos API (DeepSeek, Groq, OpenRouter…)</summary>
+        <div class="conns one">${connCard(c.connections.custom, c.provider === 'custom', c.fallback === 'custom', c.usage.custom)}</div></details>
+      <label class="field" style="max-width:420px">Zaxira provayder
+        <select name="fallback"><option value="">— zaxirasiz —</option>${conns.map((x) => `<option value="${x.id}" ${x.id === c.fallback ? 'selected' : ''}>${esc(x.label)} (${esc(x.vendor)})</option>`).join('')}</select></label>
+    </section>
 
-    <h3 class="mini-h">Mustaqillik darajasi</h3>
-    <p class="muted" style="margin:-6px 0 0;font-size:13px">“Avtomatik” — agent o‘zi bajaradi va xabar beradi. Xarid va pul chiqimi hech qachon avtomatik emas.</p>
-    <div class="autonomy">
-      ${Object.entries(c.actions).map(([k, a]) => `<label class="auto-row"><span>${esc(a.label)}</span>
-        <select name="auto_${k}">${Object.entries(MODE).map(([v, l]) => `<option value="${v}" ${c.autonomy[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}
-    </div>
+    <section class="card">
+      <h2 class="sm">Biznes haqida yo‘riqnoma</h2>
+      <label class="field">Agent shunga tayanadi (har ikkala provayder uchun bir xil)
+        <textarea name="instructions" rows="5" placeholder="Masalan: Biz Andijonda buyurtmaga mebel ishlab chiqaramiz. O‘lchov bepul. Oshxona 3–4 haftada tayyor bo‘ladi. Mijozlarga “Siz” deb murojaat qilinadi.">${esc(c.instructions)}</textarea></label>
+    </section>
 
-    <div class="grid-2">
-      <label class="field">Kunlik hisobot vaqti (Telegram)<input name="reportTime" type="time" value="${esc(c.reportTime)}"></label>
-      <div class="field muted" style="justify-content:flex-end;font-weight:400;font-size:12px">Bo‘sh qoldirilsa, avtomatik yuborilmaydi. Hisobot Telegram ulangan rahbarlarga boradi.</div>
-    </div>
-    <div class="actions" style="justify-content:flex-start;flex-wrap:wrap">
-      <button class="btn primary" type="submit">Saqlash</button>
-      ${c.hasKey ? '<button class="btn danger" type="button" id="rm-key">Kalitni o‘chirish</button>' : ''}
-    </div>
+    <section class="card">
+      <h2 class="sm">Mustaqillik darajasi</h2>
+      <p class="muted" style="margin:-6px 0 0;font-size:13px">“Avtomatik” — agent o‘zi bajaradi va xabar beradi. Xarid va pul chiqimi hech qachon avtomatik emas.</p>
+      <div class="autonomy">
+        ${Object.entries(c.actions).map(([k, a]) => `<label class="auto-row"><span>${esc(a.label)}</span>
+          <select name="auto_${k}">${Object.entries(MODE).map(([v, l]) => `<option value="${v}" ${c.autonomy[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}
+      </div>
+      <div class="grid-2">
+        <label class="field">Kunlik hisobot vaqti (Telegram)<input name="reportTime" type="time" value="${esc(c.reportTime)}"></label>
+        <div class="field muted" style="justify-content:flex-end;font-weight:400;font-size:12px">Bo‘sh qoldirilsa, avtomatik yuborilmaydi. Hisobot Telegram ulangan rahbarlarga boradi.</div>
+      </div>
+    </section>
+    <div class="sticky-save"><button class="btn primary" type="submit">Saqlash</button></div>
   </form>`;
 }
 
 function bindSettings(root, ctx) {
   const form = root.querySelector('#ai-form');
   const c = state.config;
-  form.provider.onchange = () => {
-    const p = c.providers[form.provider.value];
-    if (Object.values(c.providers).some((x) => x.model === form.model.value) || !form.model.value) form.model.value = p.model;
-    if (Object.values(c.providers).some((x) => x.baseUrl === form.baseUrl.value) || !form.baseUrl.value) form.baseUrl.value = p.baseUrl;
-  };
   form.enabled.onchange = () => { form.querySelector('.switch em').textContent = form.enabled.checked ? 'Yoqilgan' : 'O‘chiq'; };
-  const collect = () => {
-    const body = {
-      enabled: form.enabled.checked, provider: form.provider.value, model: form.model.value.trim(), baseUrl: form.baseUrl.value.trim(),
-      instructions: form.instructions.value, reportTime: form.reportTime.value,
-      autonomy: Object.fromEntries(Object.keys(c.actions).map((k) => [k, form[`auto_${k}`].value])),
-    };
-    if (form.apiKey.value.trim()) body.apiKey = form.apiKey.value.trim();
-    return body;
+  const connBody = (id) => {
+    const o = { model: form[`model_${id}`].value.trim(), baseUrl: form[`url_${id}`].value.trim() };
+    const k = form[`key_${id}`].value.trim();
+    if (k) o.apiKey = k;
+    return o;
   };
+  const collect = () => ({
+    enabled: form.enabled.checked,
+    provider: form.querySelector('[name=primary]:checked')?.value || c.provider,
+    fallback: form.fallback.value,
+    connections: Object.fromEntries(Object.keys(c.connections).map((id) => [id, connBody(id)])),
+    instructions: form.instructions.value, reportTime: form.reportTime.value,
+    autonomy: Object.fromEntries(Object.keys(c.actions).map((k) => [k, form[`auto_${k}`].value])),
+  });
   form.onsubmit = (e) => {
     e.preventDefault();
     act(form.querySelector('[type=submit]'), async () => {
       const body = collect();
-      if (body.enabled && !body.apiKey && !c.hasKey) return toast('Avval API kalitni kiriting');
+      if (body.fallback === body.provider) body.fallback = '';
       await api.put('/ai/config', body);
       toast('Saqlandi'); ctx.refresh();
     });
   };
-  root.querySelector('#test-btn').onclick = (e) => act(e.currentTarget, async () => {
-    const body = collect();
-    await api.put('/ai/config', body); // avval saqlab, keyin tekshiramiz
-    const r = await api.post('/ai/test');
-    toast(`✅ Ulanish ishlayapti (${r.reply})`);
+  root.querySelectorAll('[data-test]').forEach((b) => (b.onclick = () => act(b, async () => {
+    const id = b.dataset.test;
+    const r = await api.post('/ai/test', { provider: id, ...connBody(id) });
+    toast(`✅ ${c.connections[id].label} ishlayapti — ${r.model}, ${(r.ms / 1000).toFixed(1)} s`);
+    if (form[`key_${id}`].value.trim()) await api.put('/ai/config', { connections: { [id]: connBody(id) } });
     ctx.refresh();
-  });
-  root.querySelector('#rm-key')?.addEventListener('click', (e) => {
-    if (!window.confirm('AI kalitini o‘chirasizmi? Agent qoidalar rejimiga qaytadi.')) return;
-    act(e.currentTarget, async () => { await api.put('/ai/config', { removeKey: true, enabled: false }); toast('Kalit o‘chirildi'); ctx.refresh(); });
-  });
+  })));
+  root.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => {
+    const id = b.dataset.rm;
+    if (!window.confirm(`${c.connections[id].label} kalitini o‘chirasizmi?`)) return;
+    act(b, async () => {
+      const body = { connections: { [id]: { removeKey: true } } };
+      if (id === c.provider && !c.fallback) body.enabled = false;
+      await api.put('/ai/config', body); toast('Kalit o‘chirildi'); ctx.refresh();
+    });
+  }));
 }

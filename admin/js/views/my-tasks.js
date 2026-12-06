@@ -6,8 +6,11 @@ export const myTasksMeta = { label: 'Mening vazifalarim', sub: ['Bugun', 'Hammas
 
 const DUE = { ok: 'p-ok', today: 'p-today', late: 'p-late' };
 
+let mtab = 'today';
 export async function renderMyTasks(root, ctx) {
-  const { tasks, qcChecks } = await api.get('/coord/my-tasks');
+  const sub = sessionStorage.getItem('sub:vazifalarim');
+  if (sub !== null) { mtab = sub === '1' ? 'all' : 'today'; sessionStorage.removeItem('sub:vazifalarim'); }
+  const { tasks, qcChecks } = await api.get(`/coord/my-tasks${mtab === 'all' ? '?all=1' : ''}`);
   const open = tasks.filter((t) => !t.done);
   const late = open.filter((t) => t.status === 'late').length;
 
@@ -15,12 +18,13 @@ export async function renderMyTasks(root, ctx) {
   ${ctx.topbar()}
   <div class="page-head">
     <div><h1>Mening vazifalarim</h1><p>${open.length ? `${open.length} ta ochiq vazifa${late ? `, ${late} tasi kechikkan` : ''}` : 'Hamma vazifalar bajarilgan'}</p></div>
+    <div class="seg" role="tablist">${[['today', 'Bugun'], ['all', 'Hammasi (30 kun)']].map(([k, l]) => `<button type="button" role="tab" class="${mtab === k ? 'on' : ''}" aria-selected="${mtab === k}" data-mtab="${k}">${l}</button>`).join('')}</div>
   </div>
 
   <div class="kpis">
     <div class="kpi"><span>Ochiq</span><strong>${open.length}</strong><small>Bajarilishi kerak</small></div>
     <div class="kpi"><span>Kechikkan</span><strong>${late}</strong><small class="${late ? 'text-red' : ''}">${late ? 'Iltimos, birinchi navbatda' : 'Kechikish yo‘q'}</small></div>
-    <div class="kpi"><span>Bugun bajarildi</span><strong>${tasks.length - open.length}</strong><small>Koordinator ko‘rib turibdi</small></div>
+    <div class="kpi"><span>${mtab === 'all' ? '30 kunda bajarildi' : 'Bugun bajarildi'}</span><strong>${tasks.length - open.length}</strong><small>Koordinator ko‘rib turibdi</small></div>
   </div>
 
   <section class="card" style="gap:6px">
@@ -32,6 +36,7 @@ export async function renderMyTasks(root, ctx) {
       </div>`).join('') || '<p class="muted" style="margin:0">Sizga hozircha vazifa berilmagan.</p>'}
   </section>`;
 
+  root.querySelectorAll('[data-mtab]').forEach((b) => (b.onclick = () => { mtab = b.dataset.mtab; ctx.refresh(); }));
   root.querySelectorAll('[data-task]').forEach((b) => (b.onclick = () => {
     const done = b.dataset.done !== '1';
     const t = tasks.find((x) => x.id === Number(b.dataset.task));

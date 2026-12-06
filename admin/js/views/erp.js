@@ -5,13 +5,20 @@ let ordFilter = 'prod';
 let drawer = null;
 let drawerOrder = null;
 
-export const erpMeta = { label: 'ERP', sub: ['Ishlab chiqarish', 'Avans kutilmoqda', 'Barcha buyurtmalar'] };
+export const erpMeta = { label: 'ERP', sub: ['Ishlab chiqarish', 'Avans kutilmoqda', 'Barcha buyurtmalar', 'Kassa harakatlari', 'Ombor va xaridlar'] };
+let erpView = 'main';
 
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 
 export async function renderErp(root, ctx) {
   const sub = sessionStorage.getItem('sub:erp');
-  if (sub !== null) { ordFilter = ['prod', 'advance', 'all'][Number(sub)] || 'prod'; sessionStorage.removeItem('sub:erp'); }
+  if (sub !== null) {
+    sessionStorage.removeItem('sub:erp');
+    const i = Number(sub);
+    if (i <= 2) { erpView = 'main'; ordFilter = ['prod', 'advance', 'all'][i]; } else erpView = i === 3 ? 'cash' : 'stock';
+  }
+  if (erpView === 'cash') return renderCash(root, ctx);
+  if (erpView === 'stock') return renderStock(root, ctx);
   const [d, tips] = await Promise.all([api.get('/erp/overview'), api.get('/agent/suggestions?scope=erp')]);
   const inProd = d.orders.filter((o) => o.stage !== 'closed' && o.advanceOk);
   const waitingAdv = d.orders.filter((o) => o.stage === 'accepted' && !o.advanceOk);
@@ -28,6 +35,7 @@ export async function renderErp(root, ctx) {
   <div class="page-head">
     <div><h1>Moliya va ombor</h1><p>${new Date().toLocaleDateString('ru-RU', { month: '2-digit', year: 'numeric' })} · hisob-kitob, buyurtmalar va material qoldig‘i</p></div>
     <div class="actions">
+      ${erpTabs()}
       <button class="btn" id="export">${icons.download} Excel’ga eksport</button>
       <button class="btn" id="expense">− Chiqim</button>
       <button class="btn primary" id="income">+ Kirim</button>
@@ -76,7 +84,7 @@ export async function renderErp(root, ctx) {
       </section>
 
       <section class="card">
-        <div class="card-head"><h2>So‘nggi kassa harakatlari</h2></div>
+        <div class="card-head"><h2>So‘nggi kassa harakatlari</h2><button class="card-link" type="button" data-ev="cash">Hammasi →</button></div>
         <div>${d.transactions.map((t) => `
           <div class="tx"><div>${esc(t.title)}<small>${fmtDate(t.date)} · ${t.method === 'naqd' ? 'Naqd' : 'Karta'} · ${esc(d.categories[t.category] || t.category)}${t.created_by_name ? ` · ${esc(t.created_by_name)}` : ''}</small></div>
           <b class="${t.amount > 0 ? 'text-green' : 'text-red'}">${t.amount > 0 ? '+' : '−'}${money(Math.abs(t.amount))}</b></div>`).join('') || '<p class="muted">Harakat yo‘q</p>'}
@@ -107,7 +115,7 @@ export async function renderErp(root, ctx) {
       </section>
 
       <section class="card">
-        <h2 class="sm">Ombor qoldig‘i</h2>
+        <div class="card-head"><h2 class="sm">Ombor qoldig‘i</h2><button class="card-link" type="button" data-ev="stock">Boshqarish →</button></div>
         ${d.stock.map((m) => {
           const pc = pct(m.qty, m.max_qty);
           const low = m.qty < m.min_qty;
@@ -141,7 +149,13 @@ function txModal(sign, d, ctx) {
   });
 }
 
+function erpTabs() {
+  return `<div class="seg sm" role="tablist">${[['main', 'Buyurtmalar'], ['cash', 'Kassa'], ['stock', 'Ombor']].map(([k, l]) => `<button type="button" role="tab" class="${erpView === k ? 'on' : ''}" aria-selected="${erpView === k}" data-ev="${k}">${l}</button>`).join('')}</div>`;
+}
+const bindEv = (root, ctx) => root.querySelectorAll('[data-ev]').forEach((b) => (b.onclick = () => { erpView = b.dataset.ev; ctx.refresh(); }));
+
 function bind(root, ctx, d) {
+  bindEv(root, ctx);
   root.querySelector('#income').onclick = () => txModal(1, d, ctx);
   root.querySelector('#expense').onclick = () => txModal(-1, d, ctx);
   root.querySelector('#export').onclick = (e) => act(e.currentTarget, async () => {
@@ -294,4 +308,127 @@ async function renderOrder(el, dr, id, ctx) {
     const n = await api.post(`/erp/orders/${o.id}/advance`, { note: df.note.value });
     await after(n.stage === 'closed' ? '✅ Buyurtma yopildi' : `Keyingi bosqich: ${n.stageName} — ${n.owner_name || 'mas’ul belgilanmagan'}`);
   }); };
+}
+
+
+// =====================================================================================
+// Kassa harakatlari
+// =====================================================================================
+const cf = { days: 30, type: 'all', method: '', q: '' };
+async function renderCash(root, ctx) {
+  const d = await api.get(`/erp/transactions?days=${cf.days}&type=${cf.type}${cf.method ? `&method=${cf.method}` : ''}${cf.q ? `&q=${encodeURIComponent(cf.q)}` : ''}`);
+  root.innerHTML = `
+  ${ctx.topbar(`<label class="search">${icons.search}<span class="sr-only">Qidiruv</span><input id="c-search" placeholder="Izoh bo‘yicha qidirish" value="${esc(cf.q)}"></label>`)}
+  <div class="page-head"><div><h1>Kassa harakatlari</h1><p>Kirim va chiqimlar — kim, qachon, qaysi kassadan</p></div>
+    <div class="actions">${erpTabs()}<button class="btn" id="expense">− Chiqim</button><button class="btn primary" id="income">+ Kirim</button></div></div>
+  <div class="kpis">
+    <div class="kpi dark"><span>Kassa qoldig‘i</span><strong>${money(d.cash.naqd + d.cash.karta)}</strong><small>Naqd ${mln(d.cash.naqd)} · Karta ${mln(d.cash.karta)}</small></div>
+    <div class="kpi"><span>Kirim (${cf.days} kun)</span><strong class="text-green">+${mln(d.income)}</strong><small>${d.rows.filter((x) => x.amount > 0).length} ta to‘lov</small></div>
+    <div class="kpi"><span>Chiqim (${cf.days} kun)</span><strong class="text-red">−${mln(d.expense)}</strong><small>${d.rows.filter((x) => x.amount < 0).length} ta xarajat</small></div>
+    <div class="kpi"><span>Natija</span><strong>${mln(d.income - d.expense)}</strong><small>kirim − chiqim</small></div>
+  </div>
+  <section class="card">
+    <div class="toolbar">
+      <div class="seg sm">${[['all', 'Hammasi'], ['in', 'Kirim'], ['out', 'Chiqim']].map(([k, l]) => `<button type="button" class="${cf.type === k ? 'on' : ''}" data-ct="${k}">${l}</button>`).join('')}</div>
+      <div class="seg sm">${[[7, '7 kun'], [30, '30 kun'], [90, '90 kun'], [365, 'Yil']].map(([k, l]) => `<button type="button" class="${cf.days === k ? 'on' : ''}" data-cd="${k}">${l}</button>`).join('')}</div>
+      <select id="c-method"><option value="">Naqd + karta</option><option value="naqd" ${cf.method === 'naqd' ? 'selected' : ''}>Faqat naqd</option><option value="karta" ${cf.method === 'karta' ? 'selected' : ''}>Faqat karta</option></select>
+    </div>
+    <div class="table-wrap"><table class="tbl">
+      <thead><tr><th>Sana</th><th>Izoh</th><th>Toifa</th><th>Kassa</th><th>Kim</th><th class="num">Summa</th></tr></thead>
+      <tbody>${d.rows.map((t) => `<tr><td class="nowrap">${fmtDT(t.date)}</td><td>${esc(t.title)}</td><td><span class="chip-sm">${esc(d.categories[t.category] || t.category)}</span></td>
+        <td>${t.method === 'naqd' ? 'Naqd' : 'Karta'}</td><td class="muted">${esc(t.created_by_name || '—')}</td>
+        <td class="num nowrap ${t.amount > 0 ? 'text-green' : 'text-red'}"><b>${t.amount > 0 ? '+' : '−'}${money(Math.abs(t.amount))}</b></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Harakat yo‘q</td></tr>'}</tbody>
+    </table></div>
+  </section>`;
+  bindEv(root, ctx);
+  const ref = { categories: d.categories };
+  root.querySelector('#income').onclick = () => txModal(1, ref, ctx);
+  root.querySelector('#expense').onclick = () => txModal(-1, ref, ctx);
+  root.querySelectorAll('[data-ct]').forEach((b) => (b.onclick = () => { cf.type = b.dataset.ct; ctx.refresh(); }));
+  root.querySelectorAll('[data-cd]').forEach((b) => (b.onclick = () => { cf.days = Number(b.dataset.cd); ctx.refresh(); }));
+  root.querySelector('#c-method').onchange = (e) => { cf.method = e.target.value; ctx.refresh(); };
+  let qt; const q = root.querySelector('#c-search');
+  q.oninput = () => { clearTimeout(qt); qt = setTimeout(async () => { cf.q = q.value.trim(); await ctx.refresh(); const n = root.querySelector('#c-search'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 400); };
+}
+
+// =====================================================================================
+// Ombor va xaridlar
+// =====================================================================================
+async function renderStock(root, ctx) {
+  const d = await api.get('/erp/stock');
+  const low = d.items.filter((m) => m.qty < m.min_qty);
+  const value = d.items.reduce((a, m) => a + m.qty * m.unit_price, 0);
+  const pend = d.purchases.filter((p) => p.status === 'pending');
+  root.innerHTML = `
+  ${ctx.topbar()}
+  <div class="page-head"><div><h1>Ombor va xaridlar</h1><p>Material qoldig‘i, kirim/chiqim va xarid so‘rovlari (pul chiqimi faqat rahbar tasdig‘i bilan)</p></div>
+    <div class="actions">${erpTabs()}<button class="btn" id="buy">🛒 Xarid so‘rovi</button><button class="btn primary" id="add-item">+ Material</button></div></div>
+  <div class="kpis">
+    <div class="kpi"><span>Materiallar</span><strong>${d.items.length}</strong><small>pozitsiya</small></div>
+    <div class="kpi"><span>Kam qolgan</span><strong class="${low.length ? 'text-red' : ''}">${low.length}</strong><small>${low.length ? low.slice(0, 2).map((m) => m.name).join(', ') : 'Hammasi me’yorda'}</small></div>
+    <div class="kpi"><span>Ombor qiymati</span><strong>${mln(value)}</strong><small>so‘m (narx bo‘yicha)</small></div>
+    <div class="kpi"><span>Xarid so‘rovlari</span><strong>${pend.length}</strong><small>${pend.length ? 'tasdiq kutmoqda' : 'kutayotgani yo‘q'}</small></div>
+  </div>
+  <div class="split">
+    <section class="card main">
+      <div class="table-wrap"><table class="tbl">
+        <thead><tr><th>Material</th><th>Qoldiq</th><th class="num">Min</th><th class="num">Narx</th><th>Ta’minotchi</th><th></th></tr></thead>
+        <tbody>${d.items.map((m) => {
+          const pc = pct(m.qty, m.max_qty); const isLow = m.qty < m.min_qty;
+          return `<tr><td><b>${esc(m.name)}</b></td>
+            <td style="min-width:160px"><div class="stock-q"><b class="${isLow ? 'text-red' : ''}">${money(m.qty)} ${esc(m.unit)}</b><div class="bar"><i style="width:${Math.min(100, pc)}%;background:${isLow ? 'var(--red)' : pc < 50 ? 'var(--orange)' : 'var(--brand)'}"></i></div></div></td>
+            <td class="num">${money(m.min_qty)}</td><td class="num">${m.unit_price ? money(m.unit_price) : '—'}</td><td class="muted">${esc(m.supplier || '—')}</td>
+            <td class="num nowrap"><button class="btn sm" data-mv="${m.id}" data-sign="1">+ Kirim</button> <button class="btn sm" data-mv="${m.id}" data-sign="-1">− Chiqim</button> <button class="icon-btn" data-edit-st="${m.id}" aria-label="Tahrirlash">✎</button></td></tr>`;
+        }).join('') || '<tr><td colspan="6" class="muted">Material yo‘q. «+ Material» bilan qo‘shing.</td></tr>'}</tbody>
+      </table></div>
+    </section>
+    <aside class="side"><section class="card"><h2 class="sm">Xarid so‘rovlari</h2>
+      ${d.purchases.map((p) => `<div class="purchase-row ${p.status}">
+        <div><b>${esc(p.title)}</b><small>${money(p.sum)} so‘m · ${esc(p.created_by_name || 'AI agent')} · ${fmtDT(p.created_at)}${p.supplier ? ` · ${esc(p.supplier)}` : ''}</small></div>
+        ${p.status === 'pending' ? (d.canApprove ? `<div class="row"><button class="btn primary sm" data-approve="${p.id}">Tasdiqlash</button><button class="btn sm" data-reject="${p.id}">Rad</button></div>` : '<span class="pill p-today">Kutmoqda</span>')
+          : `<span class="pill ${p.status === 'approved' ? 'p-ok' : 'p-late'}">${p.status === 'approved' ? 'Tasdiqlandi' : 'Rad etildi'}</span>`}
+      </div>`).join('') || '<p class="muted">So‘rov yo‘q</p>'}
+    </section></aside>
+  </div>`;
+  bindEv(root, ctx);
+  const itemFields = (m = {}) => [
+    { name: 'name', label: 'Nomi', required: true, value: m.name || '', placeholder: 'LDSP oq, 16 mm' },
+    { name: 'unit', label: 'O‘lchov birligi', required: true, value: m.unit || '', placeholder: 'list, m², dona', half: true },
+    { name: 'price', label: 'Birlik narxi (so‘m)', type: 'number', value: m.unit_price || '', half: true },
+    { name: 'min', label: 'Minimal qoldiq', type: 'number', value: m.min_qty ?? 10, half: true },
+    { name: 'max', label: 'To‘liq ombor (100%)', type: 'number', value: m.max_qty ?? 100, half: true },
+    { name: 'supplier', label: 'Ta’minotchi', value: m.supplier || '' },
+  ];
+  root.querySelector('#add-item').onclick = () => openModal({
+    title: 'Yangi material', fields: [...itemFields(), { name: 'qty', label: 'Hozirgi qoldiq', type: 'number', value: 0 }], submitText: 'Qo‘shish',
+    onSubmit: async (v) => { await api.post('/erp/stock', v); toast(`${v.name} omborga qo‘shildi`); ctx.refresh(); },
+  });
+  root.querySelectorAll('[data-edit-st]').forEach((b) => (b.onclick = () => {
+    const m = d.items.find((x) => x.id === Number(b.dataset.editSt));
+    openModal({ title: m.name, fields: itemFields(m), onSubmit: async (v) => { await api.patch(`/erp/stock/${m.id}`, v); toast('Saqlandi'); ctx.refresh(); } });
+  }));
+  root.querySelectorAll('[data-mv]').forEach((b) => (b.onclick = () => {
+    const m = d.items.find((x) => x.id === Number(b.dataset.mv)); const sign = Number(b.dataset.sign);
+    openModal({
+      title: `${m.name} — ${sign > 0 ? 'kirim' : 'chiqim'}`,
+      fields: [{ name: 'qty', label: `Miqdor (${m.unit})`, type: 'number', required: true }, { name: 'reason', label: sign > 0 ? 'Izoh (qayerdan)' : 'Izoh (qaysi buyurtmaga)', placeholder: sign > 0 ? 'Ta’minotchidan keldi' : '№128 Temur Q. — kesishga' }],
+      submitText: sign > 0 ? 'Kirim qilish' : 'Chiqim qilish',
+      onSubmit: async (v) => { await api.patch(`/erp/stock/${m.id}`, { delta: sign * Math.abs(Number(v.qty)), reason: v.reason }); toast(`${m.name}: ${sign > 0 ? '+' : '−'}${v.qty} ${m.unit}`); ctx.refresh(); },
+    });
+  }));
+  root.querySelector('#buy').onclick = () => openModal({
+    title: 'Xarid so‘rovi',
+    fields: [
+      { name: 'stockId', label: 'Material', type: 'select', options: [{ value: '', label: '— boshqa (pastda yozing) —' }].concat(d.items.map((m) => ({ value: m.id, label: `${m.name} (${m.qty} ${m.unit} qoldi)` }))) },
+      { name: 'title', label: 'Yoki nima xarid qilinadi', placeholder: 'Masalan, kley 5 kg' },
+      { name: 'qty', label: 'Miqdor', type: 'number', required: true, value: 1, half: true },
+      { name: 'sum', label: 'Summa (bo‘sh — narx×miqdor)', type: 'number', half: true },
+      { name: 'supplier', label: 'Ta’minotchi' },
+      { name: 'note', label: 'Izoh', type: 'textarea' },
+    ],
+    submitText: 'So‘rov yuborish',
+    onSubmit: async (v) => { await api.post('/erp/purchases', { ...v, stockId: v.stockId ? Number(v.stockId) : null }); toast('So‘rov rahbar tasdig‘iga yuborildi'); ctx.refresh(); },
+  });
+  root.querySelectorAll('[data-approve]').forEach((b) => (b.onclick = () => act(b, async () => { await api.post(`/erp/purchases/${b.dataset.approve}/approve`); toast('Tasdiqlandi: kassadan chiqim yozildi, ombor to‘ldirildi'); ctx.refresh(); })));
+  root.querySelectorAll('[data-reject]').forEach((b) => (b.onclick = () => act(b, async () => { await api.post(`/erp/purchases/${b.dataset.reject}/reject`); toast('Rad etildi'); ctx.refresh(); })));
 }

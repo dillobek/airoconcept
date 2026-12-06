@@ -32,6 +32,20 @@ authRouter.post('/telegram', async (req, res) => {
   res.json(r);
 });
 authRouter.get('/me', requireAuth, async (req, res) => res.json(publicUser(req.user)));
+// O'z parolini o'zgartirish (joriy parol bilan). Boshqa qurilmalardagi sessiyalar yopiladi.
+authRouter.post('/password', requireAuth, async (req, res) => {
+  const { current, next } = req.body || {};
+  const u = await get('SELECT * FROM users WHERE id = ?', req.user.id);
+  if (!u.password_hash) return res.status(400).json({ error: 'Sizda parol yo‘q — Telegram orqali kirasiz. Parolni rahbar beradi.' });
+  const bcrypt = (await import('bcryptjs')).default;
+  if (!(await bcrypt.compare(String(current || ''), u.password_hash))) return res.status(400).json({ error: 'Joriy parol noto‘g‘ri' });
+  if (String(next || '').length < 8) return res.status(400).json({ error: 'Yangi parol kamida 8 belgi bo‘lsin' });
+  await run('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?', await hashPassword(String(next)), u.id);
+  emit('auth.password_changed', { actor: req.user, entity: 'user', entityId: u.id, scope: 'none' });
+  const fresh = await get('SELECT * FROM users WHERE id = ?', u.id);
+  const jwt = (await import('jsonwebtoken')).default;
+  res.json({ ok: true, token: jwt.sign({ sub: fresh.id, v: fresh.token_version }, config.jwtSecret, { expiresIn: config.jwtExpires }) });
+});
 
 // ---------- AI agent ----------
 export const agentRouter = Router();

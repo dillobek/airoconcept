@@ -1,5 +1,5 @@
 import { api, token } from './api.js';
-import { esc, icons, toast } from './ui.js';
+import { esc, icons, toast, openModal } from './ui.js';
 import { renderCrm, crmMeta } from './views/crm.js';
 import { renderErp, erpMeta } from './views/erp.js';
 import { renderCoord, coordMeta } from './views/koordinator.js';
@@ -29,7 +29,6 @@ const ROUTES = {
   sozlamalar: { section: 'settings', render: renderSettings, meta: settingsMeta, icon: icons.gear },
 };
 
-const SUB_TABS = { yozishmalar: true, reklama: true, crm: true, erp: true };
 let me = null;
 let events = null;
 let rendering = false;
@@ -95,6 +94,7 @@ const I = {
   sun: svgI('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
   more: svgI('<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>', 22),
   logout: svgI('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>'),
+  key: svgI('<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>'),
 };
 
 let collapsed = store.get('airo-collapsed') === '1';
@@ -223,13 +223,10 @@ function renderNav(key) {
     location.hash = `#/${k}`;
   }));
   document.querySelectorAll('.snav-sub [data-sub]').forEach((b) => (b.onclick = () => {
-    if (SUB_TABS[b.dataset.route]) { // ichki tablari bor bo'limlar: Yozishmalar, Reklama
-      sessionStorage.setItem(`sub:${b.dataset.route}`, b.dataset.idx);
-      if (location.hash === `#/${b.dataset.route}`) renderRoute(); else location.hash = `#/${b.dataset.route}`;
-      return;
-    }
-    if (b.dataset.first === '1') { location.hash = `#/${b.dataset.route}`; return; }
-    toast(`«${b.dataset.sub}» bo‘limi keyingi bosqichda qo‘shiladi`);
+    // har bir bo'lim o'z ichki tabini sessionStorage'dagi "sub:<bo'lim>" dan o'qiydi
+    sessionStorage.setItem(`sub:${b.dataset.route}`, b.dataset.idx);
+    tg?.HapticFeedback?.selectionChanged?.();
+    if (location.hash === `#/${b.dataset.route}`) renderRoute(); else location.hash = `#/${b.dataset.route}`;
   }));
   document.getElementById('more-btn')?.addEventListener('click', (e) => { e.stopPropagation(); openSheet(rest, key); });
 }
@@ -257,12 +254,31 @@ function togglePopup(kind) {
   } else {
     html = `<div class="dd-me"><span class="avatar">${esc(me.initials || '?')}</span><div><b>${esc(me.name)}</b><small>${esc(me.title || me.roleName || '')}${me.login ? ` · ${esc(me.login)}` : ''}</small></div></div>
       <button class="dd-item" id="dd-theme">${currentTheme() === 'dark' ? I.sun : I.moon}<span>${currentTheme() === 'dark' ? 'Kunduzgi rejim' : 'Tungi rejim'}</span></button>
+      ${me.login || me.email ? `<button class="dd-item" id="dd-pass">${I.key}<span>Parolni o‘zgartirish</span></button>` : ''}
       <button class="dd-item danger" data-logout>${I.logout}<span>Chiqish</span></button>`;
   }
   document.querySelector('.appbar').insertAdjacentHTML('beforeend', `<div class="dropdown" data-kind="${kind}" role="menu">${html}</div>`);
   const dd = document.querySelector('.dropdown');
   dd.querySelectorAll('[data-go-dd]').forEach((b) => (b.onclick = () => { closePopups(); location.hash = `#/${b.dataset.goDd}`; }));
   dd.querySelector('#dd-theme')?.addEventListener('click', () => { toggleTheme(); closePopups(); });
+  dd.querySelector('#dd-pass')?.addEventListener('click', () => {
+    closePopups();
+    openModal({
+      title: 'Parolni o‘zgartirish',
+      fields: [
+        { name: 'current', label: 'Joriy parol', type: 'password', required: true },
+        { name: 'next', label: 'Yangi parol (kamida 8 belgi)', type: 'password', required: true },
+        { name: 'again', label: 'Yangi parolni takrorlang', type: 'password', required: true },
+      ],
+      submitText: 'O‘zgartirish',
+      onSubmit: async (v) => {
+        if (v.next !== v.again) throw new Error('Yangi parollar mos emas');
+        const r = await api.post('/auth/password', { current: v.current, next: v.next });
+        token.set(r.token);
+        toast('Parol o‘zgartirildi. Boshqa qurilmalardagi sessiyalar yopildi');
+      },
+    });
+  });
 }
 
 function openSheet(rest, key) {

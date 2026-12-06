@@ -11,12 +11,32 @@ r.use(requirePerm('ai'));
 
 const mask = (k) => (k ? `${k.slice(0, 7)}••••••${k.slice(-4)}` : null);
 
+async function usageStats() {
+  const day = new Date(); day.setHours(0, 0, 0, 0);
+  const d30 = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  const rows = await all(`SELECT provider,
+      COUNT(*) FILTER (WHERE created_at >= ?) AS today,
+      COUNT(*) AS calls, SUM(ok) AS ok, SUM(input_tokens) AS input, SUM(output_tokens) AS output, ROUND(AVG(ms) FILTER (WHERE ok = 1)) AS ms,
+      MAX(created_at) FILTER (WHERE ok = 0) AS last_error_at
+    FROM ai_usage WHERE created_at >= ? GROUP BY provider`, day.toISOString(), d30);
+  const lastErr = await all(`SELECT DISTINCT ON (provider) provider, error, created_at FROM ai_usage WHERE ok = 0 AND created_at >= ? ORDER BY provider, id DESC`, d30);
+  const lastOk = await all(`SELECT DISTINCT ON (provider) provider, created_at FROM ai_usage WHERE ok = 1 ORDER BY provider, id DESC`);
+  return Object.fromEntries(rows.map((r) => [r.provider, {
+    today: Number(r.today), calls: Number(r.calls), ok: Number(r.ok), input: Number(r.input || 0), output: Number(r.output || 0), ms: r.ms ? Number(r.ms) : null,
+    lastError: lastErr.find((x) => x.provider === r.provider) || null, lastOkAt: lastOk.find((x) => x.provider === r.provider)?.created_at || null,
+  }]));
+}
+
 async function configView() {
   const c = await getAiConfig();
   return {
-    enabled: c.enabled, switchedOn: c.switchedOn, provider: c.provider, model: c.model, baseUrl: c.baseUrl,
-    keyMasked: mask(c.apiKey), hasKey: !!c.apiKey, instructions: c.instructions, autonomy: c.autonomy, reportTime: c.reportTime,
-    actions: ACTIONS, providers: PROVIDERS,
+    enabled: c.enabled, switchedOn: c.switchedOn, provider: c.provider, fallback: c.fallbackChoice, model: c.model,
+    hasKey: !!c.apiKey, instructions: c.instructions, autonomy: c.autonomy, reportTime: c.reportTime,
+    connections: Object.fromEntries(Object.entries(c.providers).map(([id, p]) => [id, {
+      ...PROVIDERS[id], id, model: p.model, baseUrl: p.baseUrl, hasKey: !!p.apiKey, keyMasked: mask(p.apiKey),
+    }])),
+    usage: await usageStats(),
+    actions: ACTIONS,
   };
 }
 
@@ -68,19 +88,26 @@ r.delete('/chat', async (req, res) => {
 r.put('/config', requirePerm('settings'), async (req, res) => {
   const b = req.body || {};
   const update = {};
-  for (const k of ['provider', 'model', 'baseUrl', 'instructions', 'enabled', 'reportTime', 'autonomy']) if (b[k] !== undefined) update[k] = b[k];
-  if (b.apiKey) update.apiKey = String(b.apiKey).trim();
-  if (b.removeKey) update.apiKey = '';
-  if (update.baseUrl && !/^https?:\/\/\S+$/i.test(update.baseUrl)) return res.status(400).json({ error: 'API manzili noto‘g‘ri' });
-  await saveAiConfig(update);
-  emit('ai.config', { actor: req.user, entity: 'settings', details: Object.keys(update).filter((k) => k !== 'apiKey').concat(update.apiKey !== undefined ? ['apiKey'] : []).join(','), scope: 'none' });
+  for (const k of ['provider', 'fallback', 'instructions', 'enabled', 'reportTime', 'autonomy', 'connections']) if (b[k] !== undefined) update[k] = b[k];
+  for (const c of Object.values(update.connections || {})) {
+    if (c?.baseUrl && !/^https?:\/\/\S+$/i.test(c.baseUrl)) return res.status(400).json({ error: 'API manzili noto‘g‘ri' });
+  }
+  const cfg = await saveAiConfig(update);
+  if (cfg.switchedOn && !cfg.providers[cfg.provider].apiKey && !cfg.fallback) {
+    await saveAiConfig({ enabled: false });
+    return res.status(400).json({ error: `Asosiy provayder (${PROVIDERS[cfg.provider].label}) uchun kalit kiritilmagan` });
+  }
+  const changedKeys = Object.entries(update.connections || {}).filter(([, c]) => c?.apiKey || c?.removeKey).map(([id]) => `${id}.key`);
+  emit('ai.config', { actor: req.user, entity: 'settings', details: Object.keys(update).filter((k) => k !== 'connections').concat(changedKeys).join(','), scope: 'none' });
   res.json(await configView());
 });
 
+// Provayderni tekshirish: { provider, apiKey?, model?, baseUrl? } — kalit saqlanmasdan oldin ham sinash mumkin
 r.post('/test', requirePerm('settings'), async (req, res) => {
+  const b = req.body || {};
   try {
-    const reply = await testConnection();
-    res.json({ ok: true, reply });
+    const r2 = await testConnection(b.provider || null, { apiKey: b.apiKey?.trim(), model: b.model?.trim(), baseUrl: b.baseUrl?.trim() });
+    res.json({ ok: true, ...r2 });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }

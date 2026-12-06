@@ -1,162 +1,185 @@
-// CRM: sotuv voronkasi — "Lid dan 70% avansgacha" jarayoni (9 bosqich, 4 faza).
-// Qoida: har bir faol kartada mas'ul + keyingi harakat + aniq muddat.
+// CRM — sotuv voronkasi (amoCRM / Bitrix24 uslubida): rangli bosqichlar, kanban va ro'yxat,
+// tezkor lid, to'liq lid kartasi (bosqich strelkalari, maydonlar, lenta va kompozer).
+// Jarayon qoidasi: har bir faol kartada mas'ul + keyingi harakat + aniq muddat.
 import { api } from '../api.js';
 import { esc, mln, money, pct, icons, tone, toast, openModal, act, openDrawer, toLocalInput, toDateInput, fromLocalInput, fmtDT } from '../ui.js';
 
+export const crmMeta = { label: 'CRM', sub: ['Voronka', 'Ro‘yxat', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'] };
+
 const TEMP = { hot: ['Issiq', 't-hot'], warm: ['Iliq', 't-warm'], cold: ['Sovuq', 't-cold'] };
-const SLA_CLS = { late: 'sla-late', warn: 'sla-warn', ok: '' };
-let query = '';
-let filter = { mine: false, late: false };
-let mStage = null; // telefonda tanlangan bosqich
+export const STAGE_COLORS = {
+  new: '#3B82F6', contacted: '#8B5CF6', measure: '#F59E0B', measured: '#F97316', design: '#EC4899',
+  offer: '#06B6D4', negotiation: '#6366F1', contract: '#10B981', won: '#12968A', lost: '#94A3B8',
+};
+const SRC_ICON = { Instagram: '📸', Facebook: 'ⓕ', Telegram: '✈︎', Sayt: '🌐', Tavsiya: '🤝', 'Qo‘ng‘iroq': '📞' };
 const isMobile = () => document.documentElement.classList.contains('m');
+const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+
+let view = 'board'; // board | list
+let query = '';
+const flt = { mine: false, late: false, manager: '', source: '' };
+let sort = { key: 'next_action_at', dir: 1 };
+let mStage = null;
 let data = null;
 let tips = [];
 let me = null;
-let drawer = null;
-let drawerLead = null;
-
-export const crmMeta = { label: 'CRM', sub: ['Voronka', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'] };
+let card = null; // ochiq lid kartasi { id, rerender }
+let lastCtx = null;
 
 export async function renderCrm(root, ctx) {
   me = ctx.me;
+  lastCtx = ctx;
   const sub = sessionStorage.getItem('sub:crm');
   if (sub !== null) {
     sessionStorage.removeItem('sub:crm');
-    [data, tips] = await Promise.all([api.get('/crm/board'), api.get('/agent/suggestions?scope=crm')]);
-    draw(root, ctx);
-    if (sub === '1') openGuide();
-    if (sub === '2') openLost();
-    return;
+    if (sub === '0') view = 'board';
+    if (sub === '1') view = 'list';
   }
   [data, tips] = await Promise.all([api.get('/crm/board'), api.get('/agent/suggestions?scope=crm')]);
   draw(root, ctx);
-  // ochiq lid kartasi bo'lsa — yangi ma'lumot bilan qayta chiziladi
-  if (drawer?.isOpen() && drawerLead) drawer.rerender();
+  if (sub === '2') openGuide();
+  if (sub === '3') openLost();
+  if (card && document.getElementById('leadcard')?.open) card.rerender();
 }
 
 const stageOf = (id) => data.stages.find((s) => s.id === id) || { id, name: id === 'lost' ? 'Yo‘qotilgan' : id };
-const nextStage = (id) => data.stages[data.stages.findIndex((s) => s.id === id) + 1];
+const stageIdx = (id) => data.stages.findIndex((s) => s.id === id);
+const nextStage = (id) => data.stages[stageIdx(id) + 1];
 
 function visibleLeads() {
   const q = query.trim().toLowerCase();
   return data.leads.filter((l) => (!q || [l.name, l.phone, l.item, l.source, l.region, l.manager_name].join(' ').toLowerCase().includes(q))
-    && (!filter.mine || l.manager_id === me.id)
-    && (!filter.late || l.sla.state === 'late'));
+    && (!flt.mine || l.manager_id === me.id)
+    && (!flt.late || l.sla.state === 'late')
+    && (!flt.manager || String(l.manager_id) === flt.manager)
+    && (!flt.source || l.source === flt.source));
 }
 
+// =====================================================================================
+// Sahifa
+// =====================================================================================
 function draw(root, ctx) {
-  const { stages, kpis } = data;
+  const { kpis } = data;
   const leads = visibleLeads();
-  const diff = kpis.newDiff;
+  const activeSum = leads.filter((l) => l.stage !== 'won').reduce((a, l) => a + l.sum, 0);
+  const managers = data.staff.filter((u) => ['sales', 'head', 'project'].includes(u.position) || data.leads.some((l) => l.manager_id === u.id));
+  const filtersOn = flt.mine || flt.late || flt.manager || flt.source;
 
   root.innerHTML = `
-  ${ctx.topbar(`<label class="search">${icons.search}<span class="sr-only">Qidiruv</span><input id="crm-search" placeholder="Mijoz, telefon, hudud yoki mahsulot" value="${esc(query)}"></label>`)}
+  ${ctx.topbar(`<label class="search">${icons.search}<span class="sr-only">Qidiruv</span><input id="crm-search" placeholder="Mijoz, telefon, hudud, mahsulot…" value="${esc(query)}"></label>`)}
 
-  <div class="page-head">
-    <div><h1>Sotuv voronkasi</h1><p>Lid dan 70% avansgacha · har bir kartada mas’ul, keyingi harakat va muddat</p></div>
-    <div class="actions">
+  <div class="crm-head">
+    <div class="crm-title">
+      <h1>Sotuv voronkasi</h1>
+      <span class="crm-sub">${leads.filter((l) => l.stage !== 'won').length} ta faol lid · <b>${mln(activeSum)}</b> so‘m voronkada</span>
+    </div>
+    <div class="crm-actions">
+      <div class="seg" role="tablist" aria-label="Ko‘rinish">
+        <button type="button" role="tab" class="${view === 'board' ? 'on' : ''}" aria-selected="${view === 'board'}" data-view="board">▦ Kanban</button>
+        <button type="button" role="tab" class="${view === 'list' ? 'on' : ''}" aria-selected="${view === 'list'}" data-view="list">☰ Ro‘yxat</button>
+      </div>
       <button class="btn" id="crm-guide" type="button">📘 Jarayon</button>
       <button class="btn primary" id="add-lead" type="button">+ Yangi lid</button>
     </div>
   </div>
 
-  <div class="kpis">
-    <div class="kpi"><span>Yangi lidlar (bugun)</span><strong>${kpis.newToday}</strong><small>${diff === 0 ? 'Kechagi bilan teng' : `${diff > 0 ? '+' : ''}${diff} kechagiga nisbatan`}</small></div>
-    <div class="kpi"><span>Lid → sotuv (90 kun)</span><strong>${String(kpis.conversion).replace('.', ',')}%</strong><small>70% avans tushganlar ulushi</small></div>
-    <div class="kpi"><span>Oy savdosi (kirim)</span><strong>${mln(kpis.monthSales)}</strong><small>Rejaning ${pct(kpis.monthSales, kpis.monthPlan)}% · reja ${mln(kpis.monthPlan)}</small></div>
-    <button type="button" class="kpi kpi-btn ${filter.late ? 'on' : ''}" id="kpi-late"><span>Muddati o‘tgan</span><strong class="${kpis.late ? 'text-red' : ''}">${kpis.late}</strong><small>${kpis.noNext ? `${kpis.noNext} tasida keyingi harakat yo‘q` : 'Bosib saralash'}</small></button>
+  <div class="crm-stats">
+    <div><span>Bugun yangi</span><b>${kpis.newToday}</b><small class="${kpis.newDiff > 0 ? 'up' : kpis.newDiff < 0 ? 'down' : ''}">${kpis.newDiff === 0 ? 'kechagidek' : `${kpis.newDiff > 0 ? '▲' : '▼'} ${Math.abs(kpis.newDiff)}`}</small></div>
+    <div><span>Lid → sotuv (90 kun)</span><b>${String(kpis.conversion).replace('.', ',')}%</b><small>70% avans</small></div>
+    <div><span>Oy savdosi</span><b>${mln(kpis.monthSales)}</b><small>rejaning ${pct(kpis.monthSales, kpis.monthPlan)}%</small><i class="mini-bar"><i style="width:${Math.min(100, pct(kpis.monthSales, kpis.monthPlan))}%"></i></i></div>
+    <button type="button" class="${flt.late ? 'on' : ''}" id="kpi-late"><span>Muddati o‘tgan</span><b class="${kpis.late ? 'text-red' : ''}">${kpis.late}</b><small>${kpis.noNext ? `${kpis.noNext} tasida harakat yo‘q` : 'saralash uchun bosing'}</small></button>
+    ${tips.length ? `<button type="button" class="ai-strip" id="ai-tips"><span class="ai-icon">${icons.spark}</span><span>AI agent</span><b>${tips.length}</b><small>${esc(tips[0].kind.toLowerCase())}…</small></button>` : ''}
   </div>
 
   <div class="crm-filters">
-    <button type="button" class="ib-chip ${filter.mine ? 'on' : ''}" data-f="mine">Faqat meniki</button>
-    <button type="button" class="ib-chip ${filter.late ? 'on' : ''}" data-f="late">Muddati o‘tganlar</button>
-    <span class="muted crm-count">${leads.length} ta faol lid</span>
+    <button type="button" class="fchip ${flt.mine ? 'on' : ''}" data-f="mine">👤 Meniki</button>
+    <button type="button" class="fchip ${flt.late ? 'on' : ''}" data-f="late">⏱ Muddati o‘tgan</button>
+    <select class="fsel" id="f-manager" aria-label="Mas’ul"><option value="">Barcha menejerlar</option>${managers.map((u) => `<option value="${u.id}" ${String(u.id) === flt.manager ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>
+    <select class="fsel" id="f-source" aria-label="Manba"><option value="">Barcha manbalar</option>${data.sources.map((s) => `<option ${s === flt.source ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+    ${filtersOn ? '<button type="button" class="fchip clear" id="f-clear">✕ Tozalash</button>' : ''}
   </div>
 
-  <div class="split crm-split">
-    ${isMobile() ? mobileBoard(stages, leads) : `<div class="main board-wrap">
-      <div class="board board-9">
-        ${stages.map((st, i) => {
-          const items = leads.filter((l) => l.stage === st.id);
-          const total = items.reduce((a, l) => a + l.sum, 0);
-          const phaseStart = i === 0 || stages[i - 1].phase !== st.phase;
-          return `<section class="col ${st.id === 'won' ? 'col-won' : ''}" data-stage="${st.id}" aria-label="${esc(st.name)}">
-            <div class="col-phase ${phaseStart ? '' : 'cont'}">${phaseStart ? `${st.phase} · ${esc(data.phases[st.phase])}` : '&nbsp;'}</div>
-            <div class="col-head" title="${esc(st.goal)}">${esc(st.name)}<span>${items.length}</span></div>
-            <div class="col-meta">${st.steps}-qadam · ${esc(st.slaText)}</div>
-            ${total ? `<div class="col-sum">${mln(total)} so‘m</div>` : ''}
-            ${items.map((l) => leadCard(l)).join('') || `<div class="empty">${st.id === 'won' ? '70% avans tushgach bu yerga o‘zi tushadi' : 'Lidni shu yerga sudrab olib keling'}</div>`}
-          </section>`;
-        }).join('')}
-      </div>
-    </div>`}
-
-    <aside class="side" aria-label="AI agent">
-      <div class="card">
-        <div style="display:flex;align-items:center;gap:10px">
-          <span class="ai-icon" style="color:var(--primary)">${icons.spark}</span>
-          <h2 class="sm">AI agent tavsiyalari</h2>
-        </div>
-        <div class="tips">
-        ${tips.map((t) => `
-          <div class="tip">
-            <span class="eyebrow" style="color:${tone(t.tone)}">${esc(t.kind)}</span>
-            <p>${esc(t.text)}</p>
-            <div class="row">
-              <button class="btn primary sm" data-tip="${t.id}">${esc(t.action_label)}</button>
-              <button class="btn sm" data-later="${t.id}">Keyinroq</button>
-            </div>
-          </div>`).join('') || '<p class="muted" style="margin:0;font-size:13px">Hozircha tavsiya yo‘q. Agent 10 daqiqalik qoida, muddatlar va follow-up’larni kuzatmoqda.</p>'}
-        </div>
-      </div>
-    </aside>
-  </div>`;
+  ${view === 'list' ? listView(leads) : isMobile() ? mobileBoard(leads) : boardView(leads)}`;
 
   bind(root, ctx);
 }
 
-/** Telefon: bosqich yorliqlari + tanlangan bosqich kartochkalari (to'liq kenglikda) */
-function mobileBoard(stages, leads) {
-  if (!mStage || !stages.some((s) => s.id === mStage)) mStage = (stages.find((s) => leads.some((l) => l.stage === s.id)) || stages[0]).id;
+function boardView(leads) {
+  return `<div class="kb-wrap"><div class="kb">${data.stages.map((st, i) => {
+    const items = leads.filter((l) => l.stage === st.id);
+    const total = items.reduce((a, l) => a + l.sum, 0);
+    const late = items.filter((l) => l.sla.state === 'late').length;
+    const col = STAGE_COLORS[st.id];
+    return `<section class="kb-col" data-stage="${st.id}" style="--sc:${col}" aria-label="${esc(st.name)}">
+      <header class="kb-head" title="${esc(st.steps)}-qadam · ${esc(st.goal)} · ${esc(st.slaText)}">
+        <div class="kb-ribbon"><span>${esc(st.name)}</span></div>
+        <div class="kb-meta"><b>${items.length}</b> ta${total ? ` · ${mln(total)}` : ''}${late ? ` · <em>${late} kech</em>` : ''}</div>
+      </header>
+      ${st.id === 'new' ? `<form class="kb-quick" id="quick-lead" autocomplete="off">
+        <input name="name" placeholder="+ Tezkor lid: ism" aria-label="Mijoz ismi" required>
+        <div class="kb-quick-more"><input name="phone" placeholder="Telefon" aria-label="Telefon"><input name="item" placeholder="Mebel turi" aria-label="Mebel" required>
+        <button class="btn primary sm" type="submit">Qo‘shish</button></div></form>` : ''}
+      <div class="kb-list">${items.map((l) => leadCard(l)).join('') || `<div class="kb-empty">${st.id === 'won' ? '70% avans tushgach o‘zi tushadi' : i === 0 ? 'Yangi lid yo‘q' : 'Bu yerga sudrang'}</div>`}</div>
+    </section>`;
+  }).join('')}</div></div>`;
+}
+
+function mobileBoard(leads) {
+  if (!mStage || !data.stages.some((s) => s.id === mStage)) mStage = (data.stages.find((s) => leads.some((l) => l.stage === s.id)) || data.stages[0]).id;
   const items = leads.filter((l) => l.stage === mStage);
-  const total = items.reduce((a, l) => a + l.sum, 0);
   const st = stageOf(mStage);
-  return `<div class="main m-board">
+  return `<div class="m-board">
     <div class="stage-tabs" role="tablist" aria-label="Voronka bosqichlari">
-      ${stages.map((s) => {
+      ${data.stages.map((s) => {
         const n = leads.filter((l) => l.stage === s.id).length;
         const late = leads.some((l) => l.stage === s.id && l.sla.state === 'late');
-        return `<button type="button" role="tab" class="stab ${s.id === mStage ? 'on' : ''}" aria-selected="${s.id === mStage}" data-mstage="${s.id}"><span>${esc(s.name)}</span><b class="${late ? 'late' : ''}">${n}</b></button>`;
+        return `<button type="button" role="tab" class="stab ${s.id === mStage ? 'on' : ''}" style="--sc:${STAGE_COLORS[s.id]}" aria-selected="${s.id === mStage}" data-mstage="${s.id}"><span>${esc(s.name)}</span><b class="${late ? 'late' : ''}">${n}</b></button>`;
       }).join('')}
     </div>
-    <div class="m-stage-info"><b>${st.steps}-qadam · ${esc(st.slaText)}</b> — ${esc(st.goal || '')}${total ? ` · ${mln(total)} so‘m` : ''}</div>
-    <div class="m-list">
-      ${items.map((l) => leadCard(l, nextStage(l.stage))).join('') || '<div class="empty">Bu bosqichda lid yo‘q</div>'}
-    </div>
+    <div class="m-stage-info" style="--sc:${STAGE_COLORS[mStage]}"><b>${esc(st.name)}</b> · ${st.steps}-qadam · ${esc(st.slaText)}${items.length ? ` · ${mln(items.reduce((a, l) => a + l.sum, 0))}` : ''}</div>
+    <div class="m-list">${items.map((l) => leadCard(l, true)).join('') || '<div class="kb-empty">Bu bosqichda lid yo‘q</div>'}</div>
   </div>`;
 }
 
-function leadCard(l, next = null) {
-  const [label, cls] = TEMP[l.temp] || TEMP.warm;
-  const mobile = isMobile();
-  const owner = l.manager_name ? l.manager_name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() : '?';
+function leadCard(l, mobile = false) {
+  const [tl, tc] = TEMP[l.temp] || TEMP.warm;
   let extra = '';
-  if (l.stage === 'measure' && l.measure_at) extra = `<span class="chip-sm ${l.measure_confirmed ? 'ok' : ''}">📐 ${fmtDT(l.measure_at)} ${l.measure_confirmed ? '✓' : '· tasdiqlanmagan'}</span>`;
-  else if (['offer', 'negotiation'].includes(l.stage)) extra = `<span class="chip-sm">Follow-up ${Math.min(l.followups, 4)}/4</span>`;
-  else if (l.stage === 'contract' && l.order_total) {
-    const p = pct(l.order_paid, l.order_total);
-    extra = `<span class="chip-sm ${p >= 70 ? 'ok' : ''}">Avans ${p}% / 70%</span>`;
-  } else if (l.stage === 'won' && l.order_number) extra = `<span class="chip-sm ok">${esc(l.order_number)} · ishlab chiqarishda</span>`;
-  else if (l.attempts) extra = `<span class="chip-sm">📞 ${l.attempts} urinish</span>`;
-  return `<article class="lead ${SLA_CLS[l.sla.state] || ''}" ${mobile ? '' : 'draggable="true"'} data-lead="${l.id}" tabindex="0" aria-label="${esc(l.name)}, ${esc(l.item)}. Ochish uchun Enter">
-    <div class="lead-top"><b>${esc(l.name)}</b><span class="tag ${cls}">${label}</span></div>
-    <p class="lead-item">${esc(l.item)}${l.region ? ` · <span class="muted">${esc(l.region)}</span>` : ''}</p>
-    ${l.stage !== 'won' ? `<div class="lead-next ${l.sla.state}">${l.next_action ? `→ ${esc(l.next_action)}` : '→ <i>Keyingi harakat yo‘q</i>'}${l.next_action_at ? `<time>${fmtDT(l.next_action_at)}</time>` : ''}</div>` : ''}
-    ${l.sla.text && l.sla.state !== 'ok' ? `<span class="wait-pill ${l.sla.state}">⏱ ${esc(l.sla.text)}</span>` : ''}
+  if (l.stage === 'measure' && l.measure_at) extra = `<span class="lc-chip ${l.measure_confirmed ? 'ok' : 'warn'}">📐 ${fmtDT(l.measure_at)}${l.measure_confirmed ? ' ✓' : ''}</span>`;
+  else if (['offer', 'negotiation'].includes(l.stage)) extra = `<span class="lc-chip">FU ${Math.min(l.followups, 4)}/4</span>`;
+  else if (l.stage === 'contract' && l.order_total) { const p = pct(l.order_paid, l.order_total); extra = `<span class="lc-chip ${p >= 70 ? 'ok' : 'warn'}">Avans ${p}%</span>`; }
+  else if (l.stage === 'won' && l.order_number) extra = `<span class="lc-chip ok">${esc(l.order_number)} · ishlab chiqarishda</span>`;
+  else if (l.attempts) extra = `<span class="lc-chip">📞 ${l.attempts}× javobsiz</span>`;
+  const next = nextStage(l.stage);
+  return `<article class="lc ${l.sla.state !== 'ok' ? `sla-${l.sla.state}` : ''}" ${mobile ? '' : 'draggable="true"'} data-lead="${l.id}" tabindex="0" aria-label="${esc(l.name)}, ${esc(l.item)}">
+    <div class="lc-top"><b class="lc-name">${esc(l.name)}</b>${l.sum ? `<span class="lc-sum">${mln(l.sum)}</span>` : ''}</div>
+    <div class="lc-item">${esc(l.item)}</div>
+    <div class="lc-tags"><span class="tag ${tc}">${tl}</span><span class="lc-src" title="${esc(l.source)}">${SRC_ICON[l.source] || '•'} ${esc(l.source)}</span>${l.region ? `<span class="lc-region">${esc(l.region.split(',')[0])}</span>` : ''}</div>
     ${extra}
-    <div class="lead-foot"><span class="owner-av" title="Mas’ul: ${esc(l.manager_name || 'belgilanmagan')}">${esc(owner)}</span><span class="src">${esc(l.source)}</span>${l.sum ? `<b>~${mln(l.sum)}</b>` : ''}</div>
-    ${mobile && next && next.id !== 'won' ? `<div class="lead-actions"><button type="button" class="btn sm" data-next="${l.id}" data-to="${next.id}">Keyingi: ${esc(next.name)} →</button></div>` : ''}
+    <div class="lc-foot">
+      ${l.stage === 'won' ? '<span class="lc-task ok">✓ Sotuv</span>' : `<span class="lc-task ${l.sla.state}" title="${esc(l.sla.text || l.next_action || '')}">
+        <i>⏱</i>${l.next_action ? `${esc(l.next_action.length > 34 ? `${l.next_action.slice(0, 33)}…` : l.next_action)}` : '<em>Harakat yo‘q</em>'}${l.next_action_at ? ` · ${fmtDT(l.next_action_at)}` : ''}</span>`}
+      <span class="lc-av" title="Mas’ul: ${esc(l.manager_name || 'belgilanmagan')}">${esc(l.manager_name ? initials(l.manager_name) : '?')}</span>
+    </div>
+    ${mobile && next && next.id !== 'won' ? `<button type="button" class="lc-next" data-next="${l.id}" data-to="${next.id}">Keyingi: ${esc(next.name)} →</button>` : ''}
   </article>`;
+}
+
+function listView(leads) {
+  const val = (l, k) => (k === 'stage' ? stageIdx(l.stage) : k === 'sum' ? l.sum : k === 'next_action_at' ? (l.next_action_at || '9999') : String(l[k] ?? '').toLowerCase());
+  const rows = [...leads].sort((a, b) => (val(a, sort.key) > val(b, sort.key) ? 1 : val(a, sort.key) < val(b, sort.key) ? -1 : 0) * sort.dir);
+  const th = (k, l, cls = '') => `<th class="${cls} sortable ${sort.key === k ? 'sorted' : ''}" data-sort="${k}">${l}${sort.key === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>`;
+  return `<section class="card list-card"><div class="table-wrap"><table class="tbl crm-tbl">
+    <thead><tr>${th('name', 'Lid')}${th('stage', 'Bosqich')}${th('sum', 'Summa', 'num')}${th('manager_name', 'Mas’ul')}${th('next_action_at', 'Keyingi harakat')}${th('source', 'Manba')}${th('created_at', 'Yaratilgan')}</tr></thead>
+    <tbody>${rows.map((l) => `<tr data-lead="${l.id}" tabindex="0" class="${l.sla.state !== 'ok' ? `sla-${l.sla.state}` : ''}">
+      <td><b>${esc(l.name)}</b><small>${esc(l.item)}${l.phone ? ` · ${esc(l.phone)}` : ''}</small></td>
+      <td><span class="st-pill" style="--sc:${STAGE_COLORS[l.stage]}">${esc(stageOf(l.stage).name)}</span></td>
+      <td class="num nowrap">${l.sum ? money(l.sum) : '—'}</td>
+      <td class="nowrap"><span class="lc-av sm">${esc(l.manager_name ? initials(l.manager_name) : '?')}</span> ${esc(l.manager_name || '—')}</td>
+      <td><span class="next-cell ${l.sla.state}">${l.next_action ? esc(l.next_action) : '<em>yo‘q</em>'}</span><small class="${l.sla.state === 'late' ? 'text-red' : ''}">${l.next_action_at ? fmtDT(l.next_action_at) : ''}${l.sla.state === 'late' ? ` · ${esc(l.sla.text)}` : ''}</small></td>
+      <td>${SRC_ICON[l.source] || ''} ${esc(l.source)}</td>
+      <td class="nowrap muted">${fmtDT(l.created_at)}</td>
+    </tr>`).join('') || '<tr><td colspan="7" class="muted">Lid topilmadi</td></tr>'}</tbody>
+  </table></div></section>`;
 }
 
 function bind(root, ctx) {
@@ -165,12 +188,17 @@ function bind(root, ctx) {
     query = search.value;
     const pos = search.selectionStart;
     draw(root, ctx);
-    const el = root.querySelector('#crm-search');
-    el.focus(); el.setSelectionRange(pos, pos);
+    const el = root.querySelector('#crm-search'); el.focus(); el.setSelectionRange(pos, pos);
   };
-  root.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => { filter[b.dataset.f] = !filter[b.dataset.f]; draw(root, ctx); }));
-  root.querySelector('#kpi-late').onclick = () => { filter.late = !filter.late; draw(root, ctx); };
+  root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; draw(root, ctx); }));
+  root.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => { flt[b.dataset.f] = !flt[b.dataset.f]; draw(root, ctx); }));
+  root.querySelector('#kpi-late').onclick = () => { flt.late = !flt.late; draw(root, ctx); };
+  root.querySelector('#f-manager').onchange = (e) => { flt.manager = e.target.value; draw(root, ctx); };
+  root.querySelector('#f-source').onchange = (e) => { flt.source = e.target.value; draw(root, ctx); };
+  root.querySelector('#f-clear')?.addEventListener('click', () => { Object.assign(flt, { mine: false, late: false, manager: '', source: '' }); draw(root, ctx); });
   root.querySelector('#crm-guide').onclick = () => openGuide();
+  root.querySelector('#ai-tips')?.addEventListener('click', () => openTips(ctx));
+  root.querySelectorAll('[data-sort]').forEach((th) => (th.onclick = () => { sort = { key: th.dataset.sort, dir: sort.key === th.dataset.sort ? -sort.dir : 1 }; draw(root, ctx); }));
 
   root.querySelector('#add-lead').onclick = () => openModal({
     title: 'Yangi lid',
@@ -185,50 +213,49 @@ function bind(root, ctx) {
     submitText: 'Qo‘shish',
     onSubmit: async (v) => {
       const l = await api.post('/crm/leads', v);
-      toast(`${v.name} voronkaga qo‘shildi — 10 daqiqa ichida qo‘ng‘iroq qiling`);
+      toast(`${v.name} qo‘shildi — 10 daqiqa ichida qo‘ng‘iroq qiling`);
       await ctx.refresh();
       openLead(l.id, ctx);
     },
   });
+  const qf = root.querySelector('#quick-lead');
+  if (qf) {
+    qf.name.onfocus = () => qf.classList.add('open');
+    qf.onsubmit = (e) => {
+      e.preventDefault();
+      act(qf.querySelector('[type=submit]'), async () => {
+        await api.post('/crm/leads', { name: qf.name.value, phone: qf.phone.value, item: qf.item.value, source: 'Qo‘ng‘iroq' });
+        toast(`${qf.name.value} qo‘shildi`);
+        ctx.refresh();
+      });
+    };
+  }
 
-  root.querySelectorAll('[data-tip]').forEach((b) => (b.onclick = () => act(b, async () => {
-    const r = await api.post(`/agent/suggestions/${b.dataset.tip}/execute`);
-    toast(r.message);
-    ctx.refresh();
-  })));
-  root.querySelectorAll('[data-later]').forEach((b) => (b.onclick = () => act(b, async () => {
-    await api.post(`/agent/suggestions/${b.dataset.later}/dismiss`);
-    toast('Tavsiya 24 soatga yashirildi');
-    ctx.refresh();
-  })));
-
-  // Telefon: bosqich yorliqlari va "keyingi bosqich" tugmasi
   root.querySelectorAll('[data-mstage]').forEach((b) => (b.onclick = () => { mStage = b.dataset.mstage; draw(root, ctx); }));
   root.querySelector('.stab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  root.querySelectorAll('[data-next]').forEach((b) => (b.onclick = () => moveTo(Number(b.dataset.next), b.dataset.to, ctx, b)));
+  root.querySelectorAll('[data-next]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); moveTo(Number(b.dataset.next), b.dataset.to, ctx, b); }));
 
-  // Drag & drop: bosqichni o'zgartirish (darvozalar serverda tekshiriladi)
-  root.querySelectorAll('.lead').forEach((card) => {
-    card.addEventListener('dragstart', (e) => { card.classList.add('dragging'); e.dataTransfer.setData('text/plain', card.dataset.lead); });
-    card.addEventListener('dragend', () => card.classList.remove('dragging'));
-    card.addEventListener('click', (e) => { if (!e.target.closest('button')) openLead(Number(card.dataset.lead), ctx); });
-    card.addEventListener('keydown', (e) => { if (e.key === 'Enter') openLead(Number(card.dataset.lead), ctx); });
+  root.querySelectorAll('[data-lead]').forEach((el) => {
+    el.addEventListener('click', (e) => { if (!e.target.closest('button,a')) openLead(Number(el.dataset.lead), ctx); });
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') openLead(Number(el.dataset.lead), ctx); });
+    if (el.classList.contains('lc') && el.draggable) {
+      el.addEventListener('dragstart', (e) => { el.classList.add('dragging'); e.dataTransfer.setData('text/plain', el.dataset.lead); root.querySelector('.kb')?.classList.add('dragging-on'); });
+      el.addEventListener('dragend', () => { el.classList.remove('dragging'); root.querySelector('.kb')?.classList.remove('dragging-on'); });
+    }
   });
-  root.querySelectorAll('.col').forEach((col) => {
+  root.querySelectorAll('.kb-col').forEach((col) => {
     col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('drag-over'); });
-    col.addEventListener('dragleave', () => col.classList.remove('drag-over'));
-    col.addEventListener('drop', async (e) => {
-      e.preventDefault();
-      col.classList.remove('drag-over');
+    col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('drag-over'); });
+    col.addEventListener('drop', (e) => {
+      e.preventDefault(); col.classList.remove('drag-over');
       const id = Number(e.dataTransfer.getData('text/plain'));
       const lead = data.leads.find((l) => l.id === id);
-      if (!lead || lead.stage === col.dataset.stage) return;
-      moveTo(id, col.dataset.stage, ctx);
+      if (lead && lead.stage !== col.dataset.stage) moveTo(id, col.dataset.stage, ctx);
     });
   });
 }
 
-/** Bosqichga o'tkazish. Kerakli maydon yetishmasa — lid kartasi ochiladi va nima to'ldirish kerakligi aytiladi */
+/** Bosqichga o'tkazish; kerakli maydon yetishmasa — lid kartasi o'sha maydonlar bilan ochiladi */
 async function moveTo(id, stage, ctx, btn = null) {
   const lead = data.leads.find((l) => l.id === id);
   if (btn) btn.disabled = true;
@@ -243,239 +270,257 @@ async function moveTo(id, stage, ctx, btn = null) {
 }
 
 // =====================================================================================
-// Lid kartasi (yon panel)
+// Lid kartasi — Bitrix24 uslubi: tepada bosqich strelkalari, chapda maydonlar, o'ngda lenta
 // =====================================================================================
-function openLead(id, ctx, hint = null) {
-  drawerLead = id;
-  drawer = openDrawer({
-    title: 'Lid kartasi',
-    onClose: () => { drawerLead = null; },
-    render: (el, d) => renderLead(el, d, id, ctx, hint),
-  });
+function ensureCardDialog() {
+  let dlg = document.getElementById('leadcard');
+  if (!dlg) {
+    dlg = document.createElement('dialog');
+    dlg.id = 'leadcard'; dlg.className = 'xcard';
+    document.body.appendChild(dlg);
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  }
+  return dlg;
 }
 
-async function renderLead(el, dr, id, ctx, hint) {
-  const r = await api.get(`/crm/leads/${id}`);
+function openLead(id, ctx, hint = null) {
+  const dlg = ensureCardDialog();
+  let composer = hint ? 'fields' : 'contact';
+  const render = async () => {
+    const r = await api.get(`/crm/leads/${id}`);
+    const top = dlg.querySelector('.xc-feed')?.scrollTop || 0;
+    const leftTop = dlg.querySelector('.xc-left')?.scrollTop || 0;
+    dlg.innerHTML = cardHtml(r, hint, composer);
+    bindCard(dlg, r, ctx, hint, { setComposer: (c) => { composer = c; render(); }, after: async (msg) => { if (msg) toast(msg); hint = null; await ctx.refresh(); if (dlg.open) await render(); } });
+    if (dlg.querySelector('.xc-feed')) dlg.querySelector('.xc-feed').scrollTop = top;
+    if (dlg.querySelector('.xc-left')) dlg.querySelector('.xc-left').scrollTop = leftTop;
+  };
+  card = { id, rerender: render };
+  dlg.innerHTML = '<div class="xc-loading">Yuklanmoqda…</div>';
+  if (!dlg.open) dlg.showModal();
+  render().catch((e) => { dlg.innerHTML = `<div class="xc-loading text-red">${esc(e.message)}</div>`; });
+}
+
+function cardHtml(r, hint, composer) {
   const l = r.lead;
-  dr.setTitle(l.name);
   const st = stageOf(l.stage);
-  const idx = data.stages.findIndex((s) => s.id === l.stage);
-  const next = nextStage(l.stage);
-  const tips = data.playbook.filter((p) => p.stages.includes(l.stage));
+  const idx = stageIdx(l.stage);
+  const o = r.order;
+  const lost = l.stage === 'lost';
+  const won = l.stage === 'won';
   const staffOpt = (sel, pos) => `<option value="">— belgilanmagan —</option>${data.staff.filter((u) => !pos || pos.includes(u.position) || u.id === sel)
     .map((u) => `<option value="${u.id}" ${u.id === sel ? 'selected' : ''}>${esc(u.name)}${u.positionName ? ` · ${esc(u.positionName)}` : ''}</option>`).join('')}`;
-  const showMeasure = idx >= 1 || l.stage === 'lost';
-  const showDesign = idx >= 3 || l.stage === 'lost';
-  const o = r.order;
   const need70 = o ? Math.max(0, Math.round(o.total * data.advanceShare) - o.paid) : 0;
+  const tipsFor = data.playbook.filter((p) => p.stages.includes(l.stage));
+  const [tl, tc] = TEMP[l.temp] || TEMP.warm;
 
-  el.innerHTML = `
-  ${hint?.msg ? `<div class="lead-alert">⚠️ ${esc(hint.msg)}</div>` : ''}
-  <div class="lead-hero">
-    <div>
-      <div class="lead-hero-top"><span class="pill ${l.stage === 'lost' ? 'p-late' : l.stage === 'won' ? 'p-ok' : 'p-today'}">${esc(st.name)}</span>
-        <span class="tag ${(TEMP[l.temp] || TEMP.warm)[1]}">${(TEMP[l.temp] || TEMP.warm)[0]}</span><span class="muted">${esc(l.source)}</span></div>
-      <p class="lead-hero-item">${esc(l.item)}</p>
-      ${l.phone ? `<a class="lead-phone" href="tel:${esc(l.phone.replace(/\s/g, ''))}">📞 ${esc(l.phone)}</a>` : '<span class="muted">Telefon yo‘q</span>'}
-      ${r.conversation ? ` · <a href="#/yozishmalar" class="lead-phone">💬 Yozishma</a>` : ''}
+  return `<div class="xc">
+  <header class="xc-head">
+    <div class="xc-title">
+      <h2>${esc(l.name)}</h2>
+      <div class="xc-meta"><span class="tag ${tc}">${tl}</span><span>${SRC_ICON[l.source] || ''} ${esc(l.source)}</span>
+        ${l.phone ? `<a href="tel:${esc(l.phone.replace(/\s/g, ''))}">📞 ${esc(l.phone)}</a>` : ''}
+        ${r.conversation ? '<a href="#/yozishmalar" data-close-card>💬 Yozishma</a>' : ''}
+        <span class="muted">#${l.id} · ${fmtDT(l.created_at)}</span></div>
     </div>
-    ${l.sla.text && l.sla.state !== 'ok' ? `<span class="wait-pill ${l.sla.state}">⏱ ${esc(l.sla.text)}</span>` : ''}
-  </div>
+    <div class="xc-sum"><small>Summa</small><b>${l.sum ? `${money(l.sum)} so‘m` : '—'}</b></div>
+    <button type="button" class="round-btn" data-close-card aria-label="Yopish">✕</button>
+  </header>
 
-  ${l.stage === 'lost' ? `<section class="lp-sec"><div class="lost-box">Yo‘qotilgan: <b>${esc(data.lostReasons[l.lost_reason] || 'sabab yo‘q')}</b>${l.lost_note ? ` — ${esc(l.lost_note)}` : ''}
-    <button class="btn sm" type="button" id="lp-reopen">Qayta ochish</button></div></section>` : `
-  <section class="lp-sec">
-    <ol class="stepper" aria-label="Jarayon bosqichlari">${data.stages.map((s, i) => `<li class="${i < idx ? 'done' : i === idx ? 'cur' : ''}" title="${esc(s.name)}"><span>${i + 1}</span><em>${esc(s.name)}</em></li>`).join('')}</ol>
-    <div class="stage-card">
-      <div class="stage-card-head"><b>${st.steps}-qadam · ${esc(st.name)}</b><span class="muted">Mas’ul: ${esc(st.owners.join(' + '))} · ${esc(st.slaText)}</span></div>
-      <p>${esc(st.todo)}</p>
-      ${tips.length ? `<ul class="playbook">${tips.map((p) => `<li><b>${esc(p.when)}</b> → ${esc(p.then)}</li>`).join('')}</ul>` : ''}
-    </div>
-  </section>`}
+  ${lost ? `<div class="xc-lost">Yo‘qotilgan: <b>${esc(data.lostReasons[l.lost_reason] || 'sabab yo‘q')}</b>${l.lost_note ? ` — ${esc(l.lost_note)}` : ''}<button class="btn sm" type="button" id="xc-reopen">Qayta ochish</button></div>`
+    : `<nav class="chevrons" aria-label="Bosqichlar">${data.stages.map((s, i) => `<button type="button" class="chv ${i < idx ? 'done' : i === idx ? 'cur' : ''}" style="--sc:${STAGE_COLORS[s.id]}" ${won || s.id === 'won' ? 'disabled' : ''} data-chv="${s.id}" title="${esc(s.steps)}-qadam · ${esc(s.slaText)}"><span>${esc(s.name)}</span></button>`).join('')}</nav>`}
+  ${hint?.msg ? `<div class="xc-alert">⚠️ ${esc(hint.msg)} — chapdagi maydonlarni to‘ldirib «Saqlash»ni bosing.</div>` : ''}
 
-  ${l.stage !== 'lost' && l.stage !== 'won' ? `
-  <section class="lp-sec">
-    <h3>Keyingi harakat <small class="muted">— mas’ul + harakat + muddat</small></h3>
-    <form id="lp-next" class="lp-grid">
-      <label class="field">Mas’ul menejer<select name="manager_id">${staffOpt(l.manager_id, ['sales', 'head', 'project'])}</select></label>
-      <label class="field">Muddat<input type="datetime-local" name="next_action_at" value="${toLocalInput(l.next_action_at)}" required></label>
-      <label class="field span2">Harakat<input name="next_action" value="${esc(l.next_action || '')}" placeholder="Masalan: o‘lchov sanasini kelishish" required></label>
-      <div class="span2 lp-actions"><button class="btn primary sm" type="submit">Saqlash</button></div>
-    </form>
-  </section>
+  <div class="xc-body">
+    <aside class="xc-left">
+      ${!lost && !won ? `<section class="xc-sec next-box ${l.sla.state}">
+        <div class="xc-sec-h"><b>Keyingi harakat</b>${l.sla.text && l.sla.state !== 'ok' ? `<span class="wait-pill ${l.sla.state}">⏱ ${esc(l.sla.text)}</span>` : ''}</div>
+        <form id="xc-next" class="xc-form">
+          <label class="field">Harakat<input name="next_action" value="${esc(l.next_action || '')}" placeholder="Masalan: o‘lchov sanasini kelishish" required></label>
+          <div class="grid-2"><label class="field">Muddat<input type="datetime-local" name="next_action_at" value="${toLocalInput(l.next_action_at)}" required></label>
+          <label class="field">Mas’ul<select name="manager_id">${staffOpt(l.manager_id, ['sales', 'head', 'project'])}</select></label></div>
+          <div class="xc-actions"><button class="btn primary sm" type="submit">Saqlash</button></div>
+        </form>
+      </section>` : ''}
 
-  <section class="lp-sec">
-    <h3>Aloqa natijasini qayd qilish</h3>
-    <div class="outcomes">
-      <button type="button" class="oc" data-oc="talked">✅ Gaplashildi</button>
-      <button type="button" class="oc" data-oc="no_answer">📵 Ko‘tarmadi${l.attempts ? ` <small>(${l.attempts})</small>` : ''}</button>
-      <button type="button" class="oc" data-oc="message">✉️ Xabar yuborildi</button>
-      <button type="button" class="oc" data-oc="meeting">🤝 Uchrashuv bo‘ldi</button>
-      <button type="button" class="oc" data-oc="postponed">⏸ Keyinga qoldirildi</button>
-      <button type="button" class="oc" data-oc="note">📝 Izoh</button>
-    </div>
-    <form id="lp-oc" class="lp-grid" hidden>
-      <input type="hidden" name="outcome">
-      <div class="span2 postpone-row" hidden>Remont tayyor emas — qachon qayta bog‘lanamiz?
-        ${data.postponeDays.map((d, i) => `<label class="chip-radio"><input type="radio" name="postponeDays" value="${d}" ${i === 0 ? 'checked' : ''}> ${d} kun</label>`).join('')}</div>
-      <label class="field span2">Izoh<textarea name="text" rows="2" placeholder="Nima kelishildi? E’tiroz bo‘lsa — qanday javob berildi?"></textarea></label>
-      <label class="field oc-next">Keyingi harakat<input name="nextAction" placeholder="Bo‘sh qolsa — jarayon bo‘yicha avtomatik"></label>
-      <label class="field oc-next">Muddat<input type="datetime-local" name="nextActionAt"></label>
-      <div class="span2 lp-actions"><button class="btn" type="button" id="lp-oc-cancel">Bekor</button><button class="btn primary sm" type="submit">Qayd qilish</button></div>
-    </form>
-  </section>` : ''}
+      <form id="xc-info" class="xc-form">
+        <section class="xc-sec"><div class="xc-sec-h"><b>Mijoz va ehtiyoj</b></div>
+          <div class="grid-2"><label class="field">Ism<input name="name" value="${esc(l.name)}" required></label>
+          <label class="field">Telefon<input name="phone" value="${esc(l.phone || '')}" placeholder="+998"></label></div>
+          <label class="field">Buyurtma (mebel turi)<input name="item" value="${esc(l.item)}" required></label>
+          <div class="grid-2"><label class="field">Hudud / manzil<input name="region" value="${esc(l.region || '')}" placeholder="Andijon sh., Asaka…"></label>
+          <label class="field">Byudjet (so‘m)<input name="budget" type="number" min="0" value="${l.budget || ''}"></label></div>
+          <div class="grid-2"><label class="field">Mebel kerak muddat<input name="wanted_by" type="date" value="${toDateInput(l.wanted_by)}"></label>
+          <label class="field">Tayyorlik<select name="readiness"><option value="">—</option>${Object.entries(data.readiness).map(([k, v]) => `<option value="${k}" ${l.readiness === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label></div>
+          <div class="grid-2"><label class="field">Holati<select name="temp">${Object.entries(TEMP).map(([k, [v]]) => `<option value="${k}" ${l.temp === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+          <label class="field">Manba<select name="source">${data.sources.map((s) => `<option ${l.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label></div>
+        </section>
+        <section class="xc-sec ${idx < 1 && !lost ? 'dim' : ''}"><div class="xc-sec-h"><b>📐 O‘lchov</b>${l.measure_confirmed ? '<span class="chip-sm ok">tasdiqlangan</span>' : ''}</div>
+          <div class="grid-2"><label class="field">Sana va vaqt<input type="datetime-local" name="measure_at" value="${toLocalInput(l.measure_at)}"></label>
+          <label class="field">O‘lchovchi<select name="measurer_id">${staffOpt(l.measurer_id, ['measurer', 'project'])}</select></label></div>
+          <label class="field">Manzil<input name="measure_address" value="${esc(l.measure_address || '')}" placeholder="Ko‘cha, uy, mo‘ljal"></label>
+          <label class="check-row"><input type="checkbox" name="measure_confirmed" ${l.measure_confirmed ? 'checked' : ''}> Mijoz vaqtni tasdiqladi (1 kun oldin)</label>
+          <label class="field">Natija va fayllar<textarea name="measure_files" rows="2" placeholder="O‘lchamlar, foto/video havolasi, xona holati">${esc(l.measure_files || '')}</textarea></label>
+        </section>
+        <section class="xc-sec ${idx < 3 && !lost ? 'dim' : ''}"><div class="xc-sec-h"><b>🎨 Dizayn va taklif</b></div>
+          <div class="grid-2"><label class="field">Dizayner<select name="designer_id">${staffOpt(l.designer_id, ['designer', 'constructor'])}</select></label>
+          <label class="field">Taklif / shartnoma summasi<input name="sum" type="number" min="0" value="${l.sum || ''}"></label></div>
+        </section>
+        <section class="xc-sec"><label class="field">Izoh<textarea name="note" rows="2">${esc(l.note || '')}</textarea></label></section>
+        <div class="xc-save"><button class="btn primary" type="submit">Saqlash${hint?.want ? ` va «${esc(stageOf(hint.want).name)}»ga o‘tkazish` : ''}</button></div>
+      </form>
 
-  <section class="lp-sec">
-    <h3>Ma’lumotlar</h3>
-    <form id="lp-info" class="lp-grid">
-      <label class="field">Ism<input name="name" value="${esc(l.name)}" required></label>
-      <label class="field">Telefon<input name="phone" value="${esc(l.phone || '')}" placeholder="+998"></label>
-      <label class="field span2">Buyurtma (mebel turi)<input name="item" value="${esc(l.item)}" required></label>
-      <label class="field">Hudud / manzil<input name="region" value="${esc(l.region || '')}" placeholder="Andijon sh., Asaka…"></label>
-      <label class="field">Byudjet (so‘m)<input name="budget" type="number" min="0" value="${l.budget || ''}"></label>
-      <label class="field">Mebel kerak bo‘lgan muddat<input name="wanted_by" type="date" value="${toDateInput(l.wanted_by)}"></label>
-      <label class="field">Tayyorlik<select name="readiness"><option value="">—</option>${Object.entries(data.readiness).map(([k, v]) => `<option value="${k}" ${l.readiness === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
-      <label class="field">Holati<select name="temp">${Object.entries(TEMP).map(([k, [v]]) => `<option value="${k}" ${l.temp === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-      <label class="field">Manba<select name="source">${data.sources.map((s) => `<option ${l.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
-      ${showMeasure ? `
-      <div class="span2 lp-sub">📐 O‘lchov</div>
-      <label class="field">Sana va vaqt<input type="datetime-local" name="measure_at" value="${toLocalInput(l.measure_at)}"></label>
-      <label class="field">O‘lchovchi<select name="measurer_id">${staffOpt(l.measurer_id, ['measurer', 'project'])}</select></label>
-      <label class="field span2">O‘lchov manzili<input name="measure_address" value="${esc(l.measure_address || '')}" placeholder="Ko‘cha, uy, mo‘ljal"></label>
-      <label class="check-row span2"><input type="checkbox" name="measure_confirmed" ${l.measure_confirmed ? 'checked' : ''}> Mijoz o‘lchov vaqtini tasdiqladi (1 kun oldin)</label>
-      <label class="field span2">O‘lchov natijasi va fayllar (havola, izoh)<textarea name="measure_files" rows="2" placeholder="O‘lchamlar, foto/video havolasi, xona holati, mijoz istaklari">${esc(l.measure_files || '')}</textarea></label>` : ''}
-      ${showDesign ? `
-      <div class="span2 lp-sub">🎨 Dizayn va taklif</div>
-      <label class="field">Dizayner<select name="designer_id">${staffOpt(l.designer_id, ['designer', 'constructor'])}</select></label>
-      <label class="field">Taklif / shartnoma summasi (so‘m)<input name="sum" type="number" min="0" value="${l.sum || ''}"></label>` : ''}
-      <label class="field span2">Izoh<textarea name="note" rows="2">${esc(l.note || '')}</textarea></label>
-      <div class="span2 lp-actions"><button class="btn primary sm" type="submit">Ma’lumotlarni saqlash</button></div>
-    </form>
-  </section>
+      ${o ? `<section class="xc-sec"><div class="xc-sec-h"><b>📄 Shartnoma ${esc(o.number)}</b><span class="muted">${esc(o.stageName)}</span></div>
+        <div class="pay-box">
+          <div class="row"><span>Summa</span><b>${money(o.total)} so‘m</b></div>
+          <div class="row"><span>To‘langan</span><b>${money(o.paid)} (${pct(o.paid, o.total)}%)</b></div>
+          <div class="bar70"><i style="width:${Math.min(100, pct(o.paid, o.total))}%"></i><span class="m70"></span></div>
+          <small class="muted">${o.advanceOk ? '✅ 70% avans tushgan — ishlab chiqarishda' : `70% gacha ${money(need70)} so‘m yetishmaydi`}</small>
+        </div>
+        ${o.rest > 0 ? `<form id="xc-pay" class="xc-form"><div class="grid-2"><label class="field">Summa<input name="amount" type="number" min="1" value="${need70 || o.rest}" required></label>
+          <label class="field">Turi<select name="method"><option value="karta">Karta</option><option value="naqd">Naqd</option></select></label></div>
+          <div class="xc-actions"><button class="btn primary sm" type="submit">${o.advanceOk ? 'To‘lov qabul qilish' : 'Avans qabul qilish'}</button></div></form>` : ''}
+      </section>` : ''}
 
-  ${o ? `
-  <section class="lp-sec">
-    <h3>Shartnoma va to‘lov — ${esc(o.number)}</h3>
-    <div class="pay-box">
-      <div class="row"><span>Shartnoma summasi</span><b>${money(o.total)} so‘m</b></div>
-      <div class="row"><span>To‘langan</span><b>${money(o.paid)} so‘m (${pct(o.paid, o.total)}%)</b></div>
-      <div class="bar70"><i style="width:${Math.min(100, pct(o.paid, o.total))}%"></i><span class="m70" title="70% avans chegarasi"></span></div>
-      <p class="muted" style="margin:4px 0 0;font-size:12px">${o.advanceOk ? `✅ 70% avans tushgan — ishlab chiqarishda: <b>${esc(o.stageName)}</b>` : `70% avansgacha <b>${money(need70)} so‘m</b> yetishmaydi — ishlab chiqarish boshlanmaydi`}</p>
-    </div>
-    ${o.rest > 0 ? `<form id="lp-pay" class="lp-grid">
-      <label class="field">Summa (so‘m)<input name="amount" type="number" min="1" value="${need70 || o.rest}" required></label>
-      <label class="field">To‘lov turi<select name="method"><option value="karta">Karta / o‘tkazma</option><option value="naqd">Naqd</option></select></label>
-      <div class="span2 lp-actions"><button class="btn primary sm" type="submit">${o.advanceOk ? 'To‘lovni qabul qilish' : 'Avansni qabul qilish'}</button></div>
-    </form>` : ''}
-  </section>` : ''}
+      ${!lost && !won ? `<section class="xc-sec xc-danger"><button class="btn sm danger" type="button" id="xc-lost">Lid yo‘qotildi…</button></section>` : ''}
+    </aside>
 
-  ${l.stage !== 'lost' && l.stage !== 'won' ? `
-  <section class="lp-sec lp-move">
-    ${next && next.id !== 'won' ? `<button class="btn primary" type="button" id="lp-next-stage">Keyingi bosqich: ${esc(next.name)} →</button>` : ''}
-    ${l.stage === 'contract' ? '<span class="muted" style="font-size:13px">70% avans kiritilganda lid avtomatik «Sotuv» bo‘ladi va buyurtma ishlab chiqarishga o‘tadi.</span>' : ''}
-    <div class="lp-move-row">
-      <select id="lp-stage" aria-label="Bosqichni tanlash">${data.stages.filter((s) => s.id !== 'won').map((s) => `<option value="${s.id}" ${s.id === l.stage ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
-      <button class="btn sm" type="button" id="lp-stage-go">O‘tkazish</button>
-      <button class="btn sm danger" type="button" id="lp-lost">Yo‘qotildi…</button>
-    </div>
-  </section>` : ''}
+    <main class="xc-right">
+      ${!lost ? `<section class="xc-stagecard" style="--sc:${STAGE_COLORS[l.stage]}">
+        <div><b>${st.steps}-qadam · ${esc(st.name)}</b><span>Mas’ul: ${esc((st.owners || []).join(' + '))} · ${esc(st.slaText || '')}</span></div>
+        <p>${esc(st.todo || '')}</p>
+        ${tipsFor.length ? `<details><summary>Real holatlar (${tipsFor.length})</summary><ul class="playbook">${tipsFor.map((p) => `<li><b>${esc(p.when)}</b> → ${esc(p.then)}</li>`).join('')}</ul></details>` : ''}
+        ${!won && nextStage(l.stage) && nextStage(l.stage).id !== 'won' ? `<button class="btn primary sm" type="button" id="xc-advance">Keyingi bosqich: ${esc(nextStage(l.stage).name)} →</button>` : ''}
+        ${l.stage === 'contract' ? '<small class="muted">70% avans kiritilganda lid o‘zi «Sotuv» bo‘ladi.</small>' : ''}
+      </section>` : ''}
 
-  ${r.tasks.length ? `<section class="lp-sec"><h3>Vazifalar</h3><ul class="lp-tasks">${r.tasks.map((t) => `<li class="${t.done ? 'done' : new Date(t.due_at) < new Date() ? 'late' : ''}">
-    <span>${t.done ? '✓' : '○'}</span><div>${esc(t.title)}<small>${esc(t.assignee_name || 'mas’ul yo‘q')} · ${fmtDT(t.due_at)}</small></div></li>`).join('')}</ul></section>` : ''}
+      ${!lost && !won ? `<section class="composer">
+        <div class="comp-tabs" role="tablist">${[['contact', '📞 Aloqa natijasi'], ['note', '📝 Izoh'], ['task', '✅ Vazifa'], ...(r.conversation ? [['chat', '💬 Yozish']] : [])]
+          .map(([k, lbl]) => `<button type="button" role="tab" class="${composer === k ? 'on' : ''}" data-comp="${k}">${lbl}</button>`).join('')}</div>
+        ${composer === 'contact' ? `<div class="comp-body">
+          <div class="outcomes">
+            <button type="button" class="oc" data-oc="talked">✅ Gaplashildi</button>
+            <button type="button" class="oc" data-oc="no_answer">📵 Ko‘tarmadi${l.attempts ? ` (${l.attempts})` : ''}</button>
+            <button type="button" class="oc" data-oc="message">✉️ Xabar yuborildi</button>
+            <button type="button" class="oc" data-oc="meeting">🤝 Uchrashuv</button>
+            <button type="button" class="oc" data-oc="postponed">⏸ Keyinga qoldirildi</button>
+          </div>
+          <form id="xc-oc" class="xc-form" hidden>
+            <input type="hidden" name="outcome">
+            <div class="postpone-row" hidden>Remont tayyor emas — qachon qayta bog‘lanamiz? ${data.postponeDays.map((d, i) => `<label class="chip-radio"><input type="radio" name="postponeDays" value="${d}" ${i === 0 ? 'checked' : ''}> ${d} kun</label>`).join('')}</div>
+            <label class="field">Nima kelishildi?<textarea name="text" rows="2" placeholder="E’tiroz bo‘lsa — qanday javob berildi?"></textarea></label>
+            <div class="grid-2 oc-next"><label class="field">Keyingi harakat<input name="nextAction" placeholder="bo‘sh — jarayon bo‘yicha avtomatik"></label>
+            <label class="field">Muddat<input type="datetime-local" name="nextActionAt"></label></div>
+            <div class="xc-actions"><button class="btn" type="button" id="xc-oc-cancel">Bekor</button><button class="btn primary sm" type="submit">Qayd qilish</button></div>
+          </form></div>` : ''}
+        ${composer === 'note' ? `<form id="xc-note" class="comp-body xc-form"><textarea name="text" rows="3" placeholder="Izoh yozing… (mijoz bilan nima gaplashildi, muhim tafsilotlar)" required></textarea>
+          <div class="xc-actions"><button class="btn primary sm" type="submit">Izohni saqlash</button></div></form>` : ''}
+        ${composer === 'task' ? `<form id="xc-task" class="comp-body xc-form">
+          <label class="field">Vazifa<input name="title" required placeholder="Masalan: katalogni yuborish"></label>
+          <div class="grid-2"><label class="field">Mas’ul<select name="assigneeId">${staffOpt(l.manager_id || me.id)}</select></label>
+          <label class="field">Muddat<input type="datetime-local" name="dueAt" value="${toLocalInput(new Date(Date.now() + 3 * 3600_000).toISOString())}" required></label></div>
+          <div class="xc-actions"><button class="btn primary sm" type="submit">Vazifa berish</button></div></form>` : ''}
+        ${composer === 'chat' ? `<form id="xc-chat" class="comp-body xc-form"><textarea name="text" rows="3" placeholder="${esc(r.conversation.channel)} orqali mijozga yozing…" required></textarea>
+          <div class="xc-actions"><a class="btn sm" href="#/yozishmalar" data-close-card>Butun yozishma →</a><button class="btn primary sm" type="submit">Yuborish</button></div></form>` : ''}
+      </section>` : ''}
 
-  <section class="lp-sec">
-    <h3>Tarix</h3>
-    <ul class="timeline">${r.activities.map((a) => `<li class="tl-${esc(a.kind)}"><time>${fmtDT(a.created_at)}</time>
-      <div><b>${esc(a.user_name || (a.kind === 'system' ? 'Tizim' : 'AI agent'))}</b> ${a.outcome && data.outcomes[a.outcome] ? `<span class="tl-oc">${esc(data.outcomes[a.outcome])}</span>` : ''}${a.text ? `<p>${esc(a.text)}</p>` : ''}</div></li>`).join('') || '<li class="muted">Hali yozuv yo‘q</li>'}</ul>
-  </section>`;
-
-  bindLead(el, dr, l, ctx, hint);
+      <section class="xc-feed" aria-label="Lenta">
+        ${r.tasks.filter((t) => !t.done).length ? `<div class="feed-group"><div class="feed-h">Rejalashtirilgan</div>${r.tasks.filter((t) => !t.done).map((t) => `
+          <div class="feed-item task ${new Date(t.due_at) < new Date() ? 'late' : ''}"><span class="fi-ic">✅</span><div><b>${esc(t.title)}</b><small>${esc(t.assignee_name || 'mas’ul yo‘q')} · ${fmtDT(t.due_at)}</small></div></div>`).join('')}</div>` : ''}
+        <div class="feed-group"><div class="feed-h">Tarix</div>
+        ${r.activities.map((a) => `<div class="feed-item k-${esc(a.kind)} ${a.outcome ? `o-${esc(a.outcome)}` : ''}">
+          <span class="fi-ic">${a.kind === 'stage' ? '⇢' : a.kind === 'note' ? '📝' : a.outcome === 'no_answer' ? '📵' : a.outcome === 'talked' ? '📞' : a.outcome === 'message' ? '✉️' : a.outcome === 'meeting' ? '🤝' : a.outcome === 'postponed' ? '⏸' : '•'}</span>
+          <div><b>${esc(a.user_name || (a.kind === 'system' ? 'Tizim' : 'AI agent'))}</b>${a.outcome && data.outcomes[a.outcome] ? ` <span class="tl-oc">${esc(data.outcomes[a.outcome])}</span>` : ''}<time>${fmtDT(a.created_at)}</time>
+          ${a.text ? `<p>${esc(a.text)}</p>` : ''}</div></div>`).join('') || '<p class="muted">Hali yozuv yo‘q</p>'}
+        ${r.tasks.filter((t) => t.done).map((t) => `<div class="feed-item done"><span class="fi-ic">✓</span><div><b>${esc(t.title)}</b><small>${esc(t.assignee_name || '')} · bajarildi</small></div></div>`).join('')}
+        </div>
+      </section>
+    </main>
+  </div></div>`;
 }
 
-function bindLead(el, dr, l, ctx, hint) {
-  const after = async (msg) => { if (msg) toast(msg); await ctx.refresh(); if (dr.isOpen()) await dr.rerender(); };
+function bindCard(dlg, r, ctx, hint, { setComposer, after }) {
+  const l = r.lead;
+  dlg.querySelectorAll('[data-close-card]').forEach((b) => b.addEventListener('click', () => dlg.close()));
+  dlg.querySelectorAll('[data-comp]').forEach((b) => (b.onclick = () => setComposer(b.dataset.comp)));
+  dlg.querySelector('#xc-reopen')?.addEventListener('click', (e) => act(e.currentTarget, async () => { await api.patch(`/crm/leads/${l.id}`, { stage: 'contacted' }); await after('Lid qayta ochildi'); }));
 
-  el.querySelector('#lp-reopen')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
-    await api.patch(`/crm/leads/${l.id}`, { stage: 'contacted' }); await after('Lid qayta ochildi');
+  const info = dlg.querySelector('#xc-info');
+  const collect = () => {
+    const f = info.elements;
+    return {
+      name: f.name.value, phone: f.phone.value, item: f.item.value, region: f.region.value, budget: f.budget.value || null,
+      wanted_by: f.wanted_by.value || null, readiness: f.readiness.value || undefined, temp: f.temp.value, source: f.source.value, note: f.note.value,
+      measure_at: fromLocalInput(f.measure_at.value), measurer_id: f.measurer_id.value || null, measure_address: f.measure_address.value,
+      measure_confirmed: f.measure_confirmed.checked, measure_files: f.measure_files.value, designer_id: f.designer_id.value || null, sum: f.sum.value || 0,
+    };
+  };
+  // bosqich strelkalari (Bitrix24): bosilgan bosqichga o'tish, kerakli maydonlar tekshiriladi
+  dlg.querySelectorAll('[data-chv]').forEach((b) => (b.onclick = () => act(b, async () => {
+    const s = b.dataset.chv;
+    if (s === l.stage) return;
+    try { await api.patch(`/crm/leads/${l.id}`, { ...collect(), stage: s }); await after(`«${stageOf(s).name}» bosqichiga o‘tkazildi`); }
+    catch (err) { toast(err.message); hint = { want: s, msg: err.message }; openLead(l.id, ctx, hint); }
+  })));
+  dlg.querySelector('#xc-advance')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
+    const n = nextStage(l.stage);
+    try { await api.patch(`/crm/leads/${l.id}`, { ...collect(), stage: n.id }); await after(`«${n.name}» bosqichiga o‘tkazildi`); }
+    catch (err) { toast(err.message); openLead(l.id, ctx, { want: n.id, msg: err.message }); }
   }));
-
-  const nf = el.querySelector('#lp-next');
-  if (nf) nf.onsubmit = (e) => {
+  info.onsubmit = (e) => {
     e.preventDefault();
-    act(nf.querySelector('[type=submit]'), async () => {
-      await api.patch(`/crm/leads/${l.id}`, { manager_id: nf.manager_id.value || null, next_action: nf.next_action.value, next_action_at: fromLocalInput(nf.next_action_at.value) });
-      await after('Keyingi harakat saqlandi');
+    act(info.querySelector('[type=submit]'), async () => {
+      const body = collect();
+      if (hint?.want) body.stage = hint.want;
+      try { await api.patch(`/crm/leads/${l.id}`, body); await after(body.stage ? `Saqlandi va «${stageOf(body.stage).name}»ga o‘tkazildi` : 'Saqlandi'); }
+      catch (err) { if (!body.stage) throw err; delete body.stage; await api.patch(`/crm/leads/${l.id}`, body); toast(`Saqlandi. ${err.message}`); await ctx.refresh(); }
     });
   };
+  const nf = dlg.querySelector('#xc-next');
+  if (nf) nf.onsubmit = (e) => { e.preventDefault(); act(nf.querySelector('[type=submit]'), async () => {
+    await api.patch(`/crm/leads/${l.id}`, { manager_id: nf.manager_id.value || null, next_action: nf.next_action.value, next_action_at: fromLocalInput(nf.next_action_at.value) });
+    await after('Keyingi harakat saqlandi');
+  }); };
 
-  // Aloqa natijasi
-  const of = el.querySelector('#lp-oc');
-  el.querySelectorAll('[data-oc]').forEach((b) => (b.onclick = () => {
+  const of = dlg.querySelector('#xc-oc');
+  dlg.querySelectorAll('[data-oc]').forEach((b) => (b.onclick = () => {
     const oc = b.dataset.oc;
-    if (oc === 'no_answer') {
-      return act(b, async () => { const r = await api.post(`/crm/leads/${l.id}/contact`, { outcome: 'no_answer' }); await after(`Qayd qilindi. Keyingi: ${r.next_action} (${fmtDT(r.next_action_at)})`); });
-    }
-    el.querySelectorAll('[data-oc]').forEach((x) => x.classList.toggle('on', x === b));
-    of.hidden = false;
-    of.outcome.value = oc;
+    if (oc === 'no_answer') return act(b, async () => { const x = await api.post(`/crm/leads/${l.id}/contact`, { outcome: 'no_answer' }); await after(`Qayd qilindi. Keyingi: ${x.next_action} (${fmtDT(x.next_action_at)})`); });
+    dlg.querySelectorAll('[data-oc]').forEach((x) => x.classList.toggle('on', x === b));
+    of.hidden = false; of.outcome.value = oc;
     of.querySelector('.postpone-row').hidden = oc !== 'postponed';
-    of.querySelectorAll('.oc-next').forEach((x) => { x.hidden = ['postponed', 'note'].includes(oc); });
+    of.querySelector('.oc-next').hidden = oc === 'postponed';
     of.text.focus();
   }));
   if (of) {
-    el.querySelector('#lp-oc-cancel').onclick = () => { of.hidden = true; el.querySelectorAll('[data-oc]').forEach((x) => x.classList.remove('on')); };
-    of.onsubmit = (e) => {
-      e.preventDefault();
-      act(of.querySelector('[type=submit]'), async () => {
-        const body = { outcome: of.outcome.value, text: of.text.value };
-        if (of.outcome.value === 'postponed') body.postponeDays = Number(of.querySelector('[name=postponeDays]:checked')?.value || 30);
-        if (of.nextAction.value.trim() && of.nextActionAt.value) { body.nextAction = of.nextAction.value; body.nextActionAt = fromLocalInput(of.nextActionAt.value); }
-        const r = await api.post(`/crm/leads/${l.id}/contact`, body);
-        await after(of.outcome.value === 'note' ? 'Izoh saqlandi' : `Qayd qilindi. Keyingi: ${r.next_action || '—'}`);
-      });
-    };
+    dlg.querySelector('#xc-oc-cancel').onclick = () => { of.hidden = true; dlg.querySelectorAll('[data-oc]').forEach((x) => x.classList.remove('on')); };
+    of.onsubmit = (e) => { e.preventDefault(); act(of.querySelector('[type=submit]'), async () => {
+      const body = { outcome: of.outcome.value, text: of.text.value };
+      if (body.outcome === 'postponed') body.postponeDays = Number(of.querySelector('[name=postponeDays]:checked')?.value || 30);
+      if (of.nextAction.value.trim() && of.nextActionAt.value) { body.nextAction = of.nextAction.value; body.nextActionAt = fromLocalInput(of.nextActionAt.value); }
+      const x = await api.post(`/crm/leads/${l.id}/contact`, body);
+      await after(`Qayd qilindi. Keyingi: ${x.next_action || '—'}`);
+    }); };
   }
-
-  // Ma'lumotlar
-  const inf = el.querySelector('#lp-info');
-  inf.onsubmit = (e) => {
-    e.preventDefault();
-    act(inf.querySelector('[type=submit]'), async () => {
-      const body = await collectInfo(inf);
-      if (hint?.want) body.stage = hint.want;
-      try {
-        await api.patch(`/crm/leads/${l.id}`, body);
-        hint = null;
-        await after(body.stage ? `Saqlandi va «${stageOf(body.stage).name}» bosqichiga o‘tkazildi` : 'Saqlandi');
-      } catch (err) {
-        if (body.stage) { delete body.stage; await api.patch(`/crm/leads/${l.id}`, body); toast(`Saqlandi. ${err.message}`); await ctx.refresh(); await dr.rerender(); } else throw err;
-      }
-    });
-  };
-
-  const pf = el.querySelector('#lp-pay');
-  if (pf) pf.onsubmit = (e) => {
-    e.preventDefault();
-    act(pf.querySelector('[type=submit]'), async () => {
-      const r = await api.post(`/crm/leads/${l.id}/payment`, { amount: Number(pf.amount.value), method: pf.method.value });
-      await after(r.stage === 'won' ? '🎉 70% avans tushdi — sotuv amalga oshdi, buyurtma ishlab chiqarishga topshirildi' : 'To‘lov qabul qilindi');
-    });
-  };
-
-  el.querySelector('#lp-next-stage')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
-    const next = nextStage(l.stage);
-    try {
-      await api.patch(`/crm/leads/${l.id}`, { ...(await collectInfo(inf)), stage: next.id });
-      await after(`«${next.name}» bosqichiga o‘tkazildi`);
-    } catch (err) { toast(err.message); }
-  }));
-  el.querySelector('#lp-stage-go')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
-    const s = el.querySelector('#lp-stage').value;
-    if (s === l.stage) return;
-    await api.patch(`/crm/leads/${l.id}`, { stage: s });
-    await after(`«${stageOf(s).name}» bosqichiga o‘tkazildi`);
-  }));
-  el.querySelector('#lp-lost')?.addEventListener('click', () => openModal({
+  const note = dlg.querySelector('#xc-note');
+  if (note) note.onsubmit = (e) => { e.preventDefault(); act(note.querySelector('[type=submit]'), async () => {
+    await api.post(`/crm/leads/${l.id}/contact`, { outcome: 'note', text: note.text.value }); await after('Izoh saqlandi');
+  }); };
+  const tf = dlg.querySelector('#xc-task');
+  if (tf) tf.onsubmit = (e) => { e.preventDefault(); act(tf.querySelector('[type=submit]'), async () => {
+    await api.post('/coord/tasks', { title: `${tf.title.value} — ${l.name}`, leadId: l.id, assigneeId: tf.assigneeId.value ? Number(tf.assigneeId.value) : null, dueAt: fromLocalInput(tf.dueAt.value), hours: 1 });
+    await after('Vazifa berildi');
+  }); };
+  const cf = dlg.querySelector('#xc-chat');
+  if (cf) cf.onsubmit = (e) => { e.preventDefault(); act(cf.querySelector('[type=submit]'), async () => {
+    await api.post(`/inbox/${r.conversation.id}/messages`, { text: cf.text.value }); await after('Xabar yuborildi');
+  }); };
+  const pf = dlg.querySelector('#xc-pay');
+  if (pf) pf.onsubmit = (e) => { e.preventDefault(); act(pf.querySelector('[type=submit]'), async () => {
+    const x = await api.post(`/crm/leads/${l.id}/payment`, { amount: Number(pf.amount.value), method: pf.method.value });
+    await after(x.stage === 'won' ? '🎉 70% avans tushdi — sotuv amalga oshdi, buyurtma ishlab chiqarishga topshirildi' : 'To‘lov qabul qilindi');
+  }); };
+  dlg.querySelector('#xc-lost')?.addEventListener('click', () => openModal({
     title: `${l.name} — yo‘qotildi`,
     fields: [
       { name: 'lostReason', label: 'Sabab', type: 'select', options: Object.entries(data.lostReasons).map(([value, label]) => ({ value, label })) },
@@ -486,23 +531,29 @@ function bindLead(el, dr, l, ctx, hint) {
   }));
 }
 
-async function collectInfo(f) {
-  const v = (n) => f.elements[n];
-  const body = {
-    name: v('name').value, phone: v('phone').value, item: v('item').value, region: v('region').value, budget: v('budget').value || null,
-    wanted_by: v('wanted_by').value || null, readiness: v('readiness').value || undefined, temp: v('temp').value, source: v('source').value, note: v('note').value,
-  };
-  if (v('measure_at')) Object.assign(body, {
-    measure_at: fromLocalInput(v('measure_at').value), measurer_id: v('measurer_id').value || null, measure_address: v('measure_address').value,
-    measure_confirmed: v('measure_confirmed').checked, measure_files: v('measure_files').value,
+// =====================================================================================
+// AI tavsiyalari, jarayon qo'llanmasi, yo'qotilgan lidlar
+// =====================================================================================
+function openTips(ctx) {
+  openDrawer({
+    title: `AI agent tavsiyalari (${tips.length})`,
+    render: (el, dr) => {
+      el.innerHTML = `<div class="tips">${tips.map((t) => `<div class="tip">
+        <span class="eyebrow" style="color:${tone(t.tone)}">${esc(t.kind)}</span><p>${esc(t.text)}</p>
+        <div class="row"><button class="btn primary sm" data-tip="${t.id}">${esc(t.action_label)}</button><button class="btn sm" data-later="${t.id}">Keyinroq</button></div>
+      </div>`).join('') || '<p class="muted">Tavsiya qolmadi</p>'}</div>`;
+      el.querySelectorAll('[data-tip]').forEach((b) => (b.onclick = () => act(b, async () => {
+        const x = await api.post(`/agent/suggestions/${b.dataset.tip}/execute`); toast(x.message);
+        tips = tips.filter((t) => t.id !== Number(b.dataset.tip)); await ctx.refresh(); dr.rerender();
+      })));
+      el.querySelectorAll('[data-later]').forEach((b) => (b.onclick = () => act(b, async () => {
+        await api.post(`/agent/suggestions/${b.dataset.later}/dismiss`);
+        tips = tips.filter((t) => t.id !== Number(b.dataset.later)); await ctx.refresh(); dr.rerender();
+      })));
+    },
   });
-  if (v('designer_id')) Object.assign(body, { designer_id: v('designer_id').value || null, sum: v('sum').value || 0 });
-  return body;
 }
 
-// =====================================================================================
-// Jarayon qo'llanmasi va yo'qotilgan lidlar
-// =====================================================================================
 function openGuide() {
   openDrawer({
     title: 'Sotuv jarayoni — lid dan 70% avansgacha',
@@ -513,13 +564,13 @@ function openGuide() {
       <p class="muted" style="margin-top:0">Har bir lid nazoratda: kartada <b>mas’ul + keyingi harakat + aniq muddat</b> bo‘lishi shart. AI agent muddati o‘tganlarni kuzatadi.</p>
       ${Object.entries(byPhase).map(([ph, list]) => `
         <section class="lp-sec"><h3>${ph}. ${esc(data.phases[ph])}</h3>
-          <ol class="guide-list">${list.map((s) => `<li><div><b>${esc(s.name)}</b> <span class="muted">· ${s.steps}-qadam · ${esc(s.slaText)}</span></div>
+          <ol class="guide-list">${list.map((s) => `<li style="--sc:${STAGE_COLORS[s.id]}"><div><span class="st-pill" style="--sc:${STAGE_COLORS[s.id]}">${esc(s.name)}</span> <span class="muted">· ${s.steps}-qadam · ${esc(s.slaText)}</span></div>
             <p>${esc(s.todo)}</p><small>Mas’ul: ${esc(s.owners.join(' + '))}</small></li>`).join('')}</ol>
         </section>`).join('')}
       <section class="lp-sec"><h3>Real holatlar va muqobil yo‘llar</h3>
         <ul class="playbook">${data.playbook.map((p) => `<li><b>${esc(p.when)}</b> → ${esc(p.then)}</li>`).join('')}</ul></section>
       <section class="lp-sec"><h3>Yo‘qotilgan lid sabablari</h3>
-        <ol class="guide-reasons">${Object.values(data.lostReasons).map((r) => `<li>${esc(r)}</li>`).join('')}</ol></section>
+        <ol class="guide-reasons">${Object.values(data.lostReasons).map((x) => `<li>${esc(x)}</li>`).join('')}</ol></section>
       <section class="lp-sec"><h3>Muddatlar</h3>
         <ul class="playbook"><li><b>Yangi lid</b> → 10 daqiqa ichida qo‘ng‘iroq</li><li><b>O‘lchov</b> → 1 kun oldin mijozga tasdiqlash</li>
         <li><b>Taklifdan keyin</b> → follow-up ${data.followupDays.join('/')} kun</li><li><b>Shartnoma</b> → 70% avans 1–2 kunda</li>
@@ -532,15 +583,16 @@ function openLost() {
   openDrawer({
     title: 'Yo‘qotilgan lidlar (90 kun)',
     render: async (el) => {
-      const r = await api.get('/crm/lost');
-      const max = Math.max(1, ...r.reasons.map((x) => x.count));
+      const x = await api.get('/crm/lost');
+      const max = Math.max(1, ...x.reasons.map((y) => y.count));
       el.innerHTML = `
       <section class="lp-sec"><h3>Sabablar</h3>
-        <div class="hbars">${r.reasons.map((x) => `<div class="hbar"><span class="hl">${esc(x.name)}</span><span class="ht"><i style="width:${(x.count / max) * 100}%;background:var(--c-expense)"></i></span><span class="hv">${x.count}</span></div>`).join('') || '<p class="muted">Yo‘q</p>'}</div>
+        <div class="hbars">${x.reasons.map((y) => `<div class="hbar"><span class="hl">${esc(y.name)}</span><span class="ht"><i style="width:${(y.count / max) * 100}%;background:var(--c-expense)"></i></span><span class="hv">${y.count}</span></div>`).join('') || '<p class="muted">Yo‘q</p>'}</div>
       </section>
       <section class="lp-sec"><h3>So‘nggi yo‘qotilganlar</h3>
-        <ul class="lp-tasks">${r.leads.map((l) => `<li><span>✕</span><div>${esc(l.name)} — ${esc(l.item)}<small>${esc(data.lostReasons[l.lost_reason] || 'sabab yo‘q')}${l.lost_note ? ` · ${esc(l.lost_note)}` : ''} · ${fmtDT(l.updated_at)}</small></div></li>`).join('')}</ul>
+        <ul class="lp-tasks">${x.leads.map((y) => `<li><span>✕</span><div><a href="#" data-open-lost="${y.id}">${esc(y.name)}</a> — ${esc(y.item)}<small>${esc(data.lostReasons[y.lost_reason] || 'sabab yo‘q')}${y.lost_note ? ` · ${esc(y.lost_note)}` : ''} · ${fmtDT(y.updated_at)}</small></div></li>`).join('')}</ul>
       </section>`;
+      el.querySelectorAll('[data-open-lost]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); document.querySelector('dialog.drawer')?.close(); openLead(Number(a.dataset.openLost), lastCtx); }));
     },
   });
 }

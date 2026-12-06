@@ -10,7 +10,10 @@ let me = null;
 const ctxPerms = () => me?.permissions || []; // { users, roles, permissions, defaults, meId }
 
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
-const SHORT = { crm: 'CRM', erp: 'ERP', coord: 'Koordinator', tasks: 'Vazifalar', 'purchases.approve': 'Xarid tasdig‘i', users: 'Xodimlar', settings: 'Sozlamalar' };
+const SHORT = { crm: 'CRM', erp: 'ERP', coord: 'Koordinator', tasks: 'Vazifalar', 'purchases.approve': 'Xarid tasdig‘i', users: 'Xodimlar', settings: 'Sozlamalar', dashboard: 'Dashboard', ai: 'AI agent', inbox: 'Yozishmalar', ads: 'Reklama' };
+const UTABS = [['all', 'Barcha xodimlar'], ['roles', 'Rollar va ruxsatlar'], ['audit', 'Faoliyat tarixi']];
+let utab = 'all';
+const utabsHtml = () => `<div class="seg" role="tablist">${UTABS.map(([k, l]) => `<button type="button" role="tab" class="${utab === k ? 'on' : ''}" aria-selected="${utab === k}" data-utab="${k}">${l}</button>`).join('')}</div>`;
 
 /** Xavfsiz tasodifiy parol: 10 belgi, chalkash harflarsiz */
 function genPassword() {
@@ -22,8 +25,12 @@ function genPassword() {
 
 export async function renderUsers(root, ctx) {
   me = ctx.me;
+  const sub = sessionStorage.getItem('sub:xodimlar');
+  if (sub !== null) { utab = UTABS[Number(sub)]?.[0] || 'all'; sessionStorage.removeItem('sub:xodimlar'); }
+  if (utab === 'audit') return renderAudit(root, ctx);
   const [users, reqs] = await Promise.all([api.get('/users'), api.get('/users/requests')]);
   ref = { ...users, requests: reqs.requests, telegramEnabled: reqs.telegramEnabled };
+  if (utab === 'roles') return renderRoles(root, ctx);
   draw(root, ctx);
 }
 
@@ -42,6 +49,7 @@ function draw(root, ctx) {
     <div><h1>Xodimlar va ruxsatlar</h1><p>Akkaunt yarating, login-parol bering, bo‘limlarga ruxsatni belgilang. Faolsizlantirilgan xodim tizimga kira olmaydi.</p></div>
     <button class="btn primary" id="add-user">+ Xodim qo‘shish</button>
   </div>
+  ${utabsHtml()}
 
   <div class="kpis">
     <div class="kpi"><span>Faol xodimlar</span><strong>${activeN}</strong><small>Jami ${users.length} ta</small></div>
@@ -85,7 +93,10 @@ function draw(root, ctx) {
   bind(root, ctx);
 }
 
+function bindUTabs(root, ctx) { root.querySelectorAll('[data-utab]').forEach((b) => (b.onclick = () => { utab = b.dataset.utab; ctx.refresh(); })); }
+
 function bind(root, ctx) {
+  bindUTabs(root, ctx);
   const search = root.querySelector('#u-search');
   search.oninput = () => {
     query = search.value; const pos = search.selectionStart;
@@ -413,4 +424,85 @@ function approveForm(r, ctx) {
     } catch (err) { toast(err.message); } finally { btn.disabled = false; }
   };
   dlg.showModal();
+}
+
+// =====================================================================================
+// Rollar va ruxsatlar: xodim × bo'lim matritsasi (bir bosishda yoqish/o'chirish)
+// =====================================================================================
+function renderRoles(root, ctx) {
+  const perms = Object.keys(ref.permissions);
+  const users = ref.users.filter((u) => u.active);
+  root.innerHTML = `
+  ${ctx.topbar()}
+  <div class="page-head"><div><h1>Rollar va ruxsatlar</h1><p>Katakchani bossangiz — xodimga bo‘lim ochiladi yoki yopiladi. Rahbar (owner) hamma bo‘limni ko‘radi.</p></div></div>
+  ${utabsHtml()}
+  <section class="card">
+    <div class="table-wrap"><table class="perm-matrix">
+      <thead><tr><th>Xodim</th>${perms.map((p) => `<th title="${esc(ref.permissions[p])}"><span>${esc(SHORT[p] || p)}</span></th>`).join('')}</tr></thead>
+      <tbody>${users.map((u) => `<tr><td><div class="who"><span class="avatar sm">${esc(u.initials)}</span><div><b>${esc(u.name)}</b><small>${esc(u.roleName)}${u.positionName ? ` · ${esc(u.positionName)}` : ''}</small></div></div></td>
+        ${perms.map((p) => {
+          const on = u.permissions.includes(p);
+          const locked = u.role === 'owner' || u.id === ref.meId && p === 'users';
+          return `<td class="pm"><button type="button" class="pm-btn ${on ? 'on' : ''}" ${locked ? 'disabled' : ''} data-pu="${u.id}" data-pp="${p}" aria-pressed="${on}" aria-label="${esc(u.name)} — ${esc(SHORT[p] || p)}">${on ? '✓' : ''}</button></td>`;
+        }).join('')}</tr>`).join('')}</tbody>
+    </table></div>
+    <div class="perm-legend">${perms.map((p) => `<div><b>${esc(SHORT[p] || p)}</b> — ${esc(ref.permissions[p])}</div>`).join('')}</div>
+  </section>`;
+  bindUTabs(root, ctx);
+  root.querySelectorAll('[data-pu]').forEach((b) => (b.onclick = () => act(b, async () => {
+    const u = ref.users.find((x) => x.id === Number(b.dataset.pu));
+    const p = b.dataset.pp;
+    const next = u.permissions.includes(p) ? u.permissions.filter((x) => x !== p) : [...u.permissions, p];
+    await api.patch(`/users/${u.id}`, { permissions: next });
+    toast(`${u.name}: «${SHORT[p] || p}» ${next.includes(p) ? 'ochildi' : 'yopildi'}`);
+    ctx.refresh();
+  })));
+}
+
+// =====================================================================================
+// Faoliyat tarixi (audit log)
+// =====================================================================================
+const af = { q: '', user: '', days: 7 };
+const ACT = {
+  'auth.login': 'tizimga kirdi', 'auth.password_changed': 'parolini o‘zgartirdi', 'lead.created': 'lid qo‘shdi', 'lead.updated': 'lidni tahrirladi',
+  'lead.stage_changed': 'lid bosqichini o‘zgartirdi', 'lead.contact': 'aloqa natijasini qayd qildi', 'order.created': 'buyurtma ochdi', 'sale.won': 'sotuvni yakunladi',
+  'order.stage_changed': 'ishlab chiqarish bosqichini tasdiqladi', 'order.qc_passed': 'sifat nazoratini o‘tkazdi', 'order.qc_failed': 'nuqson qayd qildi',
+  'order.act_signed': 'qabul hujjatini rasmiylashtirdi', 'order.reassigned': 'bosqich mas’ulini o‘zgartirdi', 'payment.received': 'to‘lov qabul qildi',
+  'task.created': 'vazifa berdi', 'task.updated': 'vazifani tahrirladi', 'task.deleted': 'vazifani o‘chirdi', 'task.done': 'vazifani bajardi',
+  'purchase.requested': 'xarid so‘radi', 'purchase.approved': 'xaridni tasdiqladi', 'purchase.rejected': 'xaridni rad etdi',
+  'stock.created': 'omborga material qo‘shdi', 'stock.moved': 'ombor harakati qildi', 'stock.updated': 'materialni tahrirladi',
+  'user.created': 'xodim qo‘shdi', 'user.updated': 'xodimni tahrirladi', 'agent.executed': 'agent tavsiyasini bajardi', 'agent.auto': 'avtomatik bajardi',
+  'agent.dismissed': 'tavsiyani rad etdi', 'settings.meta': 'Meta sozlamasini o‘zgartirdi', 'ai.config': 'AI sozlamasini o‘zgartirdi', 'inbox.rules': 'avto-javobni o‘zgartirdi',
+  'ads.sync': 'reklamani yangiladi', 'ads.status': 'kampaniya holatini o‘zgartirdi', 'meta.leadgen': 'Lead Ads lidini qabul qildi',
+};
+async function renderAudit(root, ctx) {
+  const [rows, users] = await Promise.all([
+    api.get(`/users/audit?days=${af.days}${af.q ? `&q=${encodeURIComponent(af.q)}` : ''}${af.user ? `&user=${af.user}` : ''}`),
+    ref?.users ? Promise.resolve({ users: ref.users }) : api.get('/users'),
+  ]);
+  ref = { ...(ref || {}), ...users };
+  let lastDay = '';
+  root.innerHTML = `
+  ${ctx.topbar(`<label class="search">${icons.search}<span class="sr-only">Qidiruv</span><input id="a-search" placeholder="Harakat yoki tafsilot" value="${esc(af.q)}"></label>`)}
+  <div class="page-head"><div><h1>Faoliyat tarixi</h1><p>Kim, qachon va nima qildi — har bir o‘zgarish jurnalda saqlanadi</p></div></div>
+  ${utabsHtml()}
+  <section class="card">
+    <div class="toolbar">
+      <select id="a-user"><option value="">Barcha xodimlar</option><option value="agent" ${af.user === 'agent' ? 'selected' : ''}>AI agent</option>${ref.users.map((u) => `<option value="${u.id}" ${String(u.id) === af.user ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>
+      <div class="seg sm">${[[1, 'Bugun'], [7, '7 kun'], [30, '30 kun']].map(([d, l]) => `<button type="button" class="${af.days === d ? 'on' : ''}" data-days="${d}">${l}</button>`).join('')}</div>
+      <span class="muted" style="margin-left:auto;font-size:13px">${rows.length} ta yozuv</span>
+    </div>
+    <ul class="audit">${rows.map((a) => {
+      const d = new Date(a.created_at);
+      const day = d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
+      const sep = day !== lastDay ? `<li class="audit-day">${day}</li>` : ''; lastDay = day;
+      return `${sep}<li><time>${d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</time><span class="avatar xs">${esc((a.actor_name || 'T').split(/\s+/).map((w) => w[0]).join('').slice(0, 2))}</span>
+        <div><b>${esc(a.actor_name || 'Tizim')}</b> ${esc(ACT[a.action] || a.action)}${a.details ? `<small>${esc(a.details).slice(0, 220)}</small>` : ''}</div></li>`;
+    }).join('') || '<li class="muted">Yozuv yo‘q</li>'}</ul>
+  </section>`;
+  bindUTabs(root, ctx);
+  root.querySelector('#a-user').onchange = (e) => { af.user = e.target.value; ctx.refresh(); };
+  root.querySelectorAll('[data-days]').forEach((b) => (b.onclick = () => { af.days = Number(b.dataset.days); ctx.refresh(); }));
+  let qt; const q = root.querySelector('#a-search');
+  q.oninput = () => { clearTimeout(qt); qt = setTimeout(async () => { af.q = q.value.trim(); await ctx.refresh(); const n = root.querySelector('#a-search'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 400); };
 }
