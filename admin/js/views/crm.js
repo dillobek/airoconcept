@@ -3,6 +3,7 @@
 // Jarayon qoidasi: har bir faol kartada mas'ul + keyingi harakat + aniq muddat.
 import { api } from '../api.js';
 import { renderFunnel, renderLinks } from './crm-analytics.js';
+import { ic, srcIc } from '../ui.js';
 import { esc, mln, money, pct, icons, tone, toast, openModal, act, openDrawer, toLocalInput, toDateInput, fromLocalInput, fmtDT } from '../ui.js';
 
 export const crmMeta = { label: 'CRM', sub: ['Voronka', 'Ro‘yxat', 'Sotuv voronkasi', 'Reklama havolalari', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'], current: () => overlaySub ?? ['board', 'list', 'funnel', 'links'].indexOf(view) };
@@ -12,7 +13,7 @@ export const STAGE_COLORS = {
   new: '#3B82F6', contacted: '#8B5CF6', measure: '#F59E0B', measured: '#F97316', design: '#EC4899',
   offer: '#06B6D4', negotiation: '#6366F1', contract: '#10B981', won: '#12968A', lost: '#94A3B8',
 };
-const SRC_ICON = { Instagram: '📸', Facebook: 'ⓕ', Telegram: '✈︎', Sayt: '🌐', Tavsiya: '🤝', 'Qo‘ng‘iroq': '📞', Google: 'Ⓖ', YouTube: '▶', TikTok: '♪' };
+const SRC_ICON = new Proxy({}, { get: (_, k) => srcIc(k) });
 const isMobile = () => document.documentElement.classList.contains('m');
 const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
@@ -55,8 +56,8 @@ export async function renderCrm(root, ctx) {
   if (card && document.getElementById('leadcard')?.open) card.rerender();
 }
 
-const viewTabs = () => `<div class="seg" role="tablist" aria-label="Ko‘rinish">${[['board', '▦ Kanban'], ['list', '☰ Ro‘yxat'], ['funnel', '📊 Analitika'], ['links', '🔗 Havolalar']]
-  .map(([k, l]) => `<button type="button" role="tab" class="${view === k ? 'on' : ''}" aria-selected="${view === k}" data-view="${k}">${l}</button>`).join('')}</div>`;
+const viewTabs = () => `<div class="seg" role="tablist" aria-label="Ko‘rinish">${[['board', 'kanban', 'Kanban'], ['list', 'list', 'Ro‘yxat'], ['funnel', 'chart', 'Analitika'], ['links', 'link', 'Havolalar']]
+  .map(([k, i, l]) => `<button type="button" role="tab" class="${view === k ? 'on' : ''}" aria-selected="${view === k}" data-view="${k}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
 
 const stageOf = (id) => data.stages.find((s) => s.id === id) || { id, name: id === 'lost' ? 'Yo‘qotilgan' : id };
 const stageIdx = (id) => data.stages.findIndex((s) => s.id === id);
@@ -91,14 +92,14 @@ function draw(root, ctx) {
     </div>
     <div class="crm-actions">
       ${viewTabs()}
-      <button class="btn" id="crm-guide" type="button">📘 Jarayon</button>
-      <button class="btn" id="crm-export" type="button" title="Barcha lidlarni Excel (CSV) faylga yuklab olish">⬇ Excel</button>
-      <button class="btn primary" id="add-lead" type="button">+ Yangi lid</button>
+      <button class="btn" id="crm-guide" type="button">${ic('book')}<span>Jarayon</span></button>
+      <button class="btn" id="crm-export" type="button" title="Barcha lidlarni Excel (CSV) faylga yuklab olish">${ic('sheet')}<span>Excel</span></button>
+      <button class="btn primary" id="add-lead" type="button">${ic('plus')}<span>Yangi lid</span></button>
     </div>
   </div>
 
   <div class="crm-stats">
-    <div><span>Bugun yangi</span><b>${kpis.newToday}</b><small class="${kpis.newDiff > 0 ? 'up' : kpis.newDiff < 0 ? 'down' : ''}">${kpis.newDiff === 0 ? 'kechagidek' : `${kpis.newDiff > 0 ? '▲' : '▼'} ${Math.abs(kpis.newDiff)}`}</small></div>
+    <div><span>Bugun yangi</span><b>${kpis.newToday}</b><small class="${kpis.newDiff > 0 ? 'up' : kpis.newDiff < 0 ? 'down' : ''}">${kpis.newDiff === 0 ? 'kechagidek' : `${ic(kpis.newDiff > 0 ? 'up' : 'down')} ${Math.abs(kpis.newDiff)}`}</small></div>
     <div><span>Lid → sotuv (90 kun)</span><b>${String(kpis.conversion).replace('.', ',')}%</b><small>70% avans</small></div>
     <div><span>Oy savdosi</span><b>${mln(kpis.monthSales)}</b><small>rejaning ${pct(kpis.monthSales, kpis.monthPlan)}%</small><i class="mini-bar"><i style="width:${Math.min(100, pct(kpis.monthSales, kpis.monthPlan))}%"></i></i></div>
     <button type="button" class="${flt.late ? 'on' : ''}" id="kpi-late"><span>Muddati o‘tgan</span><b class="${kpis.late ? 'text-red' : ''}">${kpis.late}</b><small>${kpis.noNext ? `${kpis.noNext} tasida harakat yo‘q` : 'saralash uchun bosing'}</small></button>
@@ -106,11 +107,11 @@ function draw(root, ctx) {
   </div>
 
   <div class="crm-filters">
-    <button type="button" class="fchip ${flt.mine ? 'on' : ''}" data-f="mine">👤 Meniki</button>
-    <button type="button" class="fchip ${flt.late ? 'on' : ''}" data-f="late">⏱ Muddati o‘tgan</button>
+    <button type="button" class="fchip ${flt.mine ? 'on' : ''}" data-f="mine">${ic('user')}Meniki</button>
+    <button type="button" class="fchip ${flt.late ? 'on' : ''}" data-f="late">${ic('clock')}Muddati o‘tgan</button>
     <select class="fsel" id="f-manager" aria-label="Mas’ul"><option value="">Barcha menejerlar</option>${managers.map((u) => `<option value="${u.id}" ${String(u.id) === flt.manager ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>
     <select class="fsel" id="f-source" aria-label="Manba"><option value="">Barcha manbalar</option>${data.sources.map((s) => `<option ${s === flt.source ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
-    ${filtersOn ? '<button type="button" class="fchip clear" id="f-clear">✕ Tozalash</button>' : ''}
+    ${filtersOn ? `<button type="button" class="fchip clear" id="f-clear">${ic('x')}Tozalash</button>` : ''}
   </div>
 
   ${view === 'list' ? listView(leads) : isMobile() ? mobileBoard(leads) : boardView(leads)}`;
@@ -158,11 +159,11 @@ function mobileBoard(leads) {
 function leadCard(l, mobile = false) {
   const [tl, tc] = TEMP[l.temp] || TEMP.warm;
   let extra = '';
-  if (l.stage === 'measure' && l.measure_at) extra = `<span class="lc-chip ${l.measure_confirmed ? 'ok' : 'warn'}">📐 ${fmtDT(l.measure_at)}${l.measure_confirmed ? ' ✓' : ''}</span>`;
+  if (l.stage === 'measure' && l.measure_at) extra = `<span class="lc-chip ${l.measure_confirmed ? 'ok' : 'warn'}">${ic('ruler')}${fmtDT(l.measure_at)}${l.measure_confirmed ? ic('check') : ''}</span>`;
   else if (['offer', 'negotiation'].includes(l.stage)) extra = `<span class="lc-chip">FU ${Math.min(l.followups, 4)}/4</span>`;
   else if (l.stage === 'contract' && l.order_total) { const p = pct(l.order_paid, l.order_total); extra = `<span class="lc-chip ${p >= 70 ? 'ok' : 'warn'}">Avans ${p}%</span>`; }
   else if (l.stage === 'won' && l.order_number) extra = `<span class="lc-chip ok">${esc(l.order_number)} · ishlab chiqarishda</span>`;
-  else if (l.attempts) extra = `<span class="lc-chip">📞 ${l.attempts}× javobsiz</span>`;
+  else if (l.attempts) extra = `<span class="lc-chip">${ic('phoneOff')}${l.attempts}× javobsiz</span>`;
   const next = nextStage(l.stage);
   return `<article class="lc ${l.sla.state !== 'ok' ? `sla-${l.sla.state}` : ''}" ${mobile ? '' : 'draggable="true"'} data-lead="${l.id}" tabindex="0" aria-label="${esc(l.name)}, ${esc(l.item)}">
     <div class="lc-top"><b class="lc-name">${esc(l.name)}</b>${l.sum ? `<span class="lc-sum">${mln(l.sum)}</span>` : ''}</div>
@@ -170,27 +171,27 @@ function leadCard(l, mobile = false) {
     <div class="lc-tags"><span class="tag ${tc}">${tl}</span><span class="lc-src" title="${esc(l.source)}">${SRC_ICON[l.source] || '•'} ${esc(l.source)}</span>${l.region ? `<span class="lc-region">${esc(l.region.split(',')[0])}</span>` : ''}</div>
     ${extra}
     <div class="lc-foot">
-      ${l.stage === 'won' ? '<span class="lc-task ok">✓ Sotuv</span>' : `<span class="lc-task ${l.sla.state}" title="${esc(l.sla.text || l.next_action || '')}">
-        <i>⏱</i>${l.next_action ? `${esc(l.next_action.length > 34 ? `${l.next_action.slice(0, 33)}…` : l.next_action)}` : '<em>Harakat yo‘q</em>'}${l.next_action_at ? ` · ${fmtDT(l.next_action_at)}` : ''}</span>`}
+      ${l.stage === 'won' ? `<span class="lc-task ok">${ic('checkCircle')}Sotuv</span>` : `<span class="lc-task ${l.sla.state}" title="${esc(l.sla.text || l.next_action || '')}">
+        ${ic('clock')}${l.next_action ? `${esc(l.next_action.length > 34 ? `${l.next_action.slice(0, 33)}…` : l.next_action)}` : '<em>Harakat yo‘q</em>'}${l.next_action_at ? ` · ${fmtDT(l.next_action_at)}` : ''}</span>`}
       <span class="lc-av" title="Mas’ul: ${esc(l.manager_name || 'belgilanmagan')}">${esc(l.manager_name ? initials(l.manager_name) : '?')}</span>
     </div>
-    ${mobile && next && next.id !== 'won' ? `<button type="button" class="lc-next" data-next="${l.id}" data-to="${next.id}">Keyingi: ${esc(next.name)} →</button>` : ''}
+    ${mobile && next && next.id !== 'won' ? `<button type="button" class="lc-next" data-next="${l.id}" data-to="${next.id}">Keyingi: ${esc(next.name)} ${ic('arrowRight')}</button>` : ''}
   </article>`;
 }
 
 function listView(leads) {
   const val = (l, k) => (k === 'stage' ? stageIdx(l.stage) : k === 'sum' ? l.sum : k === 'next_action_at' ? (l.next_action_at || '9999') : String(l[k] ?? '').toLowerCase());
   const rows = [...leads].sort((a, b) => (val(a, sort.key) > val(b, sort.key) ? 1 : val(a, sort.key) < val(b, sort.key) ? -1 : 0) * sort.dir);
-  const th = (k, l, cls = '') => `<th class="${cls} sortable ${sort.key === k ? 'sorted' : ''}" data-sort="${k}">${l}${sort.key === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>`;
+  const th = (k, l, cls = '') => `<th class="${cls} sortable ${sort.key === k ? 'sorted' : ''}" data-sort="${k}">${l}${sort.key === k ? `<span class="sort-ar">${sort.dir > 0 ? '↑' : '↓'}</span>` : ''}</th>`;
   const ids = new Set(leads.map((l) => l.id));
   for (const id of [...selected]) if (!ids.has(id)) selected.delete(id);
   const allOn = leads.length && leads.every((l) => selected.has(l.id));
   const staff = data.staff.filter((u) => ['sales', 'head', 'project'].includes(u.position) || data.leads.some((l) => l.manager_id === u.id));
   const bulk = selected.size ? `<div class="bulk-bar"><b>${selected.size} ta tanlandi</b>
     <select id="bulk-action" class="fsel" aria-label="Amal"><option value="">Amalni tanlang…</option>
-      <optgroup label="Mas’ulni o‘zgartirish">${staff.map((u) => `<option value="assign:${u.id}">→ ${esc(u.name)}</option>`).join('')}</optgroup>
-      <optgroup label="Holati"><option value="temp:hot">🔥 Issiq</option><option value="temp:warm">Iliq</option><option value="temp:cold">❄ Sovuq</option></optgroup>
-      <optgroup label="Yo‘qotilgan deb belgilash">${Object.entries(data.lostReasons).map(([k, v]) => `<option value="lost:${k}">✕ ${esc(v)}</option>`).join('')}</optgroup>
+      <optgroup label="Mas’ulni o‘zgartirish">${staff.map((u) => `<option value="assign:${u.id}">${esc(u.name)}</option>`).join('')}</optgroup>
+      <optgroup label="Holati"><option value="temp:hot">Issiq</option><option value="temp:warm">Iliq</option><option value="temp:cold">Sovuq</option></optgroup>
+      <optgroup label="Yo‘qotilgan deb belgilash">${Object.entries(data.lostReasons).map(([k, v]) => `<option value="lost:${k}">${esc(v)}</option>`).join('')}</optgroup>
     </select><button class="btn primary sm" type="button" id="bulk-go">Bajarish</button><button class="btn sm" type="button" id="bulk-clear">Bekor</button></div>` : '';
   return `${bulk}<section class="card list-card"><div class="table-wrap"><table class="tbl crm-tbl">
     <thead><tr><th class="chk"><input type="checkbox" id="sel-all" aria-label="Hammasini belgilash" ${allOn ? 'checked' : ''}></th>${th('name', 'Lid')}${th('stage', 'Bosqich')}${th('sum', 'Summa', 'num')}${th('manager_name', 'Mas’ul')}${th('next_action_at', 'Keyingi harakat')}${th('source', 'Manba')}${th('created_at', 'Yaratilgan')}</tr></thead>
@@ -201,7 +202,7 @@ function listView(leads) {
       <td class="num nowrap">${l.sum ? money(l.sum) : '—'}</td>
       <td class="nowrap"><span class="lc-av sm">${esc(l.manager_name ? initials(l.manager_name) : '?')}</span> ${esc(l.manager_name || '—')}</td>
       <td><span class="next-cell ${l.sla.state}">${l.next_action ? esc(l.next_action) : '<em>yo‘q</em>'}</span><small class="${l.sla.state === 'late' ? 'text-red' : ''}">${l.next_action_at ? fmtDT(l.next_action_at) : ''}${l.sla.state === 'late' ? ` · ${esc(l.sla.text)}` : ''}</small></td>
-      <td>${SRC_ICON[l.source] || ''} ${esc(l.source)}${l.ad_link_name ? `<small title="Reklama havolasi">🔗 ${esc(l.ad_link_name)}</small>` : ''}</td>
+      <td>${SRC_ICON[l.source] || ''} ${esc(l.source)}${l.ad_link_name ? `<small title="Reklama havolasi" class="ic-line">${ic('link')}${esc(l.ad_link_name)}</small>` : ''}</td>
       <td class="nowrap muted">${fmtDT(l.created_at)}</td>
     </tr>`).join('') || '<tr><td colspan="8" class="muted">Lid topilmadi</td></tr>'}</tbody>
   </table></div></section>`;
@@ -358,23 +359,23 @@ function cardHtml(r, hint, composer) {
   <header class="xc-head">
     <div class="xc-title">
       <h2>${esc(l.name)}</h2>
-      <div class="xc-meta"><span class="tag ${tc}">${tl}</span><span>${SRC_ICON[l.source] || ''} ${esc(l.source)}</span>${l.ad_link_name ? `<span title="Reklama havolasi">🔗 ${esc(l.ad_link_name)}</span>` : l.campaign_name ? `<span title="Kampaniya">📣 ${esc(l.campaign_name)}</span>` : ''}
-        ${l.phone ? `<a href="tel:${esc(l.phone.replace(/\s/g, ''))}">📞 ${esc(l.phone)}</a>` : ''}
-        ${r.conversation ? '<a href="#/yozishmalar" data-close-card>💬 Yozishma</a>' : ''}
+      <div class="xc-meta"><span class="tag ${tc}">${tl}</span><span>${SRC_ICON[l.source] || ''} ${esc(l.source)}</span>${l.ad_link_name ? `<span title="Reklama havolasi">${ic('link')}${esc(l.ad_link_name)}</span>` : l.campaign_name ? `<span title="Kampaniya">${ic('megaphone')}${esc(l.campaign_name)}</span>` : ''}
+        ${l.phone ? `<a href="tel:${esc(l.phone.replace(/\s/g, ''))}">${ic('phone')}${esc(l.phone)}</a>` : ''}
+        ${r.conversation ? `<a href="#/yozishmalar" data-close-card>${ic('message')}Yozishma</a>` : ''}
         <span class="muted">#${l.id} · ${fmtDT(l.created_at)}</span></div>
     </div>
     <div class="xc-sum"><small>Summa</small><b>${l.sum ? `${money(l.sum)} so‘m` : '—'}</b></div>
-    <button type="button" class="round-btn" data-close-card aria-label="Yopish">✕</button>
+    <button type="button" class="round-btn" data-close-card aria-label="Yopish">${ic('x')}</button>
   </header>
 
   ${lost ? `<div class="xc-lost">Yo‘qotilgan: <b>${esc(data.lostReasons[l.lost_reason] || 'sabab yo‘q')}</b>${l.lost_note ? ` — ${esc(l.lost_note)}` : ''}<button class="btn sm" type="button" id="xc-reopen">Qayta ochish</button></div>`
     : `<nav class="chevrons" aria-label="Bosqichlar">${data.stages.map((s, i) => `<button type="button" class="chv ${i < idx ? 'done' : i === idx ? 'cur' : ''}" style="--sc:${STAGE_COLORS[s.id]}" ${won || s.id === 'won' ? 'disabled' : ''} data-chv="${s.id}" title="${esc(s.steps)}-qadam · ${esc(s.slaText)}"><span>${esc(s.name)}</span></button>`).join('')}</nav>`}
-  ${hint?.msg ? `<div class="xc-alert">⚠️ ${esc(hint.msg)} — chapdagi maydonlarni to‘ldirib «Saqlash»ni bosing.</div>` : ''}
+  ${hint?.msg ? `<div class="xc-alert">${ic('alert')}<span>${esc(hint.msg)} — chapdagi maydonlarni to‘ldirib «Saqlash»ni bosing.</span></div>` : ''}
 
   <div class="xc-body">
     <aside class="xc-left">
       ${!lost && !won ? `<section class="xc-sec next-box ${l.sla.state}">
-        <div class="xc-sec-h"><b>Keyingi harakat</b>${l.sla.text && l.sla.state !== 'ok' ? `<span class="wait-pill ${l.sla.state}">⏱ ${esc(l.sla.text)}</span>` : ''}</div>
+        <div class="xc-sec-h"><b>Keyingi harakat</b>${l.sla.text && l.sla.state !== 'ok' ? `<span class="wait-pill ${l.sla.state}">${ic('clock')}${esc(l.sla.text)}</span>` : ''}</div>
         <form id="xc-next" class="xc-form">
           <label class="field">Harakat<input name="next_action" value="${esc(l.next_action || '')}" placeholder="Masalan: o‘lchov sanasini kelishish" required></label>
           <div class="grid-2"><label class="field">Muddat<input type="datetime-local" name="next_action_at" value="${toLocalInput(l.next_action_at)}" required></label>
@@ -395,14 +396,14 @@ function cardHtml(r, hint, composer) {
           <div class="grid-2"><label class="field">Holati<select name="temp">${Object.entries(TEMP).map(([k, [v]]) => `<option value="${k}" ${l.temp === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
           <label class="field">Manba<select name="source">${data.sources.map((s) => `<option ${l.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label></div>
         </section>
-        <section class="xc-sec ${idx < 1 && !lost ? 'dim' : ''}"><div class="xc-sec-h"><b>📐 O‘lchov</b>${l.measure_confirmed ? '<span class="chip-sm ok">tasdiqlangan</span>' : ''}</div>
+        <section class="xc-sec ${idx < 1 && !lost ? 'dim' : ''}"><div class="xc-sec-h"><b>${ic('ruler')}O‘lchov</b>${l.measure_confirmed ? '<span class="chip-sm ok">tasdiqlangan</span>' : ''}</div>
           <div class="grid-2"><label class="field">Sana va vaqt<input type="datetime-local" name="measure_at" value="${toLocalInput(l.measure_at)}"></label>
           <label class="field">O‘lchovchi<select name="measurer_id">${staffOpt(l.measurer_id, ['measurer', 'project'])}</select></label></div>
           <label class="field">Manzil<input name="measure_address" value="${esc(l.measure_address || '')}" placeholder="Ko‘cha, uy, mo‘ljal"></label>
           <label class="check-row"><input type="checkbox" name="measure_confirmed" ${l.measure_confirmed ? 'checked' : ''}> Mijoz vaqtni tasdiqladi (1 kun oldin)</label>
           <label class="field">Natija va fayllar<textarea name="measure_files" rows="2" placeholder="O‘lchamlar, foto/video havolasi, xona holati">${esc(l.measure_files || '')}</textarea></label>
         </section>
-        <section class="xc-sec ${idx < 3 && !lost ? 'dim' : ''}"><div class="xc-sec-h"><b>🎨 Dizayn va taklif</b></div>
+        <section class="xc-sec ${idx < 3 && !lost ? 'dim' : ''}"><div class="xc-sec-h"><b>${ic('palette')}Dizayn va taklif</b></div>
           <div class="grid-2"><label class="field">Dizayner<select name="designer_id">${staffOpt(l.designer_id, ['designer', 'constructor'])}</select></label>
           <label class="field">Taklif / shartnoma summasi<input name="sum" type="number" min="0" value="${l.sum || ''}"></label></div>
         </section>
@@ -410,12 +411,12 @@ function cardHtml(r, hint, composer) {
         <div class="xc-save"><button class="btn primary" type="submit">Saqlash${hint?.want ? ` va «${esc(stageOf(hint.want).name)}»ga o‘tkazish` : ''}</button></div>
       </form>
 
-      ${o ? `<section class="xc-sec"><div class="xc-sec-h"><b>📄 Shartnoma ${esc(o.number)}</b><span class="muted">${esc(o.stageName)}</span></div>
+      ${o ? `<section class="xc-sec"><div class="xc-sec-h"><b>${ic('contract')}Shartnoma ${esc(o.number)}</b><span class="muted">${esc(o.stageName)}</span></div>
         <div class="pay-box">
           <div class="row"><span>Summa</span><b>${money(o.total)} so‘m</b></div>
           <div class="row"><span>To‘langan</span><b>${money(o.paid)} (${pct(o.paid, o.total)}%)</b></div>
           <div class="bar70"><i style="width:${Math.min(100, pct(o.paid, o.total))}%"></i><span class="m70"></span></div>
-          <small class="muted">${o.advanceOk ? '✅ 70% avans tushgan — ishlab chiqarishda' : `70% gacha ${money(need70)} so‘m yetishmaydi`}</small>
+          <small class="muted">${o.advanceOk ? '70% avans tushgan — ishlab chiqarishda' : `70% gacha ${money(need70)} so‘m yetishmaydi`}</small>
         </div>
         ${o.rest > 0 ? `<form id="xc-pay" class="xc-form"><div class="grid-2"><label class="field">Summa<input name="amount" type="number" min="1" value="${need70 || o.rest}" required></label>
           <label class="field">Turi<select name="method"><option value="karta">Karta</option><option value="naqd">Naqd</option></select></label></div>
@@ -430,20 +431,20 @@ function cardHtml(r, hint, composer) {
         <div><b>${st.steps}-qadam · ${esc(st.name)}</b><span>Mas’ul: ${esc((st.owners || []).join(' + '))} · ${esc(st.slaText || '')}</span></div>
         <p>${esc(st.todo || '')}</p>
         ${tipsFor.length ? `<details><summary>Real holatlar (${tipsFor.length})</summary><ul class="playbook">${tipsFor.map((p) => `<li><b>${esc(p.when)}</b> → ${esc(p.then)}</li>`).join('')}</ul></details>` : ''}
-        ${!won && nextStage(l.stage) && nextStage(l.stage).id !== 'won' ? `<button class="btn primary sm" type="button" id="xc-advance">Keyingi bosqich: ${esc(nextStage(l.stage).name)} →</button>` : ''}
+        ${!won && nextStage(l.stage) && nextStage(l.stage).id !== 'won' ? `<button class="btn primary sm" type="button" id="xc-advance">Keyingi bosqich: ${esc(nextStage(l.stage).name)} ${ic('arrowRight')}</button>` : ''}
         ${l.stage === 'contract' ? '<small class="muted">70% avans kiritilganda lid o‘zi «Sotuv» bo‘ladi.</small>' : ''}
       </section>` : ''}
 
       ${!lost && !won ? `<section class="composer">
-        <div class="comp-tabs" role="tablist">${[['contact', '📞 Aloqa natijasi'], ['note', '📝 Izoh'], ['task', '✅ Vazifa'], ...(r.conversation ? [['chat', '💬 Yozish']] : [])]
-          .map(([k, lbl]) => `<button type="button" role="tab" class="${composer === k ? 'on' : ''}" data-comp="${k}">${lbl}</button>`).join('')}</div>
+        <div class="comp-tabs" role="tablist">${[['contact', 'phone', 'Aloqa natijasi'], ['note', 'note', 'Izoh'], ['task', 'task', 'Vazifa'], ...(r.conversation ? [['chat', 'message', 'Yozish']] : [])]
+          .map(([k, i, lbl]) => `<button type="button" role="tab" class="${composer === k ? 'on' : ''}" data-comp="${k}">${ic(i)}${lbl}</button>`).join('')}</div>
         ${composer === 'contact' ? `<div class="comp-body">
           <div class="outcomes">
-            <button type="button" class="oc" data-oc="talked">✅ Gaplashildi</button>
-            <button type="button" class="oc" data-oc="no_answer">📵 Ko‘tarmadi${l.attempts ? ` (${l.attempts})` : ''}</button>
-            <button type="button" class="oc" data-oc="message">✉️ Xabar yuborildi</button>
-            <button type="button" class="oc" data-oc="meeting">🤝 Uchrashuv</button>
-            <button type="button" class="oc" data-oc="postponed">⏸ Keyinga qoldirildi</button>
+            <button type="button" class="oc" data-oc="talked">${ic('checkCircle')}Gaplashildi</button>
+            <button type="button" class="oc" data-oc="no_answer">${ic('phoneOff')}Ko‘tarmadi${l.attempts ? ` (${l.attempts})` : ''}</button>
+            <button type="button" class="oc" data-oc="message">${ic('mail')}Xabar yuborildi</button>
+            <button type="button" class="oc" data-oc="meeting">${ic('meet')}Uchrashuv</button>
+            <button type="button" class="oc" data-oc="postponed">${ic('pause')}Keyinga qoldirildi</button>
           </div>
           <form id="xc-oc" class="xc-form" hidden>
             <input type="hidden" name="outcome">
@@ -461,18 +462,18 @@ function cardHtml(r, hint, composer) {
           <label class="field">Muddat<input type="datetime-local" name="dueAt" value="${toLocalInput(new Date(Date.now() + 3 * 3600_000).toISOString())}" required></label></div>
           <div class="xc-actions"><button class="btn primary sm" type="submit">Vazifa berish</button></div></form>` : ''}
         ${composer === 'chat' ? `<form id="xc-chat" class="comp-body xc-form"><textarea name="text" rows="3" placeholder="${esc(r.conversation.channel)} orqali mijozga yozing…" required></textarea>
-          <div class="xc-actions"><a class="btn sm" href="#/yozishmalar" data-close-card>Butun yozishma →</a><button class="btn primary sm" type="submit">Yuborish</button></div></form>` : ''}
+          <div class="xc-actions"><a class="btn sm" href="#/yozishmalar" data-close-card>Butun yozishma ${ic('arrowRight')}</a><button class="btn primary sm" type="submit">Yuborish</button></div></form>` : ''}
       </section>` : ''}
 
       <section class="xc-feed" aria-label="Lenta">
         ${r.tasks.filter((t) => !t.done).length ? `<div class="feed-group"><div class="feed-h">Rejalashtirilgan</div>${r.tasks.filter((t) => !t.done).map((t) => `
-          <div class="feed-item task ${new Date(t.due_at) < new Date() ? 'late' : ''}"><span class="fi-ic">✅</span><div><b>${esc(t.title)}</b><small>${esc(t.assignee_name || 'mas’ul yo‘q')} · ${fmtDT(t.due_at)}</small></div></div>`).join('')}</div>` : ''}
+          <div class="feed-item task ${new Date(t.due_at) < new Date() ? 'late' : ''}"><span class="fi-ic">${ic('task')}</span><div><b>${esc(t.title)}</b><small>${esc(t.assignee_name || 'mas’ul yo‘q')} · ${fmtDT(t.due_at)}</small></div></div>`).join('')}</div>` : ''}
         <div class="feed-group"><div class="feed-h">Tarix</div>
         ${r.activities.map((a) => `<div class="feed-item k-${esc(a.kind)} ${a.outcome ? `o-${esc(a.outcome)}` : ''}">
-          <span class="fi-ic">${a.kind === 'stage' ? '⇢' : a.kind === 'note' ? '📝' : a.outcome === 'no_answer' ? '📵' : a.outcome === 'talked' ? '📞' : a.outcome === 'message' ? '✉️' : a.outcome === 'meeting' ? '🤝' : a.outcome === 'postponed' ? '⏸' : '•'}</span>
+          <span class="fi-ic">${ic(a.kind === 'stage' ? 'stage' : a.kind === 'note' ? 'note' : { no_answer: 'phoneOff', talked: 'phone', message: 'mail', meeting: 'meet', postponed: 'pause' }[a.outcome] || (a.kind === 'payment' ? 'contract' : 'sparkles'))}</span>
           <div><b>${esc(a.user_name || (a.kind === 'system' ? 'Tizim' : 'AI agent'))}</b>${a.outcome && data.outcomes[a.outcome] ? ` <span class="tl-oc">${esc(data.outcomes[a.outcome])}</span>` : ''}<time>${fmtDT(a.created_at)}</time>
           ${a.text ? `<p>${esc(a.text)}</p>` : ''}</div></div>`).join('') || '<p class="muted">Hali yozuv yo‘q</p>'}
-        ${r.tasks.filter((t) => t.done).map((t) => `<div class="feed-item done"><span class="fi-ic">✓</span><div><b>${esc(t.title)}</b><small>${esc(t.assignee_name || '')} · bajarildi</small></div></div>`).join('')}
+        ${r.tasks.filter((t) => t.done).map((t) => `<div class="feed-item done"><span class="fi-ic">${ic('check')}</span><div><b>${esc(t.title)}</b><small>${esc(t.assignee_name || '')} · bajarildi</small></div></div>`).join('')}
         </div>
       </section>
     </main>
@@ -558,7 +559,7 @@ function bindCard(dlg, r, ctx, hint, { setComposer, after }) {
   const pf = dlg.querySelector('#xc-pay');
   if (pf) pf.onsubmit = (e) => { e.preventDefault(); act(pf.querySelector('[type=submit]'), async () => {
     const x = await api.post(`/crm/leads/${l.id}/payment`, { amount: Number(pf.amount.value), method: pf.method.value });
-    await after(x.stage === 'won' ? '🎉 70% avans tushdi — sotuv amalga oshdi, buyurtma ishlab chiqarishga topshirildi' : 'To‘lov qabul qilindi');
+    await after(x.stage === 'won' ? '70% avans tushdi — sotuv amalga oshdi, buyurtma ishlab chiqarishga topshirildi' : 'To‘lov qabul qilindi');
   }); };
   dlg.querySelector('#xc-lost')?.addEventListener('click', () => openModal({
     title: `${l.name} — yo‘qotildi`,
@@ -630,7 +631,7 @@ function openLost() {
         <div class="hbars">${x.reasons.map((y) => `<div class="hbar"><span class="hl">${esc(y.name)}</span><span class="ht"><i style="width:${(y.count / max) * 100}%;background:var(--c-expense)"></i></span><span class="hv">${y.count}</span></div>`).join('') || '<p class="muted">Yo‘q</p>'}</div>
       </section>
       <section class="lp-sec"><h3>So‘nggi yo‘qotilganlar</h3>
-        <ul class="lp-tasks">${x.leads.map((y) => `<li><span>✕</span><div><a href="#" data-open-lost="${y.id}">${esc(y.name)}</a> — ${esc(y.item)}<small>${esc(data.lostReasons[y.lost_reason] || 'sabab yo‘q')}${y.lost_note ? ` · ${esc(y.lost_note)}` : ''} · ${fmtDT(y.updated_at)}</small></div></li>`).join('')}</ul>
+        <ul class="lp-tasks">${x.leads.map((y) => `<li><span>${ic('x')}</span><div><a href="#" data-open-lost="${y.id}">${esc(y.name)}</a> — ${esc(y.item)}<small>${esc(data.lostReasons[y.lost_reason] || 'sabab yo‘q')}${y.lost_note ? ` · ${esc(y.lost_note)}` : ''} · ${fmtDT(y.updated_at)}</small></div></li>`).join('')}</ul>
       </section>`;
       el.querySelectorAll('[data-open-lost]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); document.querySelector('dialog.drawer')?.close(); openLead(Number(a.dataset.openLost), lastCtx); }));
     },

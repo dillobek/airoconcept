@@ -1,6 +1,6 @@
 // Yozishmalar: Instagram, Facebook va Telegram mijozlari bilan barcha suhbatlar (har bir xabar saqlanadi) + Avto-javob
 import { api } from '../api.js';
-import { esc, icons, toast, act } from '../ui.js';
+import { esc, icons, toast, act, ic } from '../ui.js';
 
 export const inboxMeta = { label: 'Yozishmalar', sub: ['Suhbatlar', 'Avto-javob'], current: () => (st.tab === 'rules' ? 1 : 0) };
 
@@ -10,7 +10,7 @@ const CH = {
   telegram: { name: 'Telegram', cls: 'ch-tg', short: 'TG' },
 };
 const STAGE = { new: 'Yangi', contacted: 'Bog‘lanildi', measure: 'O‘lchov', offer: 'Taklif', contract: 'Shartnoma', lost: 'Yo‘qotilgan' };
-const SENDER = { auto: '⚡ Avto-javob', ai: '🤖 AI', client: '' };
+const SENDER = { auto: 'Avto-javob', ai: 'AI', client: '' };
 
 // Sahifa qayta chizilganda ham saqlanadigan holat
 const st = { tab: 'chats', channel: '', status: '', q: '', sel: null, drafts: new Map(), rules: null };
@@ -77,7 +77,7 @@ export async function renderInbox(root, ctx) {
         ${list.conversations.map((c) => convRow(c)).join('') || `<p class="empty" style="margin:8px">${st.q || st.channel || st.status ? 'Mos suhbat topilmadi' : 'Hozircha yozishma yo‘q. Meta va Telegram ulangach, mijozlar xabarlari shu yerga tushadi.'}</p>`}
       </div>
     </section>`}
-    ${thread ? threadView(thread) : (isMobile() ? '' : '<section class="ib-main card ib-empty"><div>💬</div><p>Suhbatni tanlang</p><small class="muted">Instagram, Facebook va Telegram xabarlari bir joyda</small></section>')}
+    ${thread ? threadView(thread) : (isMobile() ? '' : `<section class="ib-main card ib-empty"><div>${ic('message')}</div><p>Suhbatni tanlang</p><small class="muted">Instagram, Facebook va Telegram xabarlari bir joyda</small></section>`)}
   </div>`;
 
   // ---- hodisalar ----
@@ -161,7 +161,7 @@ function threadView({ conversation: c, messages }) {
     const who = m.direction === 'out' ? (SENDER[m.sender] ?? esc(m.sender)) : '';
     return `${sep}<div class="ib-msg ${m.direction} ${m.sender === 'auto' || m.sender === 'ai' ? 'bot' : ''} ${m.status === 'failed' ? 'failed' : ''}">
       <div class="ib-bubble">${esc(m.text).replace(/\n/g, '<br>')}</div>
-      <div class="ib-meta">${who ? `<span>${who}</span>` : ''}<time title="${timeFull(m.created_at)}">${new Date(m.created_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</time>${m.status === 'failed' ? `<span class="text-red" title="${esc(m.error || '')}">⚠ yuborilmadi</span>` : ''}</div>
+      <div class="ib-meta">${who ? `<span>${who}</span>` : ''}<time title="${timeFull(m.created_at)}">${new Date(m.created_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</time>${m.status === 'failed' ? `<span class="text-red" title="${esc(m.error || '')}">${ic('alert')}yuborilmadi</span>` : ''}</div>
     </div>`;
   }).join('');
   const quick = ['Assalomu alaykum! Bepul o‘lchovga qachon qulay?', 'Telefon raqamingizni qoldirsangiz, menejer qo‘ng‘iroq qiladi.', 'Rahmat! Katalogni hozir yuboraman.'];
@@ -174,14 +174,14 @@ function threadView({ conversation: c, messages }) {
         <small>${ch.name}${c.username ? ` · @${esc(c.username)}` : ''}${c.lead_phone ? ` · ${esc(c.lead_phone)}` : ''}</small>
       </div>
       <div class="ib-actions">
-        <button type="button" class="btn sm" id="ib-bot" data-paused="${robotPaused ? 1 : 0}" title="Bu suhbatda avto-javobni boshqarish">${robotPaused ? '⚡ Avto-javobni yoqish' : '✋ Men javob beraman'}</button>
+        <button type="button" class="btn sm" id="ib-bot" data-paused="${robotPaused ? 1 : 0}" title="Bu suhbatda avto-javobni boshqarish">${robotPaused ? `${ic('zap')}Avto-javobni yoqish` : `${ic('user')}Men javob beraman`}</button>
         <button type="button" class="btn sm" id="ib-close">${c.status === 'closed' ? 'Qayta ochish' : 'Yopish'}</button>
       </div>
     </header>
     ${c.lead_id ? `<button type="button" class="ib-lead" id="ib-lead">
       <span>CRM: <b>${esc(c.lead_name || '')}</b> · ${esc(c.lead_item || '')}</span>
       <span class="pill p-ok">${esc(STAGE[c.lead_stage] || c.lead_stage || '')}</span>
-      ${c.campaign_name ? `<span class="pill ib-camp" title="Reklama kampaniyasi">📣 ${esc(c.campaign_name)}</span>` : ''}
+      ${c.campaign_name ? `<span class="pill ib-camp" title="Reklama kampaniyasi">${ic('megaphone')}${esc(c.campaign_name)}</span>` : ''}
     </button>` : ''}
     <div class="ib-msgs" aria-live="polite">${bubbles || '<p class="empty">Xabarlar yo‘q</p>'}</div>
     <div class="ib-quick">${quick.map((x) => `<button type="button" data-quick="${esc(x)}">${esc(x)}</button>`).join('')}</div>
@@ -213,7 +213,7 @@ async function renderRules(root, ctx, canEdit) {
     <div class="kpi"><span>AI javoblari</span><strong>${stats.ai}</strong><small>${r.useAI ? 'AI yoqilgan' : 'AI o‘chiq'}</small></div>
     <div class="kpi"><span>Operator javoblari</span><strong>${stats.operator}</strong><small>Xodimlar yozgan</small></div>
   </div>
-  ${canEdit ? '' : '<div class="ib-banner">🔒 Faqat ko‘rish: qoidalarni rahbar (Sozlamalar ruxsati) o‘zgartiradi.</div>'}
+  ${canEdit ? '' : `<div class="ib-banner">${ic('lock')}Faqat ko‘rish: qoidalarni rahbar (Sozlamalar ruxsati) o‘zgartiradi.</div>`}
   <form class="ib-rules" id="rules-form">
     <section class="card">
       <div class="card-head"><h2 class="sm">Asosiy</h2>
@@ -272,6 +272,6 @@ function kwRow(k, i, dis) {
   return `<div class="kw-row">
     <label class="field">Kalit so‘zlar<input name="kw_m" value="${esc(k.match)}" placeholder="narx, qancha, цена" ${dis}></label>
     <label class="field">Javob<textarea name="kw_r" rows="2" ${dis}>${esc(k.reply)}</textarea></label>
-    ${dis ? '' : `<button type="button" class="kw-del" data-kw-del="${i}" aria-label="Qoidani o‘chirish">✕</button>`}
+    ${dis ? '' : `<button type="button" class="kw-del" data-kw-del="${i}" aria-label="Qoidani o‘chirish">${ic('x')}</button>`}
   </div>`;
 }

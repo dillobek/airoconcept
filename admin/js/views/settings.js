@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, toast, act } from '../ui.js';
+import { esc, toast, act, ic } from '../ui.js';
 
 export const settingsMeta = { label: 'Sozlamalar', sub: ['Telegram bot', 'Meta (Instagram, Facebook)', 'Demo ma’lumotlar'] };
 
@@ -152,13 +152,13 @@ export async function renderSettings(root, ctx) {
     if (!Object.keys(body).length) return toast('O‘zgartirish yo‘q');
     act(mf.querySelector('[type=submit]'), async () => {
       const r = await api.put('/settings/meta', body);
-      toast(r.subscribeError ? `Saqlandi, lekin sahifani obuna qilib bo‘lmadi: ${r.subscribeError}` : r.subscribed ? 'Saqlandi va sahifa webhook’ga obuna qilindi ✅' : 'Meta sozlamalari saqlandi');
+      toast(r.subscribeError ? `Saqlandi, lekin sahifani obuna qilib bo‘lmadi: ${r.subscribeError}` : r.subscribed ? 'Saqlandi va sahifa webhook’ga obuna qilindi' : 'Meta sozlamalari saqlandi');
       ctx.refresh();
     });
   };
   root.querySelector('#meta-test')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
     const r = await api.post('/settings/meta/test');
-    const parts = [r.page && `Sahifa: ${r.page}`, r.instagram && `Instagram: ${r.instagram}`, r.subscribed === false && '⚠️ sahifa webhook’ga obuna emas', r.subscribed && 'obuna ✓', r.pageError, r.adAccount && `Kabinet: ${r.adAccount}`, r.adsError].filter(Boolean);
+    const parts = [r.page && `Sahifa: ${r.page}`, r.instagram && `Instagram: ${r.instagram}`, r.subscribed === false && 'sahifa webhook’ga obuna emas', r.subscribed && 'obuna faol', r.pageError, r.adAccount && `Kabinet: ${r.adAccount}`, r.adsError].filter(Boolean);
     toast(parts.join(' · ') || 'Tekshiradigan narsa yo‘q');
   }));
   root.querySelectorAll('[data-meta-del]').forEach((b) => (b.onclick = () => {

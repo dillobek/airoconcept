@@ -1,6 +1,6 @@
 // Reklama: Meta Ads (Facebook/Instagram — Marketing API orqali) va Telegram Ads (deep-link + qo'lda xarajat)
 import { api } from '../api.js';
-import { esc, money, mln, toast, act, openModal, icons, tone } from '../ui.js';
+import { esc, money, mln, toast, act, openModal, icons, tone, ic } from '../ui.js';
 
 export const adsMeta = { label: 'Reklama', sub: ['Meta Ads', 'Telegram Ads'], current: () => (st.tab === 'telegram' ? 1 : 0) };
 
@@ -152,7 +152,7 @@ function row(c, d, maxCpl) {
     <td>${cplCell(c, maxCpl)}</td>
     <td class="r">${c.contracts}</td>
     <td class="r">${c.revenue ? som(c.revenue) : '—'}</td>
-    ${c.platform === 'telegram' ? `<td class="r nowrap"><button type="button" class="icon-btn" data-edit="${c.id}" aria-label="Tahrirlash">✎</button><button type="button" class="icon-btn" data-del="${c.id}" aria-label="O‘chirish">✕</button></td>` : ''}
+    ${c.platform === 'telegram' ? `<td class="r nowrap"><button type="button" class="icon-btn" data-edit="${c.id}" aria-label="Tahrirlash">${ic('edit')}</button><button type="button" class="icon-btn" data-del="${c.id}" aria-label="O‘chirish">${ic('trash')}</button></td>` : ''}
   </tr>`;
 }
 
@@ -167,6 +167,6 @@ function mobileCard(c, d) {
       <div><small>Shartnoma</small><b>${c.contracts}</b></div>
     </div>
     ${c.platform === 'telegram' ? `<div class="ad-m-foot">${l ? `<button type="button" class="link-chip" data-copy="${esc(l)}">ad_${esc(c.code)} ⧉</button>` : '<small class="muted">Bot ulanmagan</small>'}
-      <span><button type="button" class="icon-btn" data-edit="${c.id}" aria-label="Tahrirlash">✎</button><button type="button" class="icon-btn" data-del="${c.id}" aria-label="O‘chirish">✕</button></span></div>` : ''}
+      <span><button type="button" class="icon-btn" data-edit="${c.id}" aria-label="Tahrirlash">${ic('edit')}</button><button type="button" class="icon-btn" data-del="${c.id}" aria-label="O‘chirish">${ic('trash')}</button></span></div>` : ''}
   </div>`;
 }

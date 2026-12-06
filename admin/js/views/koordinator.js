@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, icons, tone, toast, openModal, act, fmtDT, mln } from '../ui.js';
+import { esc, icons, tone, toast, openModal, act, fmtDT, mln, ic } from '../ui.js';
 
 export const coordMeta = { label: 'Koordinator', sub: ['Bugungi nazorat', 'Vazifalar', 'Xodimlar', 'Kunlik hisobotlar', 'Kalendar'], current: () => TABS.findIndex((t) => t[0] === tab) };
 
@@ -169,7 +169,7 @@ async function renderTasks(root, ctx) {
         <td>${esc(t.assignee_name || '—')}</td>
         <td class="nowrap ${t.status === 'late' && !t.done ? 'text-red' : ''}">${fmtDT(t.due_at)}</td>
         <td><span class="pill ${t.done ? 'p-ok' : DUE[t.status]}">${t.done ? 'Bajarildi' : esc(t.dueText)}</span></td>
-        <td class="num nowrap"><button class="icon-btn" data-edit="${t.id}" aria-label="Tahrirlash">✎</button>${t.stage && !t.done ? '' : `<button class="icon-btn" data-del="${t.id}" aria-label="O‘chirish">✕</button>`}</td>
+        <td class="num nowrap"><button class="icon-btn" data-edit="${t.id}" aria-label="Tahrirlash">${ic('edit')}</button>${t.stage && !t.done ? '' : `<button class="icon-btn" data-del="${t.id}" aria-label="O‘chirish">${ic('trash')}</button>`}</td>
       </tr>`).join('') || '<tr><td colspan="6" class="muted">Vazifa topilmadi</td></tr>'}</tbody>
     </table></div>
   </section>`;
@@ -236,7 +236,7 @@ async function renderReports(root, ctx) {
   root.innerHTML = `
   ${ctx.topbar()}
   <div class="page-head"><div><h1>Kunlik hisobotlar</h1><p>Oxirgi 14 kun: rejalashtirilgan va bajarilgan ishlar, bosqich tasdiqlari, sotuv va kassa</p></div>
-    <button class="btn" id="rep-send" type="button">📨 Bugungi hisobotni Telegram’ga yuborish</button></div>
+    <button class="btn" id="rep-send" type="button">${ic('send')}Bugungi hisobotni Telegram’ga yuborish</button></div>
   ${tabsHtml()}
   <section class="card">
     <div class="card-head"><h2 class="sm">Vazifalar: reja va bajarilish</h2><span class="legend"><i class="lg-a"></i>Reja <i class="lg-b"></i>Bajarildi</span></div>
@@ -252,7 +252,7 @@ async function renderReports(root, ctx) {
   </div>
   <div class="split">
     <section class="card main"><h2 class="sm">Bajarilgan ishlar — ${dname(sel.date)}</h2>
-      <ul class="lp-tasks">${d.detail.map((t) => `<li class="done"><span>✓</span><div>${esc(t.title)}<small>${esc(t.assignee || '—')} · ${fmtDT(t.done_at)}${new Date(t.done_at) > new Date(t.due_at) ? ' · <b class="text-red">kechikib</b>' : ''}</small></div></li>`).join('') || '<li class="muted">Bu kunda bajarilgan ish yo‘q</li>'}</ul>
+      <ul class="lp-tasks">${d.detail.map((t) => `<li class="done"><span>${ic('check')}</span><div>${esc(t.title)}<small>${esc(t.assignee || '—')} · ${fmtDT(t.done_at)}${new Date(t.done_at) > new Date(t.due_at) ? ' · <b class="text-red">kechikib</b>' : ''}</small></div></li>`).join('') || '<li class="muted">Bu kunda bajarilgan ish yo‘q</li>'}</ul>
     </section>
     <aside class="side"><section class="card"><h2 class="sm">Xodimlar bo‘yicha</h2>
       ${d.people.map((p) => `<div class="hbar"><span class="hl">${esc(p.name)}</span><span class="ht"><i style="width:${(p.c / Math.max(1, d.people[0].c)) * 100}%"></i></span><span class="hv">${p.c}</span></div>`).join('') || '<p class="muted">—</p>'}
@@ -307,7 +307,7 @@ async function renderCalendar(root, ctx) {
     <aside class="side"><section class="card"><h2 class="sm">${cd}-${MONTHS[cm]} ${cy}</h2>
       <ul class="cal-list">${dayEvents.map((e) => `<li class="ev-row ev-${e.type} ${e.done ? 'done' : ''} ${e.late ? 'late' : ''}">
         <time>${new Date(e.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</time>
-        <div><b>${esc(e.title)}</b><small>${[e.who, e.sub, e.type === 'measure' ? (e.confirmed ? 'tasdiqlangan ✓' : 'tasdiqlanmagan') : ''].filter(Boolean).map(esc).join(' · ')}</small></div></li>`).join('') || '<li class="muted">Bu kunda reja yo‘q</li>'}</ul>
+        <div><b>${esc(e.title)}</b><small>${[e.who, e.sub, e.type === 'measure' ? (e.confirmed ? 'tasdiqlangan' : 'tasdiqlanmagan') : ''].filter(Boolean).map(esc).join(' · ')}</small></div></li>`).join('') || '<li class="muted">Bu kunda reja yo‘q</li>'}</ul>
     </section></aside>
   </div>`;
   bindTabs(root, ctx);

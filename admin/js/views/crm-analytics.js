@@ -1,6 +1,6 @@
 // CRM: "Sotuv voronkasi" analitikasi va "Reklama havolalari" (UTM + qisqa redirect) generatori
 import { api } from '../api.js';
-import { esc, mln, money, toast, act, openDrawer, fmtDT } from '../ui.js';
+import { esc, mln, money, toast, act, openDrawer, fmtDT, ic } from '../ui.js';
 
 const STAGE_COLORS = {
   new: '#3B82F6', contacted: '#8B5CF6', measure: '#F59E0B', measured: '#F97316', design: '#EC4899',
@@ -122,7 +122,7 @@ export async function renderLinks(root, ctx, head) {
           <label class="field">Landing sahifa domeni yoki manzili
             <input name="url" required placeholder="test.uz yoki test.uz/oshxona" list="ln-domains" inputmode="url" autocapitalize="off" spellcheck="false"></label>
           <datalist id="ln-domains">${d.domains.map((x) => `<option value="${esc(x)}">`).join('')}${d.botUsername ? `<option value="t.me/${esc(d.botUsername)}">` : ''}</datalist>
-          <div class="ln-chips">${d.domains.slice(0, 4).map((x) => `<button type="button" class="fchip" data-dom="${esc(x)}">${esc(x)}</button>`).join('')}${d.botUsername ? `<button type="button" class="fchip" data-dom="t.me/${esc(d.botUsername)}">✈︎ Telegram bot</button>` : ''}</div>
+          <div class="ln-chips">${d.domains.slice(0, 4).map((x) => `<button type="button" class="fchip" data-dom="${esc(x)}">${esc(x)}</button>`).join('')}${d.botUsername ? `<button type="button" class="fchip" data-dom="t.me/${esc(d.botUsername)}">${ic('plane')}Telegram bot</button>` : ''}</div>
         </div></div>
         <div class="ln-step"><span>2</span><div class="ln-fields">
           <label class="field">Reklama qayerda<select name="channel">${Object.entries(d.channels).map(([k, c]) => `<option value="${k}">${esc(c.label)}</option>`).join('')}</select></label>
@@ -133,9 +133,9 @@ export async function renderLinks(root, ctx, head) {
           <label class="field">Nomi (ixtiyoriy)<input name="name" placeholder="avtomatik: kanal · kampaniya"></label>
         </div></div>
         <div class="ln-preview" id="ln-preview" hidden></div>
-        <button class="btn primary" type="submit">🔗 Havola yaratish</button>
+        <button class="btn primary" type="submit">${ic('link')}<span>Havola yaratish</span></button>
       </form>
-      <div id="ln-result">${lastCreated ? `<div class="ln-done"><small class="muted">✅ Tayyor. Reklamaga shu havolani qo‘ying:</small>
+      <div id="ln-result">${lastCreated ? `<div class="ln-done"><small class="muted">Tayyor. Reklamaga shu havolani qo‘ying:</small>
           <div class="ln-short"><b class="mono">${esc(lastCreated.shortUrl)}</b><button class="btn sm primary" type="button" data-copy-text="${esc(lastCreated.shortUrl)}">Nusxalash</button></div>
           <small class="muted">To‘liq UTM manzil (qisqa havola ishlatilmasa):</small><code class="ln-full">${esc(lastCreated.fullUrl)}</code></div>` : ''}</div>
     </section>
@@ -146,7 +146,7 @@ export async function renderLinks(root, ctx, head) {
         <li>Reklamaga <b>qisqa havolani</b> qo‘yasiz: <code>${esc(d.shortBase)}/r/…</code>. Har bir bosish (klik) hisoblanadi, bot va oldindan ko‘rishlar hisobga kirmaydi.</li>
         <li>Havola mijozni landing sahifaga UTM belgilar bilan olib boradi.</li>
         <li>Landing sahifaga bir marta shu skriptni qo‘shing — telefon raqamli har qanday forma lidni CRM’ga shu reklama nomi bilan yuboradi:
-          <div class="ln-code"><code id="ln-snippet">&lt;script src="${esc(d.tracker)}" defer&gt;&lt;/script&gt;</code><button class="btn sm" type="button" data-copy="#ln-snippet">Nusxalash</button></div></li>
+          <div class="ln-code"><code id="ln-snippet">&lt;script src="${esc(d.tracker)}" defer&gt;&lt;/script&gt;</code><button class="btn sm" type="button" data-copy="#ln-snippet">${ic('copy')}<span>Nusxalash</span></button></div></li>
         <li>Telegram botga yo‘naltirilsa (t.me/…), botga /start bosgan mijoz ham shu havolaga yoziladi.</li>
       </ol>
       ${d.canSettings ? `<details class="ln-base"><summary class="muted">Qisqa havola domeni: <b>${esc(d.shortBase)}</b></summary>
@@ -161,8 +161,8 @@ export async function renderLinks(root, ctx, head) {
       <thead><tr><th>Havola</th><th>Qayerga</th><th class="num">Klik</th><th class="num">Lid</th><th class="num">Konv.</th><th class="num">O‘lchov</th><th class="num">Sotuv</th><th class="num">Daromad</th><th class="num">Xarajat</th><th class="num">1 lid</th><th class="num">ROMI</th><th></th></tr></thead>
       <tbody>${[...active, ...archived].map((l) => `<tr class="${l.active ? '' : 'row-done'}" data-link="${l.id}">
         <td><b>${esc(l.name)}</b><small><span class="ch-pill">${esc(l.channelLabel)}</span> <a href="${esc(l.shortUrl)}" target="_blank" rel="noopener" class="mono">${esc(l.shortUrl.replace(/^https?:\/\//, ''))}</a>
-          <button type="button" class="icon-btn xs" data-copy-text="${esc(l.shortUrl)}" title="Nusxalash" aria-label="Qisqa havolani nusxalash">⧉</button></small></td>
-        <td class="muted">${l.telegram ? '✈︎ ' : ''}${esc(l.domain)}${l.utm.campaign ? `<small>${esc(l.utm.campaign)}${l.utm.content ? ` · ${esc(l.utm.content)}` : ''}</small>` : ''}</td>
+          <button type="button" class="icon-btn xs" data-copy-text="${esc(l.shortUrl)}" title="Nusxalash" aria-label="Qisqa havolani nusxalash">${ic('copy')}</button></small></td>
+        <td class="muted">${l.telegram ? ic('plane') : ic('globe')}${esc(l.domain)}${l.utm.campaign ? `<small>${esc(l.utm.campaign)}${l.utm.content ? ` · ${esc(l.utm.content)}` : ''}</small>` : ''}</td>
         <td class="num">${fmtN(l.clicks)}<small class="muted">${fmtN(l.uniqueClicks)} noyob</small></td>
         <td class="num"><b>${l.leads}</b></td><td class="num">${l.cr != null ? `${String(l.cr).replace('.', ',')}%` : '—'}</td>
         <td class="num">${l.measures}</td><td class="num"><b>${l.won}</b></td>

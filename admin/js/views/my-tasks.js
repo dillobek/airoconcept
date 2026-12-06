@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, icons, toast, act } from '../ui.js';
+import { esc, icons, toast, act, ic } from '../ui.js';
 
 
 export const myTasksMeta = { label: 'Mening vazifalarim', sub: ['Bugun', 'Hammasi'], current: () => (mtab === 'all' ? 1 : 0) };
@@ -80,8 +80,8 @@ function qcDialog(t, checks, ctx) {
   f.onsubmit = (e) => { e.preventDefault(); act(f.querySelector('[type=submit]'), async () => {
     const body = { checks: Object.fromEntries(Object.keys(checks).map((k) => [k, f[k].checked])), note: f.note.value };
     const r = await api.post(`/coord/tasks/${t.id}/qc`, body);
-    if (r.passed) { await api.patch(`/coord/tasks/${t.id}`, { done: true, note: 'Sifat nazoratidan o‘tdi' }); toast('✅ Sifat nazoratidan o‘tdi — qadoqlashga yuborildi'); }
-    else toast('⚠️ Nuqson qayd qilindi — tuzatish vazifasi ochildi');
+    if (r.passed) { await api.patch(`/coord/tasks/${t.id}`, { done: true, note: 'Sifat nazoratidan o‘tdi' }); toast('Sifat nazoratidan o‘tdi — qadoqlashga yuborildi'); }
+    else toast('Nuqson qayd qilindi — tuzatish vazifasi ochildi');
     dlg.close(); ctx.refresh();
   }); };
   dlg.showModal();

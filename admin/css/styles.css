@@ -867,9 +867,8 @@ table.compact td, table.compact th { padding: 10px 6px; }
 /* =====================================================================================
    PREMIUM QATLAM (v2): yumshoq soyalar, aniq chegaralar, zamonaviy boshqaruv elementlari
    ===================================================================================== */
+:root:not([data-theme="dark"]) { --bg: #F2F5F4; --line: #E3E9E7; }
 :root {
-  --bg: #F2F5F4;
-  --line: #E3E9E7;
   --shadow-sm: 0 1px 2px rgba(16,32,30,.05);
   --shadow: 0 1px 2px rgba(16,32,30,.04), 0 6px 20px -6px rgba(16,32,30,.10);
   --shadow-lg: 0 2px 6px rgba(16,32,30,.06), 0 24px 48px -12px rgba(16,32,30,.22);
@@ -1326,3 +1325,63 @@ dialog.xcard[open] { animation: xc-in .18s ease-out; }
 .bulk-bar { position: sticky; top: 72px; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--dark); color: #fff; border-radius: 14px; padding: 8px 12px; box-shadow: var(--shadow-lg); }
 .bulk-bar .fsel { min-width: 240px; color: var(--text); }
 .bulk-bar .btn:not(.primary) { background: transparent; color: #fff; border-color: rgba(255,255,255,.25); }
+
+/* ===================== SVG ikonkalar ===================== */
+.ic { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: -3px; }
+.btn, .fchip, .seg button, .comp-tabs button, .oc, .xc-meta a, .xc-meta span, .lc-chip, .lc-task, .wait-pill, .ch-pill, .text-green, .gate-warn, .ib-banner, .ib-camp, .lead-phone { display: inline-flex; align-items: center; gap: 6px; }
+.btn .ic { width: 17px; height: 17px; }
+.btn.sm .ic { width: 15px; height: 15px; }
+.seg button { justify-content: center; }
+.seg button .ic { width: 16px; height: 16px; opacity: .7; }
+.seg button.on .ic { opacity: 1; color: var(--primary); }
+[data-theme="dark"] .seg button.on .ic { color: var(--brand); }
+.fchip .ic { width: 15px; height: 15px; opacity: .75; }
+.fchip.on .ic { opacity: 1; }
+.btn.primary .ic { stroke-width: 2.2; }
+.crm-stats small .ic { width: 13px; height: 13px; vertical-align: -2px; stroke-width: 2.2; }
+.crm-stats small.up .ic, .crm-stats small.down .ic { margin-right: 2px; }
+.ic.src { width: 14px; height: 14px; color: var(--muted); vertical-align: -2px; }
+.lc-src { display: inline-flex; align-items: center; gap: 4px; }
+.lc-chip .ic { width: 13px; height: 13px; }
+.lc-chip { gap: 4px; }
+.lc-task { display: block; }
+.lc-task .ic { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; }
+.lc-next { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.lc-next .ic { width: 14px; height: 14px; }
+.ic-line { display: flex !important; align-items: center; gap: 4px; }
+.ic-line .ic, td small .ic { width: 13px; height: 13px; }
+.xc-meta a, .xc-meta span { gap: 5px; }
+.xc-meta .ic { width: 15px; height: 15px; color: var(--muted); }
+.xc-meta a .ic { color: currentColor; }
+.xc-sec-h b { display: inline-flex; align-items: center; gap: 7px; }
+.xc-sec-h b .ic { color: var(--brand); width: 17px; height: 17px; }
+.xc-alert { display: flex; gap: 8px; align-items: flex-start; }
+.xc-alert .ic { width: 17px; height: 17px; margin-top: 1px; }
+.wait-pill .ic { width: 13px; height: 13px; }
+.comp-tabs button { gap: 7px; }
+.comp-tabs button .ic { width: 16px; height: 16px; opacity: .65; }
+.comp-tabs button.on .ic { opacity: 1; }
+.oc { gap: 7px !important; }
+.oc .ic { width: 16px; height: 16px; color: var(--muted); }
+.oc[data-oc="talked"] .ic { color: var(--primary); }
+.oc[data-oc="no_answer"] .ic { color: var(--red); }
+.fi-ic .ic { width: 16px; height: 16px; color: var(--muted); }
+.feed-item.k-stage .fi-ic .ic { color: var(--primary); }
+.feed-item.o-no_answer .fi-ic .ic { color: var(--red); }
+.feed-item.task .fi-ic .ic { color: var(--brand); }
+.round-btn .ic, .icon-btn .ic { width: 18px; height: 18px; }
+.icon-btn.xs .ic { width: 14px; height: 14px; color: var(--muted); }
+.icon-btn.xs:hover .ic { color: var(--primary); }
+.delta .ic { width: 13px; height: 13px; vertical-align: -2px; stroke-width: 2.2; margin-right: 2px; }
+.ic.gold { color: #D9A520; width: 15px; height: 15px; margin-right: 4px; }
+.pm-btn .ic { width: 15px; height: 15px; stroke-width: 2.6; color: #fff; }
+.pt-n .ic { width: 14px; height: 14px; stroke-width: 2.4; }
+.lp-tasks li > span .ic { width: 14px; height: 14px; }
+.gate-ic .ic, .lane-head i .ic { width: 13px; height: 13px; color: var(--muted); }
+.ib-empty > div .ic { width: 40px; height: 40px; color: var(--line-2); stroke-width: 1.4; }
+.conn-err .ic { width: 15px; height: 15px; margin-right: 4px; }
+.ln-chips .fchip .ic { width: 14px; height: 14px; }
+.ln-tbl td.muted .ic { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
+.sort-ar { margin-left: 4px; color: var(--brand); }
+.sub-step .ic, .cx-wait .ic { width: 15px; height: 15px; }
+.m .seg button { flex-direction: column; gap: 3px; }

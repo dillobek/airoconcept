@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, money, mln, icons } from '../ui.js';
+import { esc, money, mln, icons, ic } from '../ui.js';
 
 export const dashboardMeta = { label: 'Dashboard', sub: ['Umumiy ko‘rinish'] };
 
@@ -29,7 +29,7 @@ const ago = (iso) => {
 const delta = (cur, prev) => {
   if (!prev) return '';
   const p = Math.round(((cur - prev) / prev) * 100);
-  return `<em class="delta ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)}%</em>`;
+  return `<em class="delta ${p >= 0 ? 'up' : 'down'}">${ic(p >= 0 ? 'up' : 'down')}${Math.abs(p)}%</em>`;
 };
 
 let data = null;
@@ -113,7 +113,7 @@ function draw(root, ctx) {
       <div class="card-head"><h2>Sotuv menejerlari (90 kun)</h2></div>
       <div class="table-wrap"><table class="compact">
         <thead><tr><th>Menejer</th><th class="num">Lidlar</th><th class="num">Shartnoma</th><th class="num">Summa</th></tr></thead>
-        <tbody>${data.managers.map((m, i) => `<tr><td>${i === 0 ? '🏆 ' : ''}${esc(m.name)}</td><td class="num">${m.leads}</td><td class="num">${m.won}</td><td class="num">${mln(m.wonSum)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Menejer yo‘q</td></tr>'}</tbody>
+        <tbody>${data.managers.map((m, i) => `<tr><td>${i === 0 ? ic('trophy', 'gold') : ''}${esc(m.name)}</td><td class="num">${m.leads}</td><td class="num">${m.won}</td><td class="num">${mln(m.wonSum)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Menejer yo‘q</td></tr>'}</tbody>
       </table></div>
     </section>
 

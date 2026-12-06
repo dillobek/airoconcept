@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, icons, toast, act, tone } from '../ui.js';
+import { esc, icons, toast, act, tone, ic } from '../ui.js';
 
 export const aiMeta = { label: 'AI agent', sub: ['Suhbat', 'Faoliyat', 'Sozlamalar'], current: () => SUB.indexOf(tab) };
 
@@ -115,7 +115,7 @@ function msgHtml(m) {
       <p>${esc(p.text)}</p>
       ${p.status === 'pending'
         ? `<div class="row"><button class="btn primary sm" data-exec="${p.id}">${esc(p.action_label)}</button><button class="btn sm" data-dism="${p.id}">Rad etish</button></div>`
-        : `<small class="muted">${p.status === 'done' ? '✓ Bajarildi' : 'Rad etildi'}</small>`}
+        : `<small class="muted">${p.status === 'done' ? 'Bajarildi' : 'Rad etildi'}</small>`}
     </div>`).join('');
   return `<div class="msg ai"><div class="ai-dot">${icons.spark}</div><div class="msg-body">${rich(m.content)}${props}${m.tools?.length ? `<small class="tools">Ma’lumot olindi: ${m.tools.map((t) => t.replace(/_/g, ' ')).join(', ')}</small>` : ''}</div></div>`;
 }
@@ -135,7 +135,7 @@ function bindChat(root, ctx) {
       const r = await api.post('/ai/chat', { message: text.trim() });
       chatLog.push({ role: 'assistant', content: r.reply, proposals: r.proposals, tools: r.tools });
     } catch (e) {
-      chatLog.push({ role: 'assistant', content: `⚠️ ${e.message}` });
+      chatLog.push({ role: 'assistant', content: e.message });
     } finally {
       busy = false; draw(root, ctx);
       root.querySelector('#chat-input')?.focus();
@@ -177,7 +177,7 @@ function activityView() {
             <span class="eyebrow" style="color:${tone(p.tone)}">${esc(p.kind)} · ${SCOPE[p.scope] || p.scope}</span>
             <p style="white-space:pre-line">${esc(p.text)}</p>
             <div class="row"><button class="btn primary sm" data-exec="${p.id}">${esc(p.action_label)}</button><button class="btn sm" data-dism="${p.id}">Keyinroq</button></div>
-          </div>`).join('') || '<p class="muted" style="margin:0">Hammasi hal qilingan ✓</p>'}
+          </div>`).join('') || '<p class="muted" style="margin:0">Hammasi hal qilingan</p>'}
       </section>
       <section class="card">
         <div class="card-head"><h2>Faoliyat tarixi</h2></div>
@@ -295,10 +295,10 @@ function connCard(c, isPrimary, isFallback, u) {
       <span class="conn-btns">
         ${c.keyUrl ? `<a class="btn sm" href="${c.keyUrl}" target="_blank" rel="noopener">Kalit olish ↗</a>` : ''}
         <button class="btn sm" type="button" data-test="${c.id}">Tekshirish</button>
-        ${c.hasKey && c.api !== 'agentsdk' && c.api !== 'codexsub' ? `<button class="btn sm danger" type="button" data-rm="${c.id}" aria-label="${esc(c.label)} kalitini o‘chirish">✕</button>` : ''}
+        ${c.hasKey && c.api !== 'agentsdk' && c.api !== 'codexsub' ? `<button class="btn sm danger" type="button" data-rm="${c.id}" aria-label="${esc(c.label)} kalitini o‘chirish">${ic('x')}</button>` : ''}
       </span>
     </div>
-    ${status[0] === 'err' ? `<p class="conn-err">⚠ ${esc(u.lastError.error)} · ${ago(u.lastError.created_at)}</p>` : ''}
+    ${status[0] === 'err' ? `<p class="conn-err">${ic('alert')}${esc(u.lastError.error)} · ${ago(u.lastError.created_at)}</p>` : ''}
   </div>`;
 }
 
@@ -372,7 +372,7 @@ function bindSettings(root, ctx) {
   root.querySelectorAll('[data-test]').forEach((b) => (b.onclick = () => act(b, async () => {
     const id = b.dataset.test;
     const r = await api.post('/ai/test', { provider: id, ...connBody(id) });
-    toast(`✅ ${c.connections[id].label} ishlayapti — ${r.model}, ${(r.ms / 1000).toFixed(1)} s`);
+    toast(`${c.connections[id].label} ishlayapti — ${r.model}, ${(r.ms / 1000).toFixed(1)} s`);
     if ((form[`key_${id}`]?.value || '').trim()) await api.put('/ai/config', { connections: { [id]: connBody(id) } });
     ctx.refresh();
   })));
@@ -392,7 +392,7 @@ function bindSettings(root, ctx) {
     const code = form.sub_code.value.trim();
     if (!code) throw new Error('Avval claude.ai bergan kodni qo‘ying');
     await api.post('/ai/claude-login/finish', { code });
-    toast('✅ Claude akkaunti ulandi'); ctx.refresh();
+    toast('Claude akkaunti ulandi'); ctx.refresh();
   }));
   form.sub_code?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); root.querySelector('[data-sub-finish]').click(); } });
   root.querySelector('[data-sub-cancel]')?.addEventListener('click', async () => { await api.post('/ai/claude-login/cancel', {}).catch(() => {}); ctx.refresh(); });
@@ -410,7 +410,7 @@ function bindSettings(root, ctx) {
       if (!document.body.contains(cxFlow)) return stopPoll();
       try {
         const st = await api.get('/ai/codex-login/status');
-        if (st.connected) { stopPoll(); toast('✅ ChatGPT akkaunti ulandi'); ctx.refresh(); }
+        if (st.connected) { stopPoll(); toast('ChatGPT akkaunti ulandi'); ctx.refresh(); }
         else if (st.state === 'error') { stopPoll(); toast(`Ulanmadi: ${st.error || 'xato'}`, 'error'); ctx.refresh(); }
         else if (st.state === 'idle') { stopPoll(); ctx.refresh(); }
       } catch { /* tarmoq — keyingi urinish */ }

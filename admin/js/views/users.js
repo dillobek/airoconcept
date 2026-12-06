@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, icons, toast, act } from '../ui.js';
+import { esc, icons, toast, act, ic } from '../ui.js';
 
 export const usersMeta = { label: 'Xodimlar', sub: ['Barcha xodimlar', 'Rollar va ruxsatlar', 'Faoliyat tarixi'], current: () => UTABS.findIndex((t) => t[0] === utab) };
 
@@ -161,7 +161,7 @@ function userForm(u, ctx) {
       ${isNew ? `<label class="check-row"><input type="checkbox" name="giveLogin" checked> Login va parol berish</label>` : ''}
       <div class="grid-2 login-fields">
         <label class="field">Login<input name="login" value="${esc(u?.login || '')}" placeholder="aziz yoki aziz@airoconcept.uz" autocomplete="off"></label>
-        ${isNew ? `<label class="field">Parol<span class="pw"><input name="password" value="${pw}" autocomplete="new-password"><button type="button" class="btn sm" id="regen">Yangi</button></span></label>` : '<div class="field muted" style="justify-content:flex-end;font-weight:400">Parolni 🔑 tugmasi orqali almashtiring</div>'}
+        ${isNew ? `<label class="field">Parol<span class="pw"><input name="password" value="${pw}" autocomplete="new-password"><button type="button" class="btn sm" id="regen">Yangi</button></span></label>` : '<div class="field muted" style="justify-content:flex-end;font-weight:400">Parolni kalit tugmasi orqali almashtiring</div>'}
       </div>
     </fieldset>
     ${!isNew && u.telegram ? `<label class="check-row"><input type="checkbox" name="unlinkTg"> Telegram bog‘lanishini uzish (xodim bot orqali kira olmaydi)</label>` : ''}
@@ -268,7 +268,7 @@ function showCredentials(name, login, password, sentToTelegram = false) {
   const text = `Airoconcept tizimi\nManzil: ${employeeUrl}\nLogin: ${login}\nParol: ${password}`;
   dlg.innerHTML = `<form method="dialog">
     <h2>Kirish ma’lumotlari tayyor</h2>
-    ${sentToTelegram ? '<div class="result ok">✅ Login, parol va «Panelni ochish» tugmasi xodimga Telegram orqali yuborildi.</div>' : ''}
+    ${sentToTelegram ? '<div class="result ok">Login, parol va «Panelni ochish» tugmasi xodimga Telegram orqali yuborildi.</div>' : ''}
     <p class="muted" style="margin:0;font-size:13px">${esc(name)} uchun. Parol faqat hozir ko‘rinadi${sentToTelegram ? '' : ' — nusxa olib, xodimga yuboring'}.</p>
     <pre class="creds">${esc(text)}</pre>
     <div class="actions"><button class="btn" type="button" id="copy">Nusxa olish</button><button class="btn primary" type="button" data-close>Tayyor</button></div>
@@ -443,7 +443,7 @@ function renderRoles(root, ctx) {
         ${perms.map((p) => {
           const on = u.permissions.includes(p);
           const locked = u.role === 'owner' || u.id === ref.meId && p === 'users';
-          return `<td class="pm"><button type="button" class="pm-btn ${on ? 'on' : ''}" ${locked ? 'disabled' : ''} data-pu="${u.id}" data-pp="${p}" aria-pressed="${on}" aria-label="${esc(u.name)} — ${esc(SHORT[p] || p)}">${on ? '✓' : ''}</button></td>`;
+          return `<td class="pm"><button type="button" class="pm-btn ${on ? 'on' : ''}" ${locked ? 'disabled' : ''} data-pu="${u.id}" data-pp="${p}" aria-pressed="${on}" aria-label="${esc(u.name)} — ${esc(SHORT[p] || p)}">${on ? ic('check') : ''}</button></td>`;
         }).join('')}</tr>`).join('')}</tbody>
     </table></div>
     <div class="perm-legend">${perms.map((p) => `<div><b>${esc(SHORT[p] || p)}</b> — ${esc(ref.permissions[p])}</div>`).join('')}</div>
