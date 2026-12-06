@@ -186,6 +186,27 @@ function badgeFor(key) {
   return '';
 }
 
+// Yon menyuda qaysi kichik bo'lim tanlanganini ko'rsatish: bo'lim o'zi aytadi (meta.current()),
+// aks holda oxirgi bosilgan kichik bo'lim yoki birinchisi
+const lastSub = {};
+function currentSub(k) {
+  const m = ROUTES[k]?.meta;
+  let i;
+  try { i = m?.current?.(); } catch { i = undefined; }
+  if (!Number.isInteger(i) || i < 0) i = lastSub[k] ?? 0;
+  return i;
+}
+let subRaf = 0;
+function syncSub() {
+  cancelAnimationFrame(subRaf);
+  subRaf = requestAnimationFrame(() => {
+    const k = (location.hash.replace(/^#\//, '').split(/[/?]/)[0]) || 'dashboard';
+    const i = currentSub(k);
+    document.querySelectorAll(`.snav-sub [data-route="${k}"]`).forEach((b) => b.classList.toggle('on', Number(b.dataset.idx) === i));
+  });
+}
+new MutationObserver(syncSub).observe(document.getElementById('app') || document.body, { childList: true, subtree: true });
+
 function renderNav(key) {
   const routes = allowedRoutes();
   // yon menyu: bo'limlar va ochiladigan kichik bo'limlar
@@ -197,7 +218,7 @@ function renderNav(key) {
       <button type="button" class="snav-item ${active ? 'active' : ''}" data-go="${k}" ${active ? 'aria-current="page"' : ''} title="${esc(v.meta.label)}">
         ${v.icon}<span class="label">${esc(v.meta.label)}</span>${badgeFor(k)}${hasSub ? `<span class="chev" data-toggle="${k}">${I.chevron}</span>` : ''}
       </button>
-      ${hasSub ? `<div class="snav-sub">${v.meta.sub.map((s, i) => `<button type="button" class="${active && i === 0 ? 'on' : ''}" data-sub="${esc(s)}" data-route="${k}" data-idx="${i}" data-first="${i === 0 ? 1 : 0}">${esc(s)}</button>`).join('')}</div>` : ''}
+      ${hasSub ? `<div class="snav-sub">${v.meta.sub.map((s, i) => `<button type="button" class="${active && i === currentSub(k) ? 'on' : ''}" data-sub="${esc(s)}" data-route="${k}" data-idx="${i}" data-first="${i === 0 ? 1 : 0}">${esc(s)}</button>`).join('')}</div>` : ''}
     </div>`;
   }).join('');
 
@@ -225,6 +246,7 @@ function renderNav(key) {
   document.querySelectorAll('.snav-sub [data-sub]').forEach((b) => (b.onclick = () => {
     // har bir bo'lim o'z ichki tabini sessionStorage'dagi "sub:<bo'lim>" dan o'qiydi
     sessionStorage.setItem(`sub:${b.dataset.route}`, b.dataset.idx);
+    lastSub[b.dataset.route] = Number(b.dataset.idx);
     tg?.HapticFeedback?.selectionChanged?.();
     if (location.hash === `#/${b.dataset.route}`) renderRoute(); else location.hash = `#/${b.dataset.route}`;
   }));

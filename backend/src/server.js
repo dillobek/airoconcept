@@ -15,6 +15,8 @@ import { loadTelegramSettings } from './telegram.js';
 import { restartBot } from './bot-runner.js';
 import { authRouter, agentRouter, eventsRouter, publicRouter, botRouter } from './routes/misc.js';
 import { startAgent } from './agent/brain.js';
+import { mcpRouter } from './agent/codex-sub.js';
+import { redirectHandler, trackerScript } from './links.js';
 import { webhookRouter, inboxRouter, adsRouter, metaSettingsRouter } from './routes/meta.js';
 
 const app = express();
@@ -38,6 +40,7 @@ app.get('/api/health', async (req, res) => {
   await get('SELECT 1 AS ready');
   res.json({ ok: true, time: new Date().toISOString() });
 });
+app.use('/api/internal/mcp', mcpRouter); // Codex MCP ko'prik — faqat localhost + bir martalik token
 app.use('/api/auth', authRouter);
 app.use('/api/public', publicRouter);
 app.use('/api/bot', botRouter);
@@ -55,6 +58,11 @@ app.use('/api/inbox', requireAuth, inboxRouter);
 app.use('/api/ads', requireAuth, adsRouter);
 app.use('/api/client', clientRouter); // mijozlar ilovasi — o'z autentifikatsiyasi bilan
 app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint topilmadi' }));
+
+// ---------- Reklama havolalari: qisqa redirect va landing kuzatuv skripti ----------
+const safe = (fn) => (req, res) => fn(req, res).catch((e) => { console.error('[links]', e.message); res.status(500).type('text').send('Xato'); });
+app.get('/r/:code', safe(redirectHandler));
+app.get('/t.js', safe(trackerScript));
 
 // ---------- Statik: admin panel va sayt ----------
 app.use('/admin', express.static(config.adminDir, { extensions: ['html'] }));

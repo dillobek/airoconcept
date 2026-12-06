@@ -11,7 +11,8 @@ import { execute, dismiss, summary } from '../agent/brain.js';
 import { SOURCES, taskView, mln } from '../domain.js';
 import { approvePurchase, rejectPurchase } from './purchase-actions.js';
 import { recordIncoming } from '../meta/inbox.js';
-import { initLead } from '../sales.js';
+import { initLead, logActivity, notifyStaff } from '../sales.js';
+import { resolveAttribution } from '../links.js';
 
 // ---------- Auth ----------
 export const authRouter = Router();
@@ -79,22 +80,44 @@ eventsRouter.get('/', requireAuth, sseHandler);
 // ---------- Sayt formasi (ochiq) ----------
 export const publicRouter = Router();
 const hits = new Map(); // oddiy rate-limit: IP bo'yicha daqiqada 5 ta
+// Landing sahifalar (boshqa domen, masalan test.uz) /t.js orqali yuboradi — shuning uchun CORS ochiq (cookie'siz)
+publicRouter.use('/leads', (req, res, next) => {
+  res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' });
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
 publicRouter.post('/leads', async (req, res) => {
   const ip = req.ip;
   const now = Date.now();
   const list = (hits.get(ip) || []).filter((t) => now - t < 60_000);
   if (list.length >= 5) return res.status(429).json({ error: 'Juda ko‘p so‘rov, birozdan keyin urinib ko‘ring' });
   hits.set(ip, [...list, now]);
+  if (hits.size > 5000) hits.clear();
 
   const b = req.body || {};
   const name = String(b.name || '').trim().slice(0, 80);
   const phone = String(b.phone || '').trim().slice(0, 30);
   const item = String(b.item || '').trim().slice(0, 200) || 'Saytdan so‘rov';
-  if (!name || phone.replace(/\D/g, '').length < 9) return res.status(400).json({ error: 'Ism va telefon raqamini to‘g‘ri kiriting' });
-  const id = (await run(`INSERT INTO leads (name, phone, item, source, temp, stage) VALUES (?,?,?,?, 'warm', 'new')`,
-    name, phone, item, SOURCES.includes(b.source) ? b.source : 'Sayt')).id;
-  await initLead(id, `Saytdan so‘rov: ${item}`);
-  emit('lead.created', { actor: { id: null, name: 'Sayt' }, entity: 'lead', entityId: id, details: name, scope: 'crm', message: `Saytdan yangi lid: ${name}` });
+  const digits = phone.replace(/\D/g, '');
+  if (!name || digits.length < 9) return res.status(400).json({ error: 'Ism va telefon raqamini to‘g‘ri kiriting' });
+  const at = await resolveAttribution(b.attr || {});
+  const page = b.page ? String(b.page).slice(0, 300) : null;
+  const via = at.link ? `«${at.link.name}» havolasi` : page ? (() => { try { return new URL(page).hostname; } catch { return 'sayt'; } })() : 'sayt';
+
+  // Takroriy so'rov: shu raqamli ochiq lid bo'lsa — yangisini ochmaymiz, mavjudiga yozib qo'yamiz
+  const dup = await get(`SELECT id, name, manager_id FROM leads WHERE stage NOT IN ('won','lost') AND right(regexp_replace(COALESCE(phone,''), '\D', '', 'g'), 9) = ? ORDER BY id DESC LIMIT 1`, digits.slice(-9));
+  if (dup) {
+    await logActivity(dup.id, null, 'system', { text: `Qayta so‘rov (${via}): ${item}` });
+    await run(`UPDATE leads SET temp = 'hot', updated_at = ?, ad_link_id = COALESCE(ad_link_id, ?), utm = COALESCE(utm, ?) WHERE id = ?`, new Date().toISOString(), at.adLinkId, at.utm, dup.id);
+    if (dup.manager_id) void notifyStaff(dup.manager_id, `🔁 <b>Qayta so‘rov</b>: ${escHtml(dup.name)} · ${escHtml(phone)}\n${escHtml(item)}`);
+    emit('lead.updated', { actor: { id: null, name: 'Sayt' }, entity: 'lead', entityId: dup.id, details: 'qayta so‘rov', scope: 'crm' });
+    return res.status(200).json({ ok: true });
+  }
+  const source = at.source || (SOURCES.includes(b.source) ? b.source : 'Sayt');
+  const id = (await run(`INSERT INTO leads (name, phone, item, source, temp, stage, ad_link_id, campaign_id, utm, note) VALUES (?,?,?,?, 'warm', 'new', ?,?,?,?)`,
+    name, phone, item, source, at.adLinkId, at.campaignId, at.utm, page ? `Sahifa: ${page}` : null)).id;
+  await initLead(id, `Saytdan so‘rov (${via}): ${item}`);
+  emit('lead.created', { actor: { id: null, name: 'Sayt' }, entity: 'lead', entityId: id, details: name, scope: 'crm', message: `Saytdan yangi lid: ${name}${at.link ? ` (${at.link.name})` : ''}` });
   res.status(201).json({ ok: true });
 });
 
@@ -134,7 +157,12 @@ botRouter.post('/start', async (req, res) => {
     const client = await upsertClient({ telegramId: tg, name: [b.firstName, b.lastName].filter(Boolean).join(' '), username: b.username });
     // Telegram Ads: t.me/<bot>?start=ad_<kod> — mijoz qaysi reklamadan kelgani yoziladi (birinchi tegish)
     const adCode = /^ad_([a-z0-9_]{1,40})$/.exec(String(b.mode || ''))?.[1];
-    if (adCode && !client.campaign_id) {
+    const lnCode = /^ln([a-z0-9]{4,12})$/.exec(adCode || '')?.[1];
+    if (lnCode) {
+      // Reklama havolasi (/r/<kod>) Telegram botga yo'naltirgan
+      const link = await get('SELECT id, campaign_id FROM ad_links WHERE code = ?', lnCode);
+      if (link && !client.ad_link_id && !client.campaign_id) await run('UPDATE clients SET ad_link_id = ?, campaign_id = COALESCE(campaign_id, ?) WHERE id = ?', link.id, link.campaign_id, client.id);
+    } else if (adCode && !client.campaign_id) {
       const camp = await get(`SELECT id, name FROM ad_campaigns WHERE platform = 'telegram' AND code = ?`, adCode);
       if (camp) {
         await run('UPDATE clients SET campaign_id = ? WHERE id = ?', camp.id, client.id);
@@ -164,7 +192,7 @@ botRouter.post('/message', async (req, res) => {
   const client = await upsertClient({ telegramId: tg, name: [b.firstName, b.lastName].filter(Boolean).join(' '), username: b.username });
   const r = await recordIncoming({
     channel: 'telegram', externalId: tg, name: client.name, username: client.username,
-    text: String(b.text).slice(0, 4000), mid: b.messageId ? `tgin:${tg}:${b.messageId}` : null, campaignId: client.campaign_id || null,
+    text: String(b.text).slice(0, 4000), mid: b.messageId ? `tgin:${tg}:${b.messageId}` : null, campaignId: client.campaign_id || null, adLinkId: client.ad_link_id || null,
   });
   if (r?.conversationId) {
     const conv = await get('SELECT lead_id FROM conversations WHERE id = ?', r.conversationId);

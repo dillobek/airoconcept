@@ -164,7 +164,7 @@ export function recordIncoming(args) {
   return serial(`${args.channel}:${args.externalId}`, () => recordIncomingNow(args));
 }
 
-async function recordIncomingNow({ channel, externalId, name, username, text, mid, campaignId = null }) {
+async function recordIncomingNow({ channel, externalId, name, username, text, mid, campaignId = null, adLinkId = null }) {
   if (!CHANNELS[channel] || !externalId || !String(text || '').trim()) return null;
   if (typeof campaignId === 'function') campaignId = await campaignId().catch(() => null);
   const { conv, isNew } = await upsertConversation({ channel, externalId, name, username });
@@ -172,6 +172,7 @@ async function recordIncomingNow({ channel, externalId, name, username, text, mi
   if (!messageId) return { conversationId: conv.id, duplicate: true };
   const leadId = await ensureLead(conv, { text, campaignId });
   if (campaignId && leadId) await run('UPDATE leads SET campaign_id = COALESCE(campaign_id, ?) WHERE id = ?', campaignId, leadId);
+  if (adLinkId && leadId) await run('UPDATE leads SET ad_link_id = COALESCE(ad_link_id, ?) WHERE id = ?', adLinkId, leadId);
   const phone = findPhone(text);
   if (phone && leadId) await run(`UPDATE leads SET phone = COALESCE(phone, ?), updated_at = ? WHERE id = ?`, phone, nowIso(), leadId);
   broadcast('inbox', { conversationId: conv.id, incoming: true });

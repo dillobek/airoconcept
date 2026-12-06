@@ -2,7 +2,7 @@
 import { api } from '../api.js';
 import { esc, money, mln, toast, act, openModal, icons, tone } from '../ui.js';
 
-export const adsMeta = { label: 'Reklama', sub: ['Meta Ads', 'Telegram Ads'] };
+export const adsMeta = { label: 'Reklama', sub: ['Meta Ads', 'Telegram Ads'], current: () => (st.tab === 'telegram' ? 1 : 0) };
 
 const st = { tab: 'meta' };
 const OBJ = { OUTCOME_LEADS: 'Lidlar', OUTCOME_ENGAGEMENT: 'Faollik', OUTCOME_TRAFFIC: 'Trafik', OUTCOME_SALES: 'Sotuv', OUTCOME_AWARENESS: 'Tanilish', MESSAGES: 'Xabarlar' };

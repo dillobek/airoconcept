@@ -2,7 +2,7 @@
 import { api } from '../api.js';
 import { esc, icons, toast, act } from '../ui.js';
 
-export const inboxMeta = { label: 'Yozishmalar', sub: ['Suhbatlar', 'Avto-javob'] };
+export const inboxMeta = { label: 'Yozishmalar', sub: ['Suhbatlar', 'Avto-javob'], current: () => (st.tab === 'rules' ? 1 : 0) };
 
 const CH = {
   instagram: { name: 'Instagram', cls: 'ch-ig', short: 'IG' },

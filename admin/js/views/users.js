@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { esc, icons, toast, act } from '../ui.js';
 
-export const usersMeta = { label: 'Xodimlar', sub: ['Barcha xodimlar', 'Rollar va ruxsatlar', 'Faoliyat tarixi'] };
+export const usersMeta = { label: 'Xodimlar', sub: ['Barcha xodimlar', 'Rollar va ruxsatlar', 'Faoliyat tarixi'], current: () => UTABS.findIndex((t) => t[0] === utab) };
 
 let filter = 'all';
 let query = '';

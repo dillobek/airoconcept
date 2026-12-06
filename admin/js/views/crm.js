@@ -2,20 +2,23 @@
 // tezkor lid, to'liq lid kartasi (bosqich strelkalari, maydonlar, lenta va kompozer).
 // Jarayon qoidasi: har bir faol kartada mas'ul + keyingi harakat + aniq muddat.
 import { api } from '../api.js';
+import { renderFunnel, renderLinks } from './crm-analytics.js';
 import { esc, mln, money, pct, icons, tone, toast, openModal, act, openDrawer, toLocalInput, toDateInput, fromLocalInput, fmtDT } from '../ui.js';
 
-export const crmMeta = { label: 'CRM', sub: ['Voronka', 'Ro‘yxat', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'] };
+export const crmMeta = { label: 'CRM', sub: ['Voronka', 'Ro‘yxat', 'Sotuv voronkasi', 'Reklama havolalari', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'], current: () => overlaySub ?? ['board', 'list', 'funnel', 'links'].indexOf(view) };
 
 const TEMP = { hot: ['Issiq', 't-hot'], warm: ['Iliq', 't-warm'], cold: ['Sovuq', 't-cold'] };
 export const STAGE_COLORS = {
   new: '#3B82F6', contacted: '#8B5CF6', measure: '#F59E0B', measured: '#F97316', design: '#EC4899',
   offer: '#06B6D4', negotiation: '#6366F1', contract: '#10B981', won: '#12968A', lost: '#94A3B8',
 };
-const SRC_ICON = { Instagram: '📸', Facebook: 'ⓕ', Telegram: '✈︎', Sayt: '🌐', Tavsiya: '🤝', 'Qo‘ng‘iroq': '📞' };
+const SRC_ICON = { Instagram: '📸', Facebook: 'ⓕ', Telegram: '✈︎', Sayt: '🌐', Tavsiya: '🤝', 'Qo‘ng‘iroq': '📞', Google: 'Ⓖ', YouTube: '▶', TikTok: '♪' };
 const isMobile = () => document.documentElement.classList.contains('m');
 const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
-let view = 'board'; // board | list
+let view = 'board'; // board | list | funnel | links
+let overlaySub = null; // yon menyudan ochilgan qo'llanma / yo'qotilganlar oynasi
+const selected = new Set(); // ro'yxatda belgilangan lidlar (ommaviy amallar)
 let query = '';
 const flt = { mine: false, late: false, manager: '', source: '' };
 let sort = { key: 'next_action_at', dir: 1 };
@@ -30,17 +33,30 @@ export async function renderCrm(root, ctx) {
   me = ctx.me;
   lastCtx = ctx;
   const sub = sessionStorage.getItem('sub:crm');
+  overlaySub = sub === '4' || sub === '5' ? Number(sub) : null;
+  if (overlaySub !== null && (view === 'funnel' || view === 'links')) view = 'board';
   if (sub !== null) {
     sessionStorage.removeItem('sub:crm');
-    if (sub === '0') view = 'board';
-    if (sub === '1') view = 'list';
+    const v = ['board', 'list', 'funnel', 'links'][Number(sub)];
+    if (v) view = v;
+  }
+  if (view === 'funnel' || view === 'links') {
+    const head = (cur) => `${ctx.topbar('')}<div class="crm-head"><div class="crm-title"><h1>${cur === 'funnel' ? 'Sotuv voronkasi — analitika' : 'Reklama havolalari'}</h1>
+      <span class="crm-sub">${cur === 'funnel' ? 'Lid qayerdan keldi, qaysi bosqichda to‘xtadi va qancha sotuv bo‘ldi' : 'UTM + qisqa havola: qaysi reklamadan nechta klik, lid va sotuv'}</span></div>
+      <div class="crm-actions">${viewTabs()}</div></div>`;
+    await (view === 'funnel' ? renderFunnel : renderLinks)(root, ctx, head);
+    root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; ctx.refresh(); }));
+    return;
   }
   [data, tips] = await Promise.all([api.get('/crm/board'), api.get('/agent/suggestions?scope=crm')]);
   draw(root, ctx);
-  if (sub === '2') openGuide();
-  if (sub === '3') openLost();
+  if (sub === '4') openGuide();
+  if (sub === '5') openLost();
   if (card && document.getElementById('leadcard')?.open) card.rerender();
 }
+
+const viewTabs = () => `<div class="seg" role="tablist" aria-label="Ko‘rinish">${[['board', '▦ Kanban'], ['list', '☰ Ro‘yxat'], ['funnel', '📊 Analitika'], ['links', '🔗 Havolalar']]
+  .map(([k, l]) => `<button type="button" role="tab" class="${view === k ? 'on' : ''}" aria-selected="${view === k}" data-view="${k}">${l}</button>`).join('')}</div>`;
 
 const stageOf = (id) => data.stages.find((s) => s.id === id) || { id, name: id === 'lost' ? 'Yo‘qotilgan' : id };
 const stageIdx = (id) => data.stages.findIndex((s) => s.id === id);
@@ -74,11 +90,9 @@ function draw(root, ctx) {
       <span class="crm-sub">${leads.filter((l) => l.stage !== 'won').length} ta faol lid · <b>${mln(activeSum)}</b> so‘m voronkada</span>
     </div>
     <div class="crm-actions">
-      <div class="seg" role="tablist" aria-label="Ko‘rinish">
-        <button type="button" role="tab" class="${view === 'board' ? 'on' : ''}" aria-selected="${view === 'board'}" data-view="board">▦ Kanban</button>
-        <button type="button" role="tab" class="${view === 'list' ? 'on' : ''}" aria-selected="${view === 'list'}" data-view="list">☰ Ro‘yxat</button>
-      </div>
+      ${viewTabs()}
       <button class="btn" id="crm-guide" type="button">📘 Jarayon</button>
+      <button class="btn" id="crm-export" type="button" title="Barcha lidlarni Excel (CSV) faylga yuklab olish">⬇ Excel</button>
       <button class="btn primary" id="add-lead" type="button">+ Yangi lid</button>
     </div>
   </div>
@@ -168,17 +182,28 @@ function listView(leads) {
   const val = (l, k) => (k === 'stage' ? stageIdx(l.stage) : k === 'sum' ? l.sum : k === 'next_action_at' ? (l.next_action_at || '9999') : String(l[k] ?? '').toLowerCase());
   const rows = [...leads].sort((a, b) => (val(a, sort.key) > val(b, sort.key) ? 1 : val(a, sort.key) < val(b, sort.key) ? -1 : 0) * sort.dir);
   const th = (k, l, cls = '') => `<th class="${cls} sortable ${sort.key === k ? 'sorted' : ''}" data-sort="${k}">${l}${sort.key === k ? (sort.dir > 0 ? ' ↑' : ' ↓') : ''}</th>`;
-  return `<section class="card list-card"><div class="table-wrap"><table class="tbl crm-tbl">
-    <thead><tr>${th('name', 'Lid')}${th('stage', 'Bosqich')}${th('sum', 'Summa', 'num')}${th('manager_name', 'Mas’ul')}${th('next_action_at', 'Keyingi harakat')}${th('source', 'Manba')}${th('created_at', 'Yaratilgan')}</tr></thead>
-    <tbody>${rows.map((l) => `<tr data-lead="${l.id}" tabindex="0" class="${l.sla.state !== 'ok' ? `sla-${l.sla.state}` : ''}">
+  const ids = new Set(leads.map((l) => l.id));
+  for (const id of [...selected]) if (!ids.has(id)) selected.delete(id);
+  const allOn = leads.length && leads.every((l) => selected.has(l.id));
+  const staff = data.staff.filter((u) => ['sales', 'head', 'project'].includes(u.position) || data.leads.some((l) => l.manager_id === u.id));
+  const bulk = selected.size ? `<div class="bulk-bar"><b>${selected.size} ta tanlandi</b>
+    <select id="bulk-action" class="fsel" aria-label="Amal"><option value="">Amalni tanlang…</option>
+      <optgroup label="Mas’ulni o‘zgartirish">${staff.map((u) => `<option value="assign:${u.id}">→ ${esc(u.name)}</option>`).join('')}</optgroup>
+      <optgroup label="Holati"><option value="temp:hot">🔥 Issiq</option><option value="temp:warm">Iliq</option><option value="temp:cold">❄ Sovuq</option></optgroup>
+      <optgroup label="Yo‘qotilgan deb belgilash">${Object.entries(data.lostReasons).map(([k, v]) => `<option value="lost:${k}">✕ ${esc(v)}</option>`).join('')}</optgroup>
+    </select><button class="btn primary sm" type="button" id="bulk-go">Bajarish</button><button class="btn sm" type="button" id="bulk-clear">Bekor</button></div>` : '';
+  return `${bulk}<section class="card list-card"><div class="table-wrap"><table class="tbl crm-tbl">
+    <thead><tr><th class="chk"><input type="checkbox" id="sel-all" aria-label="Hammasini belgilash" ${allOn ? 'checked' : ''}></th>${th('name', 'Lid')}${th('stage', 'Bosqich')}${th('sum', 'Summa', 'num')}${th('manager_name', 'Mas’ul')}${th('next_action_at', 'Keyingi harakat')}${th('source', 'Manba')}${th('created_at', 'Yaratilgan')}</tr></thead>
+    <tbody>${rows.map((l) => `<tr data-lead="${l.id}" tabindex="0" class="${l.sla.state !== 'ok' ? `sla-${l.sla.state}` : ''} ${selected.has(l.id) ? 'sel' : ''}">
+      <td class="chk"><input type="checkbox" data-sel="${l.id}" aria-label="${esc(l.name)} — belgilash" ${selected.has(l.id) ? 'checked' : ''}></td>
       <td><b>${esc(l.name)}</b><small>${esc(l.item)}${l.phone ? ` · ${esc(l.phone)}` : ''}</small></td>
       <td><span class="st-pill" style="--sc:${STAGE_COLORS[l.stage]}">${esc(stageOf(l.stage).name)}</span></td>
       <td class="num nowrap">${l.sum ? money(l.sum) : '—'}</td>
       <td class="nowrap"><span class="lc-av sm">${esc(l.manager_name ? initials(l.manager_name) : '?')}</span> ${esc(l.manager_name || '—')}</td>
       <td><span class="next-cell ${l.sla.state}">${l.next_action ? esc(l.next_action) : '<em>yo‘q</em>'}</span><small class="${l.sla.state === 'late' ? 'text-red' : ''}">${l.next_action_at ? fmtDT(l.next_action_at) : ''}${l.sla.state === 'late' ? ` · ${esc(l.sla.text)}` : ''}</small></td>
-      <td>${SRC_ICON[l.source] || ''} ${esc(l.source)}</td>
+      <td>${SRC_ICON[l.source] || ''} ${esc(l.source)}${l.ad_link_name ? `<small title="Reklama havolasi">🔗 ${esc(l.ad_link_name)}</small>` : ''}</td>
       <td class="nowrap muted">${fmtDT(l.created_at)}</td>
-    </tr>`).join('') || '<tr><td colspan="7" class="muted">Lid topilmadi</td></tr>'}</tbody>
+    </tr>`).join('') || '<tr><td colspan="8" class="muted">Lid topilmadi</td></tr>'}</tbody>
   </table></div></section>`;
 }
 
@@ -190,7 +215,22 @@ function bind(root, ctx) {
     draw(root, ctx);
     const el = root.querySelector('#crm-search'); el.focus(); el.setSelectionRange(pos, pos);
   };
-  root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; draw(root, ctx); }));
+  root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; if (view === 'funnel' || view === 'links') ctx.refresh(); else draw(root, ctx); }));
+  root.querySelector('#crm-export').onclick = (e) => act(e.currentTarget, () => api.download('/crm/export.csv', `lidlar-${new Date().toISOString().slice(0, 10)}.csv`));
+  // ommaviy amallar (ro'yxat)
+  root.querySelectorAll('[data-sel]').forEach((c) => (c.onchange = () => { c.checked ? selected.add(Number(c.dataset.sel)) : selected.delete(Number(c.dataset.sel)); draw(root, ctx); }));
+  root.querySelector('#sel-all')?.addEventListener('change', (e) => { visibleLeads().forEach((l) => (e.target.checked ? selected.add(l.id) : selected.delete(l.id))); draw(root, ctx); });
+  root.querySelector('#bulk-clear')?.addEventListener('click', () => { selected.clear(); draw(root, ctx); });
+  root.querySelector('#bulk-go')?.addEventListener('click', (e) => {
+    const bar = root.querySelector('.bulk-bar');
+    const [action, val] = bar.querySelector('#bulk-action').value.split(':');
+    if (!action) return toast('Amalni tanlang');
+    const body = { ids: [...selected], action };
+    if (action === 'assign') body.managerId = val;
+    if (action === 'temp') body.temp = val;
+    if (action === 'lost') { body.reason = val; if (!window.confirm(`${selected.size} ta lid yo‘qotilgan deb belgilansinmi?`)) return; }
+    act(e.currentTarget, async () => { const r = await api.post('/crm/leads/bulk', body); toast(`${r.changed} ta lid o‘zgardi`); selected.clear(); ctx.refresh(); });
+  });
   root.querySelectorAll('[data-f]').forEach((b) => (b.onclick = () => { flt[b.dataset.f] = !flt[b.dataset.f]; draw(root, ctx); }));
   root.querySelector('#kpi-late').onclick = () => { flt.late = !flt.late; draw(root, ctx); };
   root.querySelector('#f-manager').onchange = (e) => { flt.manager = e.target.value; draw(root, ctx); };
@@ -236,7 +276,7 @@ function bind(root, ctx) {
   root.querySelectorAll('[data-next]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); moveTo(Number(b.dataset.next), b.dataset.to, ctx, b); }));
 
   root.querySelectorAll('[data-lead]').forEach((el) => {
-    el.addEventListener('click', (e) => { if (!e.target.closest('button,a')) openLead(Number(el.dataset.lead), ctx); });
+    el.addEventListener('click', (e) => { if (!e.target.closest('button,a,input,.chk')) openLead(Number(el.dataset.lead), ctx); });
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter') openLead(Number(el.dataset.lead), ctx); });
     if (el.classList.contains('lc') && el.draggable) {
       el.addEventListener('dragstart', (e) => { el.classList.add('dragging'); e.dataTransfer.setData('text/plain', el.dataset.lead); root.querySelector('.kb')?.classList.add('dragging-on'); });
@@ -318,7 +358,7 @@ function cardHtml(r, hint, composer) {
   <header class="xc-head">
     <div class="xc-title">
       <h2>${esc(l.name)}</h2>
-      <div class="xc-meta"><span class="tag ${tc}">${tl}</span><span>${SRC_ICON[l.source] || ''} ${esc(l.source)}</span>
+      <div class="xc-meta"><span class="tag ${tc}">${tl}</span><span>${SRC_ICON[l.source] || ''} ${esc(l.source)}</span>${l.ad_link_name ? `<span title="Reklama havolasi">🔗 ${esc(l.ad_link_name)}</span>` : l.campaign_name ? `<span title="Kampaniya">📣 ${esc(l.campaign_name)}</span>` : ''}
         ${l.phone ? `<a href="tel:${esc(l.phone.replace(/\s/g, ''))}">📞 ${esc(l.phone)}</a>` : ''}
         ${r.conversation ? '<a href="#/yozishmalar" data-close-card>💬 Yozishma</a>' : ''}
         <span class="muted">#${l.id} · ${fmtDT(l.created_at)}</span></div>

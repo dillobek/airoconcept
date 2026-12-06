@@ -26,6 +26,17 @@ export const PROVIDERS = {
       { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 — eng tez, limitni kam yeydi' },
     ],
   },
+  // Sotib olingan ChatGPT obunasi (Plus/Pro/Business) — Codex CLI orqali, `codex login --device-auth`
+  codex_sub: {
+    label: 'Codex obuna', vendor: 'ChatGPT Plus / Pro', api: 'codexsub', baseUrl: '', model: 'gpt-5.5',
+    keyHint: '', keyUrl: null,
+    models: [
+      { id: 'gpt-5.5', label: 'GPT-5.5 — eng kuchli (tavsiya)' },
+      { id: 'gpt-5.4', label: 'GPT-5.4 — tez va aqlli' },
+      { id: 'gpt-5.4-mini', label: 'GPT-5.4 mini — eng tez, limitni kam yeydi' },
+      { id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex' },
+    ],
+  },
   claude: {
     label: 'Claude API', vendor: 'Anthropic', api: 'anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-5-5',
     keyHint: 'sk-ant-…', keyUrl: 'https://console.anthropic.com/settings/keys',
@@ -37,7 +48,7 @@ export const PROVIDERS = {
     ],
   },
   codex: {
-    label: 'Codex', vendor: 'OpenAI', api: 'responses', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.4-mini',
+    label: 'Codex API', vendor: 'OpenAI', api: 'responses', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.4-mini',
     keyHint: 'sk-…', keyUrl: 'https://platform.openai.com/api-keys',
     models: [
       { id: 'gpt-5.4-mini', label: 'GPT-5.4 mini — tez va arzon (tavsiya)' },

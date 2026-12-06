@@ -62,8 +62,8 @@ r.post('/requests', requireClient, async (req, res) => {
   const sameVerifiedPhone = c.phone_verified && c.phone?.replace(/\D/g, '').slice(-9) === phone.replace(/\D/g, '').slice(-9);
   await run('UPDATE clients SET name = ?, phone = ?, phone_verified = ? WHERE id = ?', name, phone, sameVerifiedPhone ? 1 : 0, c.id);
   const item = comment ? `${type} — ${comment}`.slice(0, 200) : type;
-  const { id } = await run(`INSERT INTO leads (name, phone, item, source, temp, stage, note, client_id, campaign_id) VALUES (?,?,?, 'Telegram', 'warm', 'new', ?, ?, ?)`,
-    name, phone, item, comment || null, c.id, c.campaign_id || null);
+  const { id } = await run(`INSERT INTO leads (name, phone, item, source, temp, stage, note, client_id, campaign_id, ad_link_id) VALUES (?,?,?, 'Telegram', 'warm', 'new', ?, ?, ?, ?)`,
+    name, phone, item, comment || null, c.id, c.campaign_id || null, c.ad_link_id || null);
   await initLead(id, `Mijoz Telegram WebApp orqali buyurtma qoldirdi: ${item}`);
   emit('lead.created', { actor: { id: null, name: 'Mijoz (Telegram)' }, entity: 'lead', entityId: id, details: name, scope: 'crm', message: `Telegram’dan yangi buyurtma: ${name}` });
   notifySalesNewRequest({ name, phone, item }).catch(() => {});

@@ -6,7 +6,7 @@ import { LEAD_STAGES, ORDER_STAGES, orderStage, leadStage, ACTIVE_LEAD_STAGES, A
 export { LEAD_STAGES, ORDER_STAGES, POSITIONS };
 export const orderStageName = (id) => orderStage(id).name;
 
-export const SOURCES = ['Instagram', 'Facebook', 'Telegram', 'Sayt', 'Tavsiya'];
+export const SOURCES = ['Instagram', 'Facebook', 'Telegram', 'Sayt', 'Tavsiya', 'Google', 'YouTube', 'TikTok'];
 export const ROLE_TITLES = {
   owner: 'Rahbar', sales: 'Sotuv menejeri', accountant: 'Buxgalter', coordinator: 'Koordinator', worker: 'Xodim', agent: 'AI agent',
 };

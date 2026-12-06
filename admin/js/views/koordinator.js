@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { esc, icons, tone, toast, openModal, act, fmtDT, mln } from '../ui.js';
 
-export const coordMeta = { label: 'Koordinator', sub: ['Bugungi nazorat', 'Vazifalar', 'Xodimlar', 'Kunlik hisobotlar', 'Kalendar'] };
+export const coordMeta = { label: 'Koordinator', sub: ['Bugungi nazorat', 'Vazifalar', 'Xodimlar', 'Kunlik hisobotlar', 'Kalendar'], current: () => TABS.findIndex((t) => t[0] === tab) };
 
 const DUE = { ok: 'p-ok', today: 'p-today', late: 'p-late' };
 const DAYS = ['Yakshanba', 'Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'];

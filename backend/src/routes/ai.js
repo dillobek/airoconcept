@@ -5,6 +5,7 @@ import { requirePerm, hasPerm, SCOPES } from '../auth.js';
 import { emit } from '../events.js';
 import { getAiConfig, saveAiConfig, ACTIONS, PROVIDERS } from '../agent/config.js';
 import { startLogin, finishLogin, cancelLogin, loginPending } from '../agent/claude-login.js';
+import { codexLoginStart, codexLoginStatus, codexLoginCancel, codexLogout, codexLoggedIn, onCodexLoggedIn } from '../agent/codex-sub.js';
 import { getSettingValue } from '../agent/config.js';
 import { chat, testConnection, sendDailyReport, dailyReport, lastReport } from '../agent/ai.js';
 
@@ -39,6 +40,7 @@ async function configView() {
     }])),
     usage: await usageStats(),
     claudeSub: { since: await getSettingValue('ai_claude_sub_since'), pending: loginPending() },
+    codexSub: { since: await getSettingValue('ai_codex_sub_since'), login: codexLoginStatus() },
     actions: ACTIONS,
   };
 }
@@ -143,6 +145,34 @@ r.post('/claude-login/logout', requirePerm('settings'), async (req, res) => {
   const { setSettingValue } = await import('../agent/config.js');
   await setSettingValue('ai_claude_sub_since', '');
   emit('ai.config', { actor: req.user, entity: 'settings', details: 'claude_sub.logout', scope: 'none' });
+  res.json(await configView());
+});
+
+// Codex obunasini ulash: `codex login --device-auth` → havola + bir martalik kod → (fon) tasdiqlanishini kutish
+onCodexLoggedIn(async () => {
+  const { setSettingValue } = await import('../agent/config.js');
+  const cur = await getAiConfig();
+  const primaryOk = !!cur.providers[cur.provider]?.apiKey;
+  await saveAiConfig({
+    connections: { codex_sub: { apiKey: 'chatgpt-login' } },
+    ...(!primaryOk ? { provider: 'codex_sub' } : !cur.fallbackChoice && cur.provider !== 'codex_sub' ? { fallback: 'codex_sub' } : {}),
+  });
+  await setSettingValue('ai_codex_sub_since', new Date().toISOString());
+  emit('ai.config', { actor: { name: 'Codex' }, entity: 'settings', details: 'codex_sub.login', scope: 'none' });
+});
+r.post('/codex-login/start', requirePerm('settings'), async (req, res) => {
+  try { res.json(await codexLoginStart()); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+r.get('/codex-login/status', requirePerm('settings'), async (req, res) => {
+  const st = codexLoginStatus();
+  res.json({ ...st, connected: codexLoggedIn() && !!(await getAiConfig()).providers.codex_sub?.apiKey });
+});
+r.post('/codex-login/cancel', requirePerm('settings'), (req, res) => { codexLoginCancel(); res.json({ ok: true }); });
+r.post('/codex-login/logout', requirePerm('settings'), async (req, res) => {
+  await codexLogout();
+  const cur = await getAiConfig();
+  await saveAiConfig({ connections: { codex_sub: { removeKey: true } }, ...(cur.provider === 'codex_sub' ? { provider: cur.fallbackChoice && cur.fallbackChoice !== 'codex_sub' ? cur.fallbackChoice : 'claude', fallback: '' } : {}), ...(cur.fallbackChoice === 'codex_sub' ? { fallback: '' } : {}) });
+  emit('ai.config', { actor: req.user, entity: 'settings', details: 'codex_sub.logout', scope: 'none' });
   res.json(await configView());
 });
 

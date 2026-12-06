@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { esc, icons, toast, act } from '../ui.js';
 
 
-export const myTasksMeta = { label: 'Mening vazifalarim', sub: ['Bugun', 'Hammasi'] };
+export const myTasksMeta = { label: 'Mening vazifalarim', sub: ['Bugun', 'Hammasi'], current: () => (mtab === 'all' ? 1 : 0) };
 
 const DUE = { ok: 'p-ok', today: 'p-today', late: 'p-late' };
 

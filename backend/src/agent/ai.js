@@ -9,6 +9,7 @@ import { LEAD_STAGES, ORDER_STAGES, waitingDays, orderView, taskView, cashBalanc
 import { sendMessage, webAppKeyboard, escHtml } from '../telegram.js';
 import { join } from 'node:path';
 import { sdkDir } from './claude-login.js';
+import { codexSubCall } from './codex-sub.js';
 
 // ---------------------------------------------------------------- LLM chaqiruvi
 // ---------------------------------------------------------------- LLM chaqiruvi (Claude / Codex / OpenAI-mos)
@@ -193,7 +194,14 @@ async function callAgentSdk(p, { system, messages, tools, exec }) {
   };
 }
 
-const CALLERS = { anthropic: callClaude, responses: callCodex, chat: callChat, agentsdk: callAgentSdk };
+async function callCodexSub(p, args) {
+  try {
+    const r = await codexSubCall(p, args);
+    return { text: r.text, toolCalls: [], assistantMessage: { role: 'assistant', content: r.text }, toolResultsMessage: () => [], usage: r.usage };
+  } catch (e) { throw httpErr(e.message, 502, e.retriable !== false); }
+}
+
+const CALLERS = { anthropic: callClaude, responses: callCodex, chat: callChat, agentsdk: callAgentSdk, codexsub: callCodexSub };
 
 /** Bitta provayderga so'rov (statistika bilan) */
 export async function callProvider(p, args, purpose = null) {

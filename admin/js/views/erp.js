@@ -5,7 +5,7 @@ let ordFilter = 'prod';
 let drawer = null;
 let drawerOrder = null;
 
-export const erpMeta = { label: 'ERP', sub: ['Ishlab chiqarish', 'Avans kutilmoqda', 'Barcha buyurtmalar', 'Kassa harakatlari', 'Ombor va xaridlar'] };
+export const erpMeta = { label: 'ERP', sub: ['Ishlab chiqarish', 'Avans kutilmoqda', 'Barcha buyurtmalar', 'Kassa harakatlari', 'Ombor va xaridlar'], current: () => (erpView === 'cash' ? 3 : erpView === 'stock' ? 4 : ['prod', 'advance', 'all'].indexOf(ordFilter)) };
 let erpView = 'main';
 
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
