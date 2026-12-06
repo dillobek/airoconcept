@@ -16,8 +16,18 @@ export const ACTIONS = {
 
 // Provayderlar: Claude (Anthropic Messages API), Codex (OpenAI Responses API) va istalgan OpenAI-mos API
 export const PROVIDERS = {
+  // Sotib olingan Claude obunasi (Pro/Max/Team) — Claude Agent SDK orqali, `claude setup-token` tokeni bilan
+  claude_sub: {
+    label: 'Claude obuna', vendor: 'Pro / Max', api: 'agentsdk', baseUrl: '', model: 'claude-sonnet-5-5',
+    keyHint: 'sk-ant-oat01-…', keyUrl: null,
+    models: [
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 — tavsiya: tez va aqlli' },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 — murakkab tahlil uchun' },
+      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 — eng tez, limitni kam yeydi' },
+    ],
+  },
   claude: {
-    label: 'Claude', vendor: 'Anthropic', api: 'anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-5-5',
+    label: 'Claude API', vendor: 'Anthropic', api: 'anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-5-5',
     keyHint: 'sk-ant-…', keyUrl: 'https://console.anthropic.com/settings/keys',
     models: [
       { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 — tavsiya: tez va aqlli' },

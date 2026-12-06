@@ -1196,3 +1196,12 @@ dialog.xcard[open] { animation: xc-in .18s ease-out; }
 .m .crm-actions .seg { flex: 1; }
 .m .crm-actions .seg button { flex: 1; }
 .crm-title h1, .crm-sub b, .xc-title h2 { color: var(--text); }
+
+.conns { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.conn-claude_sub .conn-logo { background: linear-gradient(135deg, #F6E6DC, #F1D3C2); color: #C15F3C; }
+[data-theme="dark"] .conn-claude_sub .conn-logo { background: #3A261D; color: #E89A79; }
+.conn-help { background: var(--line-soft); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 13px; }
+.conn-help summary { cursor: pointer; font-weight: 600; color: var(--primary); }
+.conn-help ol { margin: 8px 0 6px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; line-height: 1.45; }
+.conn-help code { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 12px; user-select: all; }
+.conn-help p { margin: 0; font-size: 12px; }

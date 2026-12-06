@@ -214,6 +214,7 @@ function bindActivity(root, ctx) {
 
 // ------------------------------------------------------------------ Sozlamalar
 const LOGOS = {
+  claude_sub: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2.5l1.6 6.1 6.1-2.3-4.2 4.9 5.3 3.6-6.4.4.9 6.3L12 16.4 8.7 21.5l.9-6.3-6.4-.4 5.3-3.6-4.2-4.9 6.1 2.3z"/></svg>',
   claude: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2.5l1.6 6.1 6.1-2.3-4.2 4.9 5.3 3.6-6.4.4.9 6.3L12 16.4 8.7 21.5l.9-6.3-6.4-.4 5.3-3.6-4.2-4.9 6.1 2.3z"/></svg>',
   codex: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg>',
   custom: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
@@ -226,19 +227,24 @@ function connCard(c, isPrimary, isFallback, u) {
   return `<div class="conn ${isPrimary ? 'primary' : ''} conn-${c.id}" data-conn="${c.id}">
     <div class="conn-head">
       <span class="conn-logo">${LOGOS[c.id] || ''}</span>
-      <div class="conn-title"><b>${esc(c.label)}</b><small>${esc(c.vendor)}${c.api === 'responses' ? ' · Responses API' : c.api === 'anthropic' ? ' · Messages API' : ' · Chat Completions'}</small></div>
+      <div class="conn-title"><b>${esc(c.label)}</b><small>${esc(c.vendor)}${c.api === 'responses' ? ' · Responses API' : c.api === 'anthropic' ? ' · API kalit (Console)' : c.api === 'agentsdk' ? ' · sotib olingan akkaunt' : ' · Chat Completions'}</small></div>
       <span class="conn-status ${status[0]}">${status[1]}</span>
     </div>
     <div class="conn-roles">
       <label class="chip-radio"><input type="radio" name="primary" value="${c.id}" ${isPrimary ? 'checked' : ''}> Asosiy</label>
       ${isFallback ? '<span class="pill p-today">Zaxira</span>' : ''}
     </div>
-    <label class="field">API kalit ${c.hasKey ? `<span class="muted" style="font-weight:400"><code>${esc(c.keyMasked)}</code></span>` : ''}
+    ${c.api === 'agentsdk' ? `<details class="conn-help" ${c.hasKey ? '' : 'open'}><summary>Akkauntni ulash (2 daqiqa)</summary><ol>
+      <li>Kompyuteringizda terminal (PowerShell) oching va Claude Code o‘rnating: <code>npm i -g @anthropic-ai/claude-code</code></li>
+      <li>Buyruqni bering: <code>claude setup-token</code> — brauzer ochiladi, Claude akkauntingizga kiring (Google orqali ham bo‘ladi) va <b>Authorize</b> bosing.</li>
+      <li>Terminalda chiqqan <code>sk-ant-oat01-…</code> tokenni pastga qo‘ying → <b>Tekshirish</b> → <b>Saqlash</b>.</li>
+    </ol><p class="muted">Token 1 yil amal qiladi va obunangiz limitidan foydalanadi. Limit tugasa, agent zaxira provayderga o‘tadi. Token faqat serverda saqlanadi.</p></details>` : ''}
+    <label class="field">${c.api === 'agentsdk' ? 'Obuna tokeni' : 'API kalit'} ${c.hasKey ? `<span class="muted" style="font-weight:400"><code>${esc(c.keyMasked)}</code></span>` : ''}
       <input name="key_${c.id}" type="password" placeholder="${c.hasKey ? 'Almashtirish uchun yangi kalit' : esc(c.keyHint)}" autocomplete="off" spellcheck="false"></label>
     ${c.models.length ? `<label class="field">Model<select name="model_${c.id}">${c.models.map((m) => `<option value="${m.id}" ${m.id === c.model ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
       ${c.models.some((m) => m.id === c.model) ? '' : `<option value="${esc(c.model)}" selected>${esc(c.model)}</option>`}</select></label>`
       : `<label class="field">Model<input name="model_${c.id}" value="${esc(c.model)}" placeholder="masalan, deepseek-chat"></label>`}
-    <details ${c.id === 'custom' ? 'open' : ''}><summary class="muted">API manzili</summary>
+    <details ${c.id === 'custom' ? 'open' : ''} ${c.api === 'agentsdk' ? 'hidden' : ''}><summary class="muted">API manzili</summary>
       <label class="field" style="margin-top:8px"><input name="url_${c.id}" value="${esc(c.baseUrl)}"></label></details>
     <div class="conn-foot">
       <span class="muted">${u ? `Bugun ${u.today} so‘rov · 30 kun ${fmtN(u.calls)} · ${fmtN(u.input + u.output)} token${u.ms ? ` · ~${(u.ms / 1000).toFixed(1)} s` : ''}` : 'Hali ishlatilmagan'}</span>

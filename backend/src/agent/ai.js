@@ -7,6 +7,9 @@ import { getAiConfig, getSettingValue, setSettingValue } from './config.js';
 import { suggest, summary } from './brain.js';
 import { LEAD_STAGES, ORDER_STAGES, waitingDays, orderView, taskView, cashBalances, monthStats, mln, startOfToday } from '../domain.js';
 import { sendMessage, webAppKeyboard, escHtml } from '../telegram.js';
+import { existsSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // ---------------------------------------------------------------- LLM chaqiruvi
 // ---------------------------------------------------------------- LLM chaqiruvi (Claude / Codex / OpenAI-mos)
@@ -99,7 +102,105 @@ async function callChat(p, { system, messages, tools, maxTokens }) {
   };
 }
 
-const CALLERS = { anthropic: callClaude, responses: callCodex, chat: callChat };
+/* Claude obuna (Pro/Max) — rasmiy Claude Agent SDK orqali.
+   Token `claude setup-token` buyrug'i bilan olinadi (brauzerda Claude akkauntiga kirib tasdiqlanadi).
+   Xavfsizlik: Claude Code'ning o'z vositalari (Bash, fayllar, internet) TO'LIQ o'chirilgan —
+   model faqat tizimimizning o'qish/taklif vositalaridan foydalana oladi. */
+let sdkMod = null;
+async function loadSdk() {
+  if (!sdkMod) {
+    try {
+      const [sdk, zod] = await Promise.all([import('@anthropic-ai/claude-agent-sdk'), import('zod')]);
+      sdkMod = { ...sdk, z: zod.z };
+    } catch (e) {
+      throw httpErr(`Claude Agent SDK o‘rnatilmagan (serverda npm ci kerak): ${e.message}`, 500, true);
+    }
+  }
+  return sdkMod;
+}
+function zodShape(z, schema = {}) {
+  const req = new Set(schema.required || []);
+  const shape = {};
+  for (const [k, s] of Object.entries(schema.properties || {})) {
+    let t = s.enum ? z.enum(s.enum) : s.type === 'integer' ? z.number().int() : s.type === 'number' ? z.number() : s.type === 'boolean' ? z.boolean() : z.string();
+    if (s.description) t = t.describe(s.description);
+    shape[k] = req.has(k) ? t : t.optional();
+  }
+  return shape;
+}
+function sdkDir() {
+  // systemd ProtectSystem=strict: faqat /var/lib/airoconcept yoziladi
+  const base = process.env.CLAUDE_SDK_DIR || (existsSync('/var/lib/airoconcept') ? '/var/lib/airoconcept/claude-sdk' : join(tmpdir(), 'airo-claude-sdk'));
+  for (const d of ['config', 'tmp']) mkdirSync(join(base, d), { recursive: true, mode: 0o700 });
+  return base;
+}
+async function callAgentSdk(p, { system, messages, tools, exec }) {
+  const { query, createSdkMcpServer, tool, z } = await loadSdk();
+  const dir = sdkDir();
+  const last = messages[messages.length - 1];
+  const prior = messages.slice(0, -1).filter((m) => typeof m.content === 'string' && m.content);
+  const prompt = (prior.length
+    ? `Oldingi suhbat:\n${prior.map((m) => `${m.role === 'user' ? 'Foydalanuvchi' : 'Sen'}: ${m.content}`).join('\n')}\n\nYangi xabar:\n`
+    : '') + (typeof last?.content === 'string' ? last.content : '');
+  const runnable = exec && tools.length ? tools : [];
+  const server = runnable.length ? createSdkMcpServer({
+    name: 'airo', version: '1.0.0',
+    tools: runnable.map((t) => tool(t.name, t.description, zodShape(z, t.schema), async (args) => {
+      let out;
+      try { out = await exec(t.name, args || {}); } catch (e) { out = { xato: e.message }; }
+      return { content: [{ type: 'text', text: JSON.stringify(out).slice(0, 12000) }] };
+    })),
+  }) : null;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 150_000);
+  let text = ''; let usage = {}; let err = null;
+  try {
+    for await (const m of query({
+      prompt,
+      options: {
+        systemPrompt: system,
+        model: p.model,
+        tools: [], // Claude Code'ning o'z vositalari o'chiq
+        allowedTools: runnable.map((t) => `mcp__airo__${t.name}`),
+        mcpServers: server ? { airo: server } : {},
+        strictMcpConfig: true,
+        settingSources: [],
+        permissionMode: 'dontAsk',
+        maxTurns: runnable.length ? 8 : 1,
+        cwd: dir,
+        abortController: ac,
+        env: {
+          PATH: process.env.PATH, HOME: dir, CLAUDE_CONFIG_DIR: join(dir, 'config'), TMPDIR: join(dir, 'tmp'),
+          CLAUDE_CODE_OAUTH_TOKEN: p.apiKey,
+          DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+          CLAUDE_AGENT_SDK_CLIENT_APP: 'airoconcept/1.0',
+          ...(p.baseUrl ? { ANTHROPIC_BASE_URL: p.baseUrl } : {}),
+        },
+      },
+    })) {
+      if (m.type === 'result') {
+        usage = { input: m.usage?.input_tokens, output: m.usage?.output_tokens };
+        if (m.subtype === 'success' && !m.is_error) text = m.result || '';
+        else err = (m.errors || []).join('; ') || m.result || m.subtype;
+      }
+    }
+  } catch (e) {
+    err = ac.signal.aborted ? 'javob kutish vaqti tugadi' : e.message;
+  } finally { clearTimeout(timer); }
+  if (err && !text) {
+    const msg = String(err).replace(/sk-ant-[\w-]+/g, 'sk-ant-•••');
+    throw httpErr(/401|auth|oauth|token|login|expired|invalid api key/i.test(msg)
+      ? `Claude obuna: token yaroqsiz yoki muddati tugagan — \`claude setup-token\` bilan yangisini oling (${msg.slice(0, 160)})`
+      : `Claude obuna: ${msg.slice(0, 240)}`);
+  }
+  return {
+    text: text.trim(), toolCalls: [], // vositalar SDK ichida bajarildi
+    assistantMessage: { role: 'assistant', content: text }, toolResultsMessage: () => [],
+    usage,
+  };
+}
+
+const CALLERS = { anthropic: callClaude, responses: callCodex, chat: callChat, agentsdk: callAgentSdk };
 
 /** Bitta provayderga so'rov (statistika bilan) */
 export async function callProvider(p, args, purpose = null) {
@@ -119,7 +220,7 @@ export async function callProvider(p, args, purpose = null) {
  * Asosiy provayder bilan so'rov; u ishlamasa — zaxira provayderga o'tiladi.
  * session: bir suhbat (vositalar zanjiri) davomida bitta provayderda qolish uchun.
  */
-async function llm({ system, messages, tools = [], maxTokens = 1200, session = null, purpose = null }) {
+async function llm({ system, messages, tools = [], maxTokens = 1200, session = null, purpose = null, exec = null }) {
   const cfg = await getAiConfig();
   const order = session?.provider ? [session.provider] : [cfg.provider, cfg.fallback].filter(Boolean);
   if (!cfg.providers[order[0]]?.apiKey) {
@@ -131,7 +232,7 @@ async function llm({ system, messages, tools = [], maxTokens = 1200, session = n
     const p = cfg.providers[id];
     if (!p?.apiKey) continue;
     try {
-      const r = await callProvider(p, { system, messages, tools, maxTokens }, purpose);
+      const r = await callProvider(p, { system, messages, tools, maxTokens, exec }, purpose);
       if (session) session.provider = id;
       return r;
     } catch (e) {
@@ -347,19 +448,21 @@ export async function chat(user, text) {
   const used = [];
   let reply = '';
   const session = {};
+  // vositani bajarish (Claude obunada SDK o'zi chaqiradi, boshqalarda — quyidagi sikl)
+  const exec = async (name, input) => {
+    const tool = tools.find((t) => t.name === name);
+    let out;
+    try { out = tool ? await tool.run(input || {}, user) : { xato: 'Bunday vosita yo‘q yoki ruxsat yo‘q' }; } catch (e) { out = { xato: e.message }; }
+    if (out?.taklifId) proposals.push(out.taklifId);
+    used.push(name);
+    return out;
+  };
   for (let step = 0; step < 6; step++) {
-    const r = await llm({ system: await systemPrompt(user), messages, tools, session, purpose: 'chat' });
+    const r = await llm({ system: await systemPrompt(user), messages, tools, session, purpose: 'chat', exec });
     if (!r.toolCalls.length) { reply = r.text; break; }
     messages.push(r.assistantMessage);
     const results = [];
-    for (const c of r.toolCalls) {
-      const tool = tools.find((t) => t.name === c.name);
-      let out;
-      try { out = tool ? await tool.run(c.input || {}, user) : { xato: 'Bunday vosita yo‘q yoki ruxsat yo‘q' }; } catch (e) { out = { xato: e.message }; }
-      if (out?.taklifId) proposals.push(out.taklifId);
-      used.push(c.name);
-      results.push({ id: c.id, content: JSON.stringify(out).slice(0, 12000) });
-    }
+    for (const c of r.toolCalls) results.push({ id: c.id, content: JSON.stringify(await exec(c.name, c.input)).slice(0, 12000) });
     const tr = r.toolResultsMessage(results);
     Array.isArray(tr) ? messages.push(...tr) : messages.push(tr);
     reply = r.text;
