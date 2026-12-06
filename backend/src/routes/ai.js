@@ -4,6 +4,8 @@ import { all, get, run } from '../db/index.js';
 import { requirePerm, hasPerm, SCOPES } from '../auth.js';
 import { emit } from '../events.js';
 import { getAiConfig, saveAiConfig, ACTIONS, PROVIDERS } from '../agent/config.js';
+import { startLogin, finishLogin, cancelLogin, loginPending } from '../agent/claude-login.js';
+import { getSettingValue } from '../agent/config.js';
 import { chat, testConnection, sendDailyReport, dailyReport, lastReport } from '../agent/ai.js';
 
 const r = Router();
@@ -36,6 +38,7 @@ async function configView() {
       ...PROVIDERS[id], id, model: p.model, baseUrl: p.baseUrl, hasKey: !!p.apiKey, keyMasked: mask(p.apiKey),
     }])),
     usage: await usageStats(),
+    claudeSub: { since: await getSettingValue('ai_claude_sub_since'), pending: loginPending() },
     actions: ACTIONS,
   };
 }
@@ -111,6 +114,36 @@ r.post('/test', requirePerm('settings'), async (req, res) => {
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
+});
+
+// Claude obunasini ulash (rasmiy `claude setup-token` orqali): havola → kod → token (faqat serverda)
+r.post('/claude-login/start', requirePerm('settings'), async (req, res) => {
+  try { res.json(await startLogin(req.user.id)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+r.post('/claude-login/finish', requirePerm('settings'), async (req, res) => {
+  try {
+    await finishLogin(req.body?.code, async (token) => {
+      const cur = await getAiConfig();
+      // birinchi marta ulanganda — asosiy provayder qilib qo'yamiz (eski asosiy — zaxiraga)
+      const makePrimary = !cur.providers[cur.provider]?.apiKey || cur.provider !== 'claude_sub';
+      await saveAiConfig({
+        connections: { claude_sub: { apiKey: token } },
+        ...(makePrimary ? { provider: 'claude_sub', ...(cur.providers[cur.provider]?.apiKey && cur.provider !== 'claude_sub' && !cur.fallbackChoice ? { fallback: cur.provider } : {}) } : {}),
+      });
+    });
+    emit('ai.config', { actor: req.user, entity: 'settings', details: 'claude_sub.login', scope: 'none' });
+    res.json(await configView());
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+r.post('/claude-login/cancel', requirePerm('settings'), (req, res) => { cancelLogin(); res.json({ ok: true }); });
+r.post('/claude-login/logout', requirePerm('settings'), async (req, res) => {
+  cancelLogin();
+  const cur = await getAiConfig();
+  await saveAiConfig({ connections: { claude_sub: { removeKey: true } }, ...(cur.provider === 'claude_sub' ? { provider: cur.fallbackChoice && cur.fallbackChoice !== 'claude_sub' ? cur.fallbackChoice : 'claude', fallback: '' } : {}), ...(cur.fallbackChoice === 'claude_sub' ? { fallback: '' } : {}) });
+  const { setSettingValue } = await import('../agent/config.js');
+  await setSettingValue('ai_claude_sub_since', '');
+  emit('ai.config', { actor: req.user, entity: 'settings', details: 'claude_sub.logout', scope: 'none' });
+  res.json(await configView());
 });
 
 // Kunlik hisobot: ko'rish / hozir yuborish

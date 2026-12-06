@@ -7,9 +7,8 @@ import { getAiConfig, getSettingValue, setSettingValue } from './config.js';
 import { suggest, summary } from './brain.js';
 import { LEAD_STAGES, ORDER_STAGES, waitingDays, orderView, taskView, cashBalances, monthStats, mln, startOfToday } from '../domain.js';
 import { sendMessage, webAppKeyboard, escHtml } from '../telegram.js';
-import { existsSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { sdkDir } from './claude-login.js';
 
 // ---------------------------------------------------------------- LLM chaqiruvi
 // ---------------------------------------------------------------- LLM chaqiruvi (Claude / Codex / OpenAI-mos)
@@ -127,12 +126,6 @@ function zodShape(z, schema = {}) {
     shape[k] = req.has(k) ? t : t.optional();
   }
   return shape;
-}
-function sdkDir() {
-  // systemd ProtectSystem=strict: faqat /var/lib/airoconcept yoziladi
-  const base = process.env.CLAUDE_SDK_DIR || (existsSync('/var/lib/airoconcept') ? '/var/lib/airoconcept/claude-sdk' : join(tmpdir(), 'airo-claude-sdk'));
-  for (const d of ['config', 'tmp']) mkdirSync(join(base, d), { recursive: true, mode: 0o700 });
-  return base;
 }
 async function callAgentSdk(p, { system, messages, tools, exec }) {
   const { query, createSdkMcpServer, tool, z } = await loadSdk();

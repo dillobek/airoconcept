@@ -222,6 +222,35 @@ const LOGOS = {
 const fmtN = (n) => Number(n || 0).toLocaleString('ru-RU').replace(/ /g, ' ');
 const ago = (iso) => { if (!iso) return ''; const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 60 ? `${Math.max(1, m)} daq oldin` : m < 1440 ? `${Math.round(m / 60)} soat oldin` : `${Math.round(m / 1440)} kun oldin`; };
 
+const fmtD = (iso) => new Date(iso).toLocaleDateString('ru-RU');
+function subBlock(c) {
+  const since = state.config.claudeSub?.since;
+  const till = since ? new Date(new Date(since).getTime() + 365 * 86_400_000) : null;
+  const manual = `<details class="conn-help"><summary>Yoki token bilan qo‘lda ulash</summary><ol>
+      <li>Kompyuterda: <code>npm i -g @anthropic-ai/claude-code</code></li>
+      <li>So‘ng: <code>claude setup-token</code> — brauzerda Claude akkauntingizga kiring va <b>Authorize</b> bosing.</li>
+      <li>Chiqqan <code>sk-ant-oat01-…</code> tokenni shu yerga qo‘ying va <b>Saqlash</b> bosing.</li></ol>
+      <label class="field"><input name="key_${c.id}" type="password" placeholder="sk-ant-oat01-…" autocomplete="off" spellcheck="false"></label></details>`;
+  if (c.hasKey) {
+    return `<div class="sub-state on"><i></i><b>Ulangan · claude.ai</b></div>
+      <p class="sub-note">Claude Pro/Max obunangiz bilan kirilgan${since ? ` · ${fmtD(since)} dan, ${fmtD(till)} gacha amal qiladi` : ''}. So‘rovlar obuna limitidan ketadi.</p>
+      <button class="btn block" type="button" data-sub-logout>Uzish</button>
+      <div hidden>${manual}</div>`;
+  }
+  return `<p class="sub-note">Claude Pro/Max obunangiz bilan kiriladi — API kalit kerak emas.</p>
+    <button class="btn primary block" type="button" data-sub-login>${LOGOS.claude_sub} Claude akkaunti bilan ulash</button>
+    <div class="sub-flow" hidden>
+      <div class="sub-step"><span>1</span><div>Claude sahifasini oching va akkauntingizga kiring (Google orqali ham bo‘ladi):
+        <a class="btn sm" data-sub-url target="_blank" rel="noopener">claude.ai’da kirish ↗</a></div></div>
+      <div class="sub-step"><span>2</span><div><b>Authorize</b> bosing — sahifada kod chiqadi, uni nusxalang.</div></div>
+      <div class="sub-step"><span>3</span><div>Kodni shu yerga qo‘ying:
+        <div class="sub-code"><input name="sub_code" placeholder="Kodni qo‘ying" autocomplete="off" spellcheck="false">
+        <button class="btn primary sm" type="button" data-sub-finish>Tasdiqlash</button></div></div></div>
+      <button class="btn sm ghost" type="button" data-sub-cancel>Bekor qilish</button>
+    </div>
+    ${manual}`;
+}
+
 function connCard(c, isPrimary, isFallback, u) {
   const status = !c.hasKey ? ['off', 'Ulanmagan'] : u?.lastError && (!u.lastOkAt || u.lastError.created_at > u.lastOkAt) ? ['err', 'Xato'] : ['on', 'Ulangan'];
   return `<div class="conn ${isPrimary ? 'primary' : ''} conn-${c.id}" data-conn="${c.id}">
@@ -234,13 +263,8 @@ function connCard(c, isPrimary, isFallback, u) {
       <label class="chip-radio"><input type="radio" name="primary" value="${c.id}" ${isPrimary ? 'checked' : ''}> Asosiy</label>
       ${isFallback ? '<span class="pill p-today">Zaxira</span>' : ''}
     </div>
-    ${c.api === 'agentsdk' ? `<details class="conn-help" ${c.hasKey ? '' : 'open'}><summary>Akkauntni ulash (2 daqiqa)</summary><ol>
-      <li>Kompyuteringizda terminal (PowerShell) oching va Claude Code o‘rnating: <code>npm i -g @anthropic-ai/claude-code</code></li>
-      <li>Buyruqni bering: <code>claude setup-token</code> — brauzer ochiladi, Claude akkauntingizga kiring (Google orqali ham bo‘ladi) va <b>Authorize</b> bosing.</li>
-      <li>Terminalda chiqqan <code>sk-ant-oat01-…</code> tokenni pastga qo‘ying → <b>Tekshirish</b> → <b>Saqlash</b>.</li>
-    </ol><p class="muted">Token 1 yil amal qiladi va obunangiz limitidan foydalanadi. Limit tugasa, agent zaxira provayderga o‘tadi. Token faqat serverda saqlanadi.</p></details>` : ''}
-    <label class="field">${c.api === 'agentsdk' ? 'Obuna tokeni' : 'API kalit'} ${c.hasKey ? `<span class="muted" style="font-weight:400"><code>${esc(c.keyMasked)}</code></span>` : ''}
-      <input name="key_${c.id}" type="password" placeholder="${c.hasKey ? 'Almashtirish uchun yangi kalit' : esc(c.keyHint)}" autocomplete="off" spellcheck="false"></label>
+    ${c.api === 'agentsdk' ? subBlock(c) : `<label class="field">API kalit ${c.hasKey ? `<span class="muted" style="font-weight:400"><code>${esc(c.keyMasked)}</code></span>` : ''}
+      <input name="key_${c.id}" type="password" placeholder="${c.hasKey ? 'Almashtirish uchun yangi kalit' : esc(c.keyHint)}" autocomplete="off" spellcheck="false"></label>`}
     ${c.models.length ? `<label class="field">Model<select name="model_${c.id}">${c.models.map((m) => `<option value="${m.id}" ${m.id === c.model ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
       ${c.models.some((m) => m.id === c.model) ? '' : `<option value="${esc(c.model)}" selected>${esc(c.model)}</option>`}</select></label>`
       : `<label class="field">Model<input name="model_${c.id}" value="${esc(c.model)}" placeholder="masalan, deepseek-chat"></label>`}
@@ -251,7 +275,7 @@ function connCard(c, isPrimary, isFallback, u) {
       <span class="conn-btns">
         ${c.keyUrl ? `<a class="btn sm" href="${c.keyUrl}" target="_blank" rel="noopener">Kalit olish ↗</a>` : ''}
         <button class="btn sm" type="button" data-test="${c.id}">Tekshirish</button>
-        ${c.hasKey ? `<button class="btn sm danger" type="button" data-rm="${c.id}" aria-label="${esc(c.label)} kalitini o‘chirish">✕</button>` : ''}
+        ${c.hasKey && c.api !== 'agentsdk' ? `<button class="btn sm danger" type="button" data-rm="${c.id}" aria-label="${esc(c.label)} kalitini o‘chirish">✕</button>` : ''}
       </span>
     </div>
     ${status[0] === 'err' ? `<p class="conn-err">⚠ ${esc(u.lastError.error)} · ${ago(u.lastError.created_at)}</p>` : ''}
@@ -329,6 +353,30 @@ function bindSettings(root, ctx) {
     if (form[`key_${id}`].value.trim()) await api.put('/ai/config', { connections: { [id]: connBody(id) } });
     ctx.refresh();
   })));
+  // Claude obunasi: Ulash → claude.ai → kod → token
+  const flow = root.querySelector('.sub-flow');
+  root.querySelector('[data-sub-login]')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
+    const tab = window.open('about:blank', '_blank'); // popup bloklanmasligi uchun darhol ochamiz
+    try {
+      const r = await api.post('/ai/claude-login/start', {});
+      flow.hidden = false; e.target.closest('button').hidden = true;
+      const a = flow.querySelector('[data-sub-url]'); a.href = r.url;
+      if (tab) tab.location.href = r.url;
+      flow.querySelector('[name=sub_code]').focus();
+    } catch (err) { tab?.close(); throw err; }
+  }));
+  root.querySelector('[data-sub-finish]')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
+    const code = form.sub_code.value.trim();
+    if (!code) throw new Error('Avval claude.ai bergan kodni qo‘ying');
+    await api.post('/ai/claude-login/finish', { code });
+    toast('✅ Claude akkaunti ulandi'); ctx.refresh();
+  }));
+  form.sub_code?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); root.querySelector('[data-sub-finish]').click(); } });
+  root.querySelector('[data-sub-cancel]')?.addEventListener('click', async () => { await api.post('/ai/claude-login/cancel', {}).catch(() => {}); ctx.refresh(); });
+  root.querySelector('[data-sub-logout]')?.addEventListener('click', (e) => {
+    if (!window.confirm('Claude akkauntini uzasizmi? Agent zaxira provayderga o‘tadi.')) return;
+    act(e.currentTarget, async () => { await api.post('/ai/claude-login/logout', {}); toast('Claude akkaunti uzildi'); ctx.refresh(); });
+  });
   root.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => {
     const id = b.dataset.rm;
     if (!window.confirm(`${c.connections[id].label} kalitini o‘chirasizmi?`)) return;
