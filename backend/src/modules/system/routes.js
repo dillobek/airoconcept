@@ -112,7 +112,7 @@ publicRouter.post('/leads', async (req, res) => {
   if (dup) {
     await logActivity(dup.id, null, 'system', { text: `Qayta so‘rov (${via}): ${item}` });
     await run(`UPDATE leads SET temp = 'hot', updated_at = ?, ad_link_id = COALESCE(ad_link_id, ?), utm = COALESCE(utm, ?) WHERE id = ?`, new Date().toISOString(), at.adLinkId, at.utm, dup.id);
-    if (dup.manager_id) void notifyStaff(dup.manager_id, `🔁 <b>Qayta so‘rov</b>: ${escHtml(dup.name)} · ${escHtml(phone)}\n${escHtml(item)}`);
+    if (dup.manager_id) void notifyStaff(dup.manager_id, `🔁 <b>Qayta so‘rov</b>: ${escHtml(dup.name)} · ${escHtml(phone)}\n${escHtml(item)}`, { text: '📞 Lidni ochish', route: `crm?lead=${dup.id}` });
     emit('lead.updated', { actor: { id: null, name: 'Sayt' }, entity: 'lead', entityId: dup.id, details: 'qayta so‘rov', scope: 'crm' });
     return res.status(200).json({ ok: true });
   }
@@ -131,7 +131,7 @@ botRouter.use(requireBot);
 /** Kirish so'rovini rahbarlarga (Xodimlar ruxsati borlarga) Telegram orqali bildirish */
 async function notifyAdmins(text) {
   const admins = (await all(`SELECT * FROM users WHERE active = 1 AND telegram_id IS NOT NULL`)).filter((u) => hasPerm(u, 'users'));
-  for (const a of admins) await sendMessage(a.telegram_id, text, webAppKeyboard('👥 Xodimlar bo‘limini ochish'));
+  for (const a of admins) await sendMessage(a.telegram_id, text, webAppKeyboard('👥 Xodimlar bo‘limini ochish', 'xodimlar'));
 }
 
 /**

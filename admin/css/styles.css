@@ -1404,3 +1404,123 @@ dialog.xcard[open] { animation: xc-in .18s ease-out; }
 .fmini-ar { display: flex; align-items: center; color: var(--line-2); }
 .fmini-ar .ic { width: 14px; height: 14px; }
 .dash-note { font-size: 12px; margin: 10px 0 0; }
+
+/* ===================== Telegram WebApp / telefon: xodimlar ilovasi ===================== */
+.in-telegram .m .appbar, .m.in-telegram .appbar { padding-top: var(--tg-top, 0px); height: calc(56px + var(--tg-top, 0px)); }
+.m.in-telegram .tabbar { padding-bottom: calc(6px + var(--tg-bottom, 0px) + env(safe-area-inset-bottom)); }
+.m.in-telegram .content { padding-bottom: calc(96px + var(--tg-bottom, 0px) + env(safe-area-inset-bottom)); }
+.m.in-telegram body { overscroll-behavior: none; }
+.m .tabbar:has(.tab:only-child) { display: none; }                 /* bitta bo'lim bo'lsa pastki menyu kerak emas */
+.m .content:has(~ .tabbar .tab:only-child) { padding-bottom: calc(24px + var(--tg-bottom, 0px)); }
+.m .demo-banner { padding: 8px 10px; gap: 8px; font-size: 12px; }
+.m .demo-banner span { display: none; }
+.m .demo-banner .btn { height: 30px; font-size: 12px; padding: 0 10px; }
+.m .page-head h1 + p, .m .page-head p { font-size: 13px; }
+
+/* CRM (telefon) */
+.m .crm-head { gap: 10px; }
+.m .crm-title h1 { font-size: 20px; }
+.m .crm-title { gap: 2px; flex-direction: column; align-items: flex-start; }
+.m .crm-actions #crm-guide, .m .crm-actions #crm-export { display: none; }
+.m .crm-actions .seg { width: 100%; }
+.m #add-lead { position: fixed; right: 16px; bottom: calc(84px + var(--tg-bottom, 0px) + env(safe-area-inset-bottom)); z-index: 34; width: 56px; height: 56px; border-radius: 18px; padding: 0; justify-content: center; box-shadow: 0 10px 24px -6px rgba(14,124,114,.55); }
+.m #add-lead span { display: none; }
+.m #add-lead .ic { width: 26px; height: 26px; stroke-width: 2.4; }
+.m .crm-filters { flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px; padding: 0 14px 2px; scrollbar-width: none; }
+.m .crm-filters > * { flex: none; }
+.m .crm-filters .fsel { max-width: 170px; }
+.m .stage-tabs { position: sticky; top: calc(56px + var(--tg-top, 0px)); z-index: 6; background: var(--bg); margin: 0 -14px; padding: 6px 14px; }
+.m .m-list { display: flex; flex-direction: column; gap: 10px; padding-bottom: 70px; }
+.lc-mact { display: flex; gap: 8px; }
+.lc-mact .lc-next { flex: 1; }
+.lc-call { flex: none; width: 44px; height: 36px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; background: var(--mint); color: var(--primary); border: 1px solid var(--mint-line); }
+[data-theme="dark"] .lc-call { background: color-mix(in srgb, var(--brand) 18%, var(--surface)); color: var(--brand); border-color: transparent; }
+.lc-call .ic { width: 18px; height: 18px; }
+.m .lc { padding: 12px; }
+.m .lc-name { font-size: 15px; }
+
+/* Lid kartasi (telefon): avval harakat — qo'ng'iroq, natija, keyingi qadam; ma'lumotlar pastda */
+.xc-quick { display: none; }
+.xc-info-h { display: none; }
+.m .xc-quick { display: flex; gap: 8px; padding: 10px 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.m .xc-quick .btn { flex: 1; height: 44px; justify-content: center; font-size: 13.5px; }
+.m .xc-quick .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m .xc-head { padding: calc(10px + var(--tg-top, 0px)) 12px 10px; }
+.m .xc-head .xc-meta { font-size: 12.5px; gap: 4px 10px; }
+.m .xc-head .xc-meta a[href^="tel:"] { display: none; }               /* telefon tugmasi tezkor panelda */
+.m .xc-sum:has(b:empty), .m .xc-sum { display: none; }
+.m .chevrons { padding: 8px 12px; }
+.m .chv { min-width: 92px; height: 30px; font-size: 10.5px; }
+.m .xc-body { display: flex; flex-direction: column; gap: 12px; padding: 12px 12px calc(24px + var(--tg-bottom, 0px)); overflow-y: auto; }
+.m .xc-left, .m .xc-right { display: contents; }
+.m .xc-right > .composer { order: 1; }
+.m .xc-left > .next-box { order: 2; }
+.m .xc-right > .xc-stagecard { order: 3; }
+.m .xc-left > .xc-pay-sec { order: 4; }
+.m .xc-right > .xc-feed { order: 5; overflow: visible; }
+.m .xc-left > #xc-info { order: 6; }
+.m .xc-left > .xc-danger { order: 7; }
+.m .xc-info-h { display: flex; flex-direction: column; gap: 2px; padding: 6px 2px 0; }
+.m .xc-save { position: static; background: none; padding: 0; }
+.m .xc-save .btn { width: 100%; height: 46px; justify-content: center; }
+.m .outcomes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.m .outcomes .oc { justify-content: center; min-height: 44px; }
+.m .comp-tabs button { flex: 1; justify-content: center; padding: 10px 6px; font-size: 12.5px; }
+.m .xc-form .field input, .m .xc-form .field select, .m .xc-form textarea { font-size: 16px; }  /* iOS: kattalashtirib yubormasin */
+.m .field input, .m .field select, .m .field textarea { font-size: 16px; }
+
+/* ===================== Vazifalar (xodim ilovasi) ===================== */
+.tk-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.tk-stats > div { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; box-shadow: var(--shadow-sm); }
+.tk-stats b { font-family: var(--display); font-size: 24px; line-height: 1.1; }
+.tk-stats span { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+.tk-stats .bad b { color: var(--red); }
+.tk-stats .good b { color: var(--primary); }
+[data-theme="dark"] .tk-stats .good b { color: var(--brand); }
+.tk-group { display: flex; flex-direction: column; gap: 8px; }
+.tk-group h3 { font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 4px 2px 0; font-family: inherit; display: inline-flex; gap: 6px; align-items: center; }
+.tk-group h3 span { background: var(--muted-bg); color: var(--text-2); border-radius: 8px; padding: 0 7px; font-size: 11.5px; }
+.tk-group.late h3 { color: var(--red); }
+.tk-group.done summary { list-style: none; cursor: pointer; }
+.tk-group.done summary::-webkit-details-marker { display: none; }
+.tk-group.done[open] { gap: 8px; }
+.tk { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px 12px 12px; box-shadow: var(--shadow-sm); cursor: pointer; }
+.tk.late { box-shadow: inset 3px 0 0 var(--red), var(--shadow-sm); }
+.tk.today { box-shadow: inset 3px 0 0 #F59E0B, var(--shadow-sm); }
+.tk.done { opacity: .65; }
+.tk.done .tk-body > b { text-decoration: line-through; text-decoration-color: var(--line-2); }
+.tk-check { width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--line-2); background: var(--surface); color: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all .15s; }
+.tk-check .ic { width: 18px; height: 18px; stroke-width: 2.6; }
+.tk-check:hover { border-color: var(--brand); color: var(--brand); }
+.tk-check.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.tk-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tk-body > b { font-size: 15px; line-height: 1.35; }
+.tk-body > small { color: var(--text-2); font-size: 12.5px; overflow-wrap: anywhere; }
+.tk-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 12px; }
+.tk-stage { font-size: 11px; font-weight: 700; color: var(--primary); background: var(--mint); border-radius: 6px; padding: 1px 6px; }
+.tk-act { display: flex; gap: 8px; margin-top: 4px; }
+.tk-act .btn { height: 34px; }
+.tk-empty { align-items: center; text-align: center; gap: 6px; padding: 28px 16px; }
+.tk-empty > .ic { width: 40px; height: 40px; color: var(--brand); }
+.tk-empty p { margin: 0; }
+.tk-detail { display: flex; flex-direction: column; gap: 14px; padding: 4px 2px 20px; }
+.tk-detail h2 { font-size: 20px; line-height: 1.3; margin: 0; }
+.tk-note { display: flex; gap: 8px; margin: 0; font-size: 13px; background: var(--orange-bg); color: var(--text); border-radius: 12px; padding: 10px 12px; }
+.tk-note .ic { color: var(--orange); width: 17px; height: 17px; flex: none; margin-top: 1px; }
+.tk-dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px 12px; margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; font-size: 14px; }
+.tk-dl dt { color: var(--muted); font-size: 12.5px; padding-top: 1px; }
+.tk-dl dd { margin: 0; overflow-wrap: anywhere; }
+.tk-dl small { display: block; color: var(--muted); font-size: 12.5px; }
+.tk-dact { display: flex; gap: 8px; }
+.tk-dact .btn { flex: 1; justify-content: center; height: 44px; }
+.tk-done.block { height: 50px; font-size: 15px; }
+.m .tk-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.m .tk-stats > div { padding: 8px; }
+.m .tk-stats b { font-size: 20px; }
+.m .tk-stats span { font-size: 10.5px; }
+.m .page-head { gap: 10px; }
+.m .page-head .seg { width: 100%; }
+.m .page-head .seg button { flex: 1; }
+.tk-detail .btn.block, .tk-detail .tk-dact .btn { flex: none; }
+.tk-detail .tk-done.block { height: 52px; min-height: 52px; display: inline-flex; align-items: center; gap: 8px; }
+.tk-dact .btn { flex: 1 1 0 !important; }

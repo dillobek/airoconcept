@@ -1,3 +1,4 @@
+import { haptic } from './tg.js';
 // Umumiy yordamchilar: formatlash, ikonlar, toast, modal
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -165,7 +166,7 @@ export function openModal({ title, fields, submitText = 'Saqlash', onSubmit }) {
 /** Tugmani bosganda API chaqirish: kutish holati + xato toast */
 export async function act(btn, fn) {
   if (btn) btn.disabled = true;
-  try { return await fn(); } catch (e) { toast(e.message || 'Xatolik'); } finally { if (btn) btn.disabled = false; }
+  try { const r = await fn(); haptic.ok(); return r; } catch (e) { haptic.err(); toast(e.message || 'Xatolik'); } finally { if (btn) btn.disabled = false; }
 }
 
 export const logoutIcon = svg('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>', 'width="18" height="18"');

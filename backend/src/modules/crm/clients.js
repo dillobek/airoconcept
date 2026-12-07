@@ -74,5 +74,5 @@ export async function notifyClientForOrder(orderId, text) {
 export async function notifySalesNewRequest(lead) {
   const staff = (await all(`SELECT * FROM users WHERE active = 1 AND telegram_id IS NOT NULL`)).filter((u) => hasPerm(u, 'crm'));
   const text = `🛋 <b>Telegram orqali yangi buyurtma so‘rovi</b>\n${escHtml(lead.name)} · ${escHtml(lead.phone || 'telefon yo‘q')}\n${escHtml(lead.item)}`;
-  for (const u of staff) await sendMessage(u.telegram_id, text, webAppKeyboard('📋 CRM’ni ochish'));
+  for (const u of staff) await sendMessage(u.telegram_id, text, webAppKeyboard('📞 Lidni ochish', lead.id ? `crm?lead=${lead.id}` : 'crm'));
 }

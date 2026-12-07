@@ -79,8 +79,10 @@ export async function sendMessage(chatId, text, extra = {}) {
 }
 
 /** Xodim panelini Telegram ichida ochadigan tugma */
-export const webAppKeyboard = (text = '🚀 Panelni ochish') => ({
-  reply_markup: { inline_keyboard: [[{ text, web_app: { url: state.webappUrl } }]] },
+/** route — panel ichidagi manzil: 'crm?lead=12', 'vazifalarim?task=5', 'yozishmalar' (tugma bosilganda shu joy ochiladi) */
+export const webAppUrl = (route = '') => (route ? `${state.webappUrl.replace(/#.*$/, '')}#/${route}` : state.webappUrl);
+export const webAppKeyboard = (text = '🚀 Panelni ochish', route = '') => ({
+  reply_markup: { inline_keyboard: [[{ text, web_app: { url: webAppUrl(route) } }]] },
 });
 
 /** Chat pastidagi doimiy "Panel" tugmasi */

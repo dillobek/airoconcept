@@ -11,9 +11,9 @@ import { renderAi, aiMeta } from './views/ai.js';
 import { renderInbox, inboxMeta } from './views/inbox.js';
 import { renderAds, adsMeta } from './views/ads.js';
 
+import { tg, inTelegram, initTelegram, startRoute, setHomeRoute, haptic } from './tg.js';
+
 const root = document.getElementById('root');
-const tg = window.Telegram?.WebApp;
-const inTelegram = !!tg?.initData;
 
 // hash -> bo'lim
 const ROUTES = {
@@ -122,7 +122,7 @@ function toggleTheme() {
   const next = currentTheme() === 'dark' ? 'light' : 'dark';
   store.set('airo-theme', next);
   applyTheme(next);
-  tg?.HapticFeedback?.selectionChanged?.();
+  haptic.tap();
 }
 
 // ---- Telefon ko'rinishi: kenglik < 1024 yoki Telegram ichida ----
@@ -136,8 +136,11 @@ function allowedRoutes() {
 }
 const subsOf = (v) => (typeof v.meta.sub === 'function' ? v.meta.sub(me) : v.meta.sub);
 
+// Manzil: #/bo'lim yoki #/bo'lim?lead=12 (bot xabaridan kerakli lid/vazifaga o'tish)
+const hashKey = () => location.hash.replace(/^#\/?/, '').split('?')[0];
+const hashParams = () => new URLSearchParams(location.hash.split('?')[1] || '');
 function currentKey() {
-  const key = location.hash.replace('#/', '');
+  const key = hashKey();
   const allowed = allowedRoutes().map(([k]) => k);
   return allowed.includes(key) ? key : allowed[0];
 }
@@ -242,7 +245,7 @@ function renderNav(key) {
       openGroup = (openGroup === k || (openGroup === null && k === key)) ? '' : k;
       return renderNav(key);
     }
-    tg?.HapticFeedback?.selectionChanged?.();
+    haptic.tap();
     openGroup = null;
     location.hash = `#/${k}`;
   }));
@@ -250,7 +253,7 @@ function renderNav(key) {
     // har bir bo'lim o'z ichki tabini sessionStorage'dagi "sub:<bo'lim>" dan o'qiydi
     sessionStorage.setItem(`sub:${b.dataset.route}`, b.dataset.idx);
     lastSub[b.dataset.route] = Number(b.dataset.idx);
-    tg?.HapticFeedback?.selectionChanged?.();
+    haptic.tap();
     if (location.hash === `#/${b.dataset.route}`) renderRoute(); else location.hash = `#/${b.dataset.route}`;
   }));
   document.getElementById('more-btn')?.addEventListener('click', (e) => { e.stopPropagation(); openSheet(rest, key); });
@@ -324,7 +327,8 @@ async function renderRoute() {
   try {
     const key = currentKey();
     if (!key) { root.innerHTML = '<div class="login"><div class="login-card"><h1>Panel yo‘q</h1><p>Sizga hali hech qaysi bo‘limga ruxsat berilmagan. Rahbarga murojaat qiling.</p><button class="btn" data-logout>Chiqish</button></div></div>'; return; }
-    if (location.hash !== `#/${key}`) history.replaceState(null, '', `#/${key}`);
+    if (hashKey() !== key) history.replaceState(null, '', `#/${key}`);
+    setHomeRoute(allowedRoutes()[0]?.[0] || key);
     const r = ROUTES[key];
     renderNav(key);
     document.getElementById('crumb').textContent = r.meta.label;
@@ -332,7 +336,10 @@ async function renderRoute() {
 
     const app = document.getElementById('app');
     if (!app.dataset.key || app.dataset.key !== key) { app.innerHTML = '<div class="loading">Yuklanmoqda…</div>'; app.dataset.key = key; }
-    await r.render(app, { me, refresh: renderRoute, topbar });
+    const params = hashParams();
+    // parametr (lead=, task=...) bir marta ishlatiladi — sahifa yangilanganda qayta ochilmasin
+    if ([...params.keys()].length) history.replaceState(null, '', `#/${key}`);
+    await r.render(app, { me, refresh: renderRoute, topbar, params });
     updateAgentStatus(key);
   } catch (e) {
     if (e.status !== 401) toast(e.message);
@@ -381,6 +388,14 @@ function demoBanner(key, demo) {
   });
 }
 
+// Boshqa xodimning o'zgarishi kelganda: foydalanuvchi yozayotgan yoki oyna (lid kartasi va h.k.) ochiq bo'lsa,
+// sahifani darhol qayta chizmaymiz (yozgani o'chib ketmasin) — oyna yopilgach/yozib bo'lgach yangilanadi
+let stale = false;
+const busy = () => !!document.querySelector('dialog[open], .sheet') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+function softRefresh() { if (busy()) { stale = true; return; } stale = false; renderRoute(); }
+document.addEventListener('close', () => { if (stale) setTimeout(softRefresh, 60); }, true);
+document.addEventListener('focusout', () => { if (stale) setTimeout(softRefresh, 300); });
+
 function startApp() {
   renderShell();
   renderRoute();
@@ -396,7 +411,7 @@ function startApp() {
     }
     if (ev.message && ev.by !== me?.name) toast(ev.message);
     clearTimeout(t);
-    t = setTimeout(renderRoute, 250); // bir nechta hodisani bittaga yig'amiz
+    t = setTimeout(softRefresh, 250); // bir nechta hodisani bittaga yig'amiz
   }, async (ev) => {
     // rahbar mening ruxsatlarimni o'zgartirdi yoki faolsizlantirdi
     if (ev.userId !== me?.id) return;
@@ -416,9 +431,9 @@ window.addEventListener('airo:logout', () => renderLogin('Sessiya tugadi, qayta 
 (async () => {
   // Telegram ichida ochilgan bo'lsa: login-parolsiz, Telegram ID orqali kirish
   if (inTelegram) {
-    tg.ready();
-    tg.expand();
-    document.documentElement.classList.add('in-telegram');
+    initTelegram({ onTheme: (t) => { if (!store.get('airo-theme')) applyTheme(t); } });
+    const sr = startRoute();
+    if (sr && !location.hash.includes('?')) history.replaceState(null, '', sr);
     try {
       const r = await api.post('/auth/telegram', { initData: tg.initData });
       token.set(r.token);

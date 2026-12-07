@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, icons, toast, act, ic } from '../ui.js';
+import { esc, icons, toast, act, ic, openDrawer, fmtDT } from '../ui.js';
 import { renderTasks } from './koordinator.js';
 
 
@@ -29,43 +29,103 @@ export async function renderMyTasks(root, ctx) {
   }
   const { tasks, qcChecks } = await api.get(`/coord/my-tasks${mtab === 'all' ? '?all=1' : ''}`);
   const open = tasks.filter((t) => !t.done);
-  const late = open.filter((t) => t.status === 'late').length;
+  const late = open.filter((t) => t.status === 'late');
+  const today = open.filter((t) => t.status === 'today');
+  const later = open.filter((t) => t.status === 'ok');
+  const done = tasks.filter((t) => t.done);
+  const first = (ctx.me.name || '').split(' ')[0];
 
+  const group = (title, list, cls = '') => (list.length ? `<section class="tk-group ${cls}"><h3>${title} <span>${list.length}</span></h3>${list.map(taskCard).join('')}</section>` : '');
   root.innerHTML = `
   ${ctx.topbar()}
   <div class="page-head">
-    <div><h1>Vazifalar</h1><p>${open.length ? `${open.length} ta ochiq vazifa${late ? `, ${late} tasi kechikkan` : ''}` : 'Hamma vazifalar bajarilgan'}</p></div>
+    <div><h1>${first ? `Salom, ${esc(first)}` : 'Vazifalar'}</h1><p>${open.length ? `${open.length} ta ochiq vazifa${late.length ? ` · <b class="text-red">${late.length} tasi kechikkan</b>` : ''}` : 'Hamma vazifalar bajarilgan'}</p></div>
     ${tabs}
   </div>
 
-  <div class="kpis">
-    <div class="kpi"><span>Ochiq</span><strong>${open.length}</strong><small>Bajarilishi kerak</small></div>
-    <div class="kpi"><span>Kechikkan</span><strong>${late}</strong><small class="${late ? 'text-red' : ''}">${late ? 'Iltimos, birinchi navbatda' : 'Kechikish yo‘q'}</small></div>
-    <div class="kpi"><span>${mtab === 'all' ? '30 kunda bajarildi' : 'Bugun bajarildi'}</span><strong>${tasks.length - open.length}</strong><small>Koordinator ko‘rib turibdi</small></div>
+  <div class="tk-stats">
+    <div class="${late.length ? 'bad' : ''}"><b>${late.length}</b><span>Kechikkan</span></div>
+    <div><b>${today.length}</b><span>Bugun</span></div>
+    <div><b>${later.length}</b><span>Keyingi</span></div>
+    <div class="good"><b>${done.length}</b><span>${mtab === 'all' ? '30 kunda bajarildi' : 'Bugun bajarildi'}</span></div>
   </div>
 
-  <section class="card" style="gap:6px">
-    ${tasks.map((t) => `
-      <div class="task ${t.done ? 'done' : ''}">
-        <button class="check ${t.done ? 'on' : ''}" data-task="${t.id}" data-done="${t.done ? 1 : 0}" aria-pressed="${t.done}" aria-label="${esc(t.title)} — bajarildi deb belgilash">${t.done ? icons.check : ''}</button>
-        <div class="task-body"><b>${esc(t.title)}</b><small>${t.order_number ? `${esc(t.order_number)} · ${esc(t.client_name)}` : t.lead_name ? `Lid: ${esc(t.lead_name)}${t.lead_phone ? ` · <a href="tel:${esc(t.lead_phone.replace(/\s/g, ''))}">${esc(t.lead_phone)}</a>` : ''}` : 'Buyurtmasiz vazifa'} · ${t.hours} soat${t.stage && !t.done ? ' · <b>bajarilsa — buyurtma keyingi bosqichga o‘tadi</b>' : ''}</small></div>
-        <span class="pill ${t.done ? 'p-ok' : DUE[t.status]}">${t.done ? 'Bajarildi' : esc(t.dueText)}</span>
-      </div>`).join('') || '<p class="muted" style="margin:0">Sizga hozircha vazifa berilmagan.</p>'}
-  </section>`;
+  ${open.length ? '' : `<section class="card tk-empty">${ic('checkCircle')}<b>Hammasi bajarilgan</b><p class="muted">Yangi vazifa berilsa, Telegram’ga xabar keladi.</p></section>`}
+  ${group('Kechikkan — birinchi navbatda', late, 'late')}
+  ${group('Bugun', today)}
+  ${group('Keyingi kunlar', later)}
+  ${done.length ? `<details class="tk-group done"><summary><h3>Bajarilgan <span>${done.length}</span></h3></summary>${done.map(taskCard).join('')}</details>` : ''}`;
 
   root.querySelectorAll('[data-mtab]').forEach((b) => (b.onclick = () => { mtab = b.dataset.mtab; ctx.refresh(); }));
-  root.querySelectorAll('[data-task]').forEach((b) => (b.onclick = () => {
-    const done = b.dataset.done !== '1';
-    const t = tasks.find((x) => x.id === Number(b.dataset.task));
-    // 9-bosqich: sinov yig'uvi — avval sifat nazorati natijasi
-    if (done && t?.stage === 'qc' && !t.qc_passed_at) return qcDialog(t, qcChecks, ctx);
-    if (done && t?.stage) return stageDone(t, ctx);
-    act(b, async () => {
-      await api.patch(`/coord/tasks/${b.dataset.task}`, { done });
-      if (done) toast('Rahmat! Koordinatorga yuborildi');
-      ctx.refresh();
-    });
-  }));
+  const byId = (id) => tasks.find((x) => x.id === Number(id));
+  root.querySelectorAll('[data-task]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); complete(byId(b.dataset.task), b, qcChecks, ctx); }));
+  root.querySelectorAll('[data-tk]').forEach((el) => (el.onclick = (e) => { if (!e.target.closest('a, button')) openTask(byId(el.dataset.tk), qcChecks, ctx); }));
+  // bot xabaridan: #/vazifalarim?task=5
+  const deep = byId(ctx.params?.get('task'));
+  if (deep) openTask(deep, qcChecks, ctx);
+}
+
+const tel = (p) => String(p || '').replace(/[^\d+]/g, '');
+const mapUrl = (a) => `https://yandex.uz/maps/?text=${encodeURIComponent(a)}`;
+function context(t) {
+  if (t.order_number) return `${esc(t.order_number)} · ${esc(t.client_name || '')}${t.order_item ? ` · ${esc(t.order_item)}` : ''}`;
+  if (t.lead_name) return `Lid: ${esc(t.lead_name)}${t.lead_item ? ` · ${esc(t.lead_item)}` : ''}`;
+  return 'Umumiy vazifa';
+}
+function taskCard(t) {
+  const phone = t.client_phone || t.lead_phone;
+  return `<article class="tk ${t.done ? 'done' : t.status}" data-tk="${t.id}" tabindex="0">
+    <button class="tk-check ${t.done ? 'on' : ''}" data-task="${t.id}" aria-pressed="${t.done}" aria-label="${esc(t.title)} — ${t.done ? 'bajarilmagan deb qaytarish' : 'bajarildi'}">${ic('check')}</button>
+    <div class="tk-body">
+      <b>${esc(t.title)}</b>
+      <small>${context(t)}</small>
+      <div class="tk-meta"><span class="pill ${t.done ? 'p-ok' : DUE[t.status]}">${t.done ? 'Bajarildi' : esc(t.dueText)}</span><span class="muted">${t.hours} soat</span>
+        ${t.stage && !t.done ? '<span class="tk-stage" title="Bajarilsa buyurtma keyingi bosqichga o‘tadi">bosqich</span>' : ''}</div>
+      ${!t.done && (phone || t.address) ? `<div class="tk-act">
+        ${phone ? `<a class="btn sm" href="tel:${esc(tel(phone))}">${ic('phone')}<span>Qo‘ng‘iroq</span></a>` : ''}
+        ${t.address ? `<a class="btn sm" href="${esc(mapUrl(t.address))}" target="_blank" rel="noopener">${ic('globe')}<span>Xarita</span></a>` : ''}
+      </div>` : ''}
+    </div>
+  </article>`;
+}
+
+/** Vazifani bajarish: bosqich vazifasi bo'lsa — tasdiq oynasi, sifat nazorati bo'lsa — tekshiruv */
+function complete(t, btn, qcChecks, ctx) {
+  if (!t) return;
+  const done = !t.done;
+  if (done && t.stage === 'qc' && !t.qc_passed_at) return qcDialog(t, qcChecks, ctx);
+  if (done && t.stage) return stageDone(t, ctx);
+  act(btn, async () => {
+    await api.patch(`/coord/tasks/${t.id}`, { done });
+    toast(done ? 'Bajarildi — koordinator ko‘radi' : 'Vazifa qayta ochildi');
+    ctx.refresh();
+  });
+}
+
+/** Vazifa tafsiloti: buyurtma, mijoz, manzil, kim berdi */
+function openTask(t, qcChecks, ctx) {
+  if (!t) return;
+  const phone = t.client_phone || t.lead_phone;
+  const dr = openDrawer({ title: 'Vazifa', render: (el) => {
+    el.innerHTML = `<div class="tk-detail">
+      <h2>${esc(t.title)}</h2>
+      <div class="tk-meta"><span class="pill ${t.done ? 'p-ok' : DUE[t.status]}">${t.done ? 'Bajarildi' : esc(t.dueText)}</span><span class="muted">${t.hours} soat · ${fmtDT(t.due_at)} gacha</span></div>
+      ${t.stage && !t.done ? `<p class="tk-note">${ic('alert')}<span>Bu ishlab chiqarish bosqichi: «Bajarildi» bosilsa buyurtma keyingi bosqichga o‘tadi va keyingi xodimga vazifa boradi.</span></p>` : ''}
+      <dl class="tk-dl">
+        ${t.order_number ? `<dt>Buyurtma</dt><dd><b>${esc(t.order_number)}</b>${t.order_item ? ` · ${esc(t.order_item)}` : ''}${t.order_due ? `<small>Topshirish: ${fmtDT(t.order_due)}</small>` : ''}</dd>` : ''}
+        ${t.client_name || t.lead_name ? `<dt>Mijoz</dt><dd>${esc(t.client_name || t.lead_name)}${phone ? `<small>${esc(phone)}</small>` : ''}</dd>` : ''}
+        ${t.lead_measure_at ? `<dt>O‘lchov</dt><dd>${fmtDT(t.lead_measure_at)}</dd>` : ''}
+        ${t.address ? `<dt>Manzil</dt><dd>${esc(t.address)}</dd>` : ''}
+        ${t.created_by_name ? `<dt>Vazifa berdi</dt><dd>${esc(t.created_by_name)}</dd>` : ''}
+      </dl>
+      <div class="tk-dact">
+        ${phone ? `<a class="btn" href="tel:${esc(tel(phone))}">${ic('phone')}<span>Qo‘ng‘iroq</span></a>` : ''}
+        ${t.address ? `<a class="btn" href="${esc(mapUrl(t.address))}" target="_blank" rel="noopener">${ic('globe')}<span>Xaritada</span></a>` : ''}
+      </div>
+      <button class="btn ${t.done ? '' : 'primary'} block tk-done" type="button">${ic(t.done ? 'x' : 'checkCircle')}<span>${t.done ? 'Bajarilmagan deb qaytarish' : 'Bajarildi'}</span></button>
+    </div>`;
+    el.querySelector('.tk-done').onclick = (e) => { dr.close(); complete(t, e.currentTarget, qcChecks, ctx); };
+  } });
 }
 
 /** Ishlab chiqarish bosqichi: bajarilgan ish tasdig'i (izoh bilan) */

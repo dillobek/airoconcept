@@ -29,10 +29,11 @@ export async function pickAssignee(positions = []) {
 }
 
 /** Xodimga Telegram orqali vazifa haqida xabar (ulangan bo'lsa) */
-export async function notifyStaff(userId, text) {
+/** button: { text, route } — xabardagi tugma panelning aynan kerakli joyini ochadi (lid, vazifa) */
+export async function notifyStaff(userId, text, button = { text: '📋 Vazifalarim', route: 'vazifalarim' }) {
   if (!userId) return;
   const u = await get('SELECT telegram_id FROM users WHERE id = ? AND active = 1', userId);
-  if (u?.telegram_id) await sendMessage(u.telegram_id, text, webAppKeyboard('📋 Vazifalarim')).catch(() => {});
+  if (u?.telegram_id) await sendMessage(u.telegram_id, text, webAppKeyboard(button.text, button.route)).catch(() => {});
 }
 
 export async function addTask({ title, assigneeId, dueAt, hours = 2, orderId = null, leadId = null, stage = null, by = null }) {
@@ -40,7 +41,7 @@ export async function addTask({ title, assigneeId, dueAt, hours = 2, orderId = n
     title, orderId, leadId, stage, assigneeId || null, dueAt, hours, by);
   if (assigneeId) {
     const when = new Date(dueAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    void notifyStaff(assigneeId, `🆕 Yangi vazifa: <b>${escHtml(title)}</b>\nMuddat: ${when}`);
+    void notifyStaff(assigneeId, `🆕 Yangi vazifa: <b>${escHtml(title)}</b>\nMuddat: ${when}`, { text: '📋 Vazifani ochish', route: `vazifalarim?task=${id}` });
   }
   return id;
 }
@@ -298,7 +299,7 @@ export async function initLead(leadId, sourceText = null) {
       next_action = COALESCE(next_action, ?), next_action_at = COALESCE(next_action_at, ?) WHERE id = ?`,
     mgr?.id ?? null, 'Birinchi qo‘ng‘iroq (10 daqiqa ichida)', new Date(new Date(l.created_at).getTime() + 10 * 60_000).toISOString(), l.id);
   await logActivity(l.id, null, 'system', { text: sourceText || `Lid qo‘shildi (${l.source})` });
-  if (mgr) void notifyStaff(mgr.id, `🔔 <b>Yangi lid</b> (${escHtml(l.source)}): ${escHtml(l.name)}${l.phone ? ` · ${escHtml(l.phone)}` : ''}\n${escHtml(l.item)}\n⏱ 10 daqiqa ichida bog‘laning.`);
+  if (mgr) void notifyStaff(mgr.id, `🔔 <b>Yangi lid</b> (${escHtml(l.source)}): ${escHtml(l.name)}${l.phone ? ` · ${escHtml(l.phone)}` : ''}\n${escHtml(l.item)}\n⏱ 10 daqiqa ichida bog‘laning.`, { text: '📞 Lidni ochish', route: `crm?lead=${l.id}` });
 }
 
 /** Bir martalik moslash: lavozimi yo'q xodimlarga "lavozim" matnidan jarayon lavozimini qo'yish */

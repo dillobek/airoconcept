@@ -11,8 +11,11 @@ import { notifyStaff } from '../crm/sales.js';
 const r = Router();
 
 const TASK_SQL = `SELECT t.*, u.name AS assignee_name, u.title AS assignee_title, o.number AS order_number, o.client_name, o.stage AS order_stage,
-    o.qc_passed_at, l.name AS lead_name, l.phone AS lead_phone
-  FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id LEFT JOIN orders o ON o.id = t.order_id LEFT JOIN leads l ON l.id = t.lead_id`;
+    o.qc_passed_at, o.client_phone, o.item AS order_item, o.due_date AS order_due, l.name AS lead_name, l.phone AS lead_phone, l.item AS lead_item,
+    l.measure_at AS lead_measure_at, COALESCE(NULLIF(l.measure_address, ''), NULLIF(ol.measure_address, ''), NULLIF(l.region, ''), NULLIF(ol.region, '')) AS address,
+    cb.name AS created_by_name
+  FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id LEFT JOIN orders o ON o.id = t.order_id LEFT JOIN leads l ON l.id = t.lead_id
+  LEFT JOIN leads ol ON ol.id = o.lead_id LEFT JOIN users cb ON cb.id = t.created_by`;
 
 r.get('/overview', requireSection('coord'), async (req, res) => {
   const today = startOfToday();
@@ -56,7 +59,7 @@ r.post('/tasks', async (req, res) => {
   const id = (await run(`INSERT INTO tasks (title, order_id, lead_id, assignee_id, due_at, hours, created_by) VALUES (?,?,?,?,?,?,?)`,
     b.title.trim(), b.orderId || null, b.leadId || null, assignee?.id ?? null, due.toISOString(), Math.max(1, Number(b.hours) || 2), req.user.id)).id;
   if (b.leadId) await run(`INSERT INTO lead_activities (lead_id, user_id, kind, text) VALUES (?,?, 'system', ?)`, b.leadId, req.user.id, `Vazifa: ${b.title.trim()}${assignee ? ` → ${assignee.name}` : ''}`);
-  if (assignee && assignee.id !== req.user.id) void notifyStaff(assignee.id, `🆕 Sizga vazifa: <b>${b.title.trim().replace(/[<>&]/g, '')}</b>`);
+  if (assignee && assignee.id !== req.user.id) void notifyStaff(assignee.id, `🆕 Sizga vazifa: <b>${b.title.trim().replace(/[<>&]/g, '')}</b>`, { text: '📋 Vazifani ochish', route: `vazifalarim?task=${id}` });
   emit('task.created', { actor: req.user, entity: 'task', entityId: id, details: b.title, scope: 'coord', message: assignee ? `Vazifa ${assignee.name}ga yuborildi` : 'Vazifa yaratildi' });
   res.status(201).json(taskView((await get(`${TASK_SQL} WHERE t.id = ?`, id))));
 });
@@ -135,7 +138,7 @@ r.put('/tasks/:id', async (req, res) => {
   await run(`UPDATE tasks SET title = ?, assignee_id = ?, due_at = ?, hours = ? WHERE id = ?`,
     b.title?.trim() || t.title, assignee === undefined ? t.assignee_id : assignee?.id ?? null, due ? due.toISOString() : t.due_at,
     b.hours ? Math.max(1, Number(b.hours)) : t.hours, t.id);
-  if (assignee && assignee.id !== t.assignee_id) void notifyStaff(assignee.id, `🆕 Sizga vazifa: <b>${(b.title || t.title).replace(/[<>&]/g, '')}</b>`);
+  if (assignee && assignee.id !== t.assignee_id) void notifyStaff(assignee.id, `🆕 Sizga vazifa: <b>${(b.title || t.title).replace(/[<>&]/g, '')}</b>`, { text: '📋 Vazifani ochish', route: `vazifalarim?task=${t.id}` });
   emit('task.updated', { actor: req.user, entity: 'task', entityId: t.id, details: b.title || t.title, scope: 'coord' });
   res.json(taskView(await get(`${TASK_SQL} WHERE t.id = ?`, t.id)));
 });

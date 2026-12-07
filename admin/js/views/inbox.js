@@ -33,6 +33,7 @@ export async function renderInbox(root, ctx) {
   // yozilayotgan matn yo'qolmasin
   const ta = root.querySelector('#ib-text');
   if (ta && st.sel) st.drafts.set(st.sel, ta.value);
+  if (Number(ctx.params?.get('c'))) st.sel = Number(ctx.params.get('c')); // bot xabaridan: #/yozishmalar?c=5
   const sub = sessionStorage.getItem('sub:yozishmalar');
   if (sub !== null) { st.tab = sub === '1' ? 'rules' : 'chats'; sessionStorage.removeItem('sub:yozishmalar'); }
 

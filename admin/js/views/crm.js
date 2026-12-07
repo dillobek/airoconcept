@@ -53,6 +53,9 @@ export async function renderCrm(root, ctx) {
   draw(root, ctx);
   if (sub === '3') openGuide();
   if (sub === '4') openLost();
+  // bot xabaridan: #/crm?lead=12 — lid kartasi darhol ochiladi
+  const deep = Number(ctx.params?.get('lead'));
+  if (deep) openLead(deep, ctx);
   if (card && document.getElementById('leadcard')?.open) card.rerender();
 }
 
@@ -175,7 +178,10 @@ function leadCard(l, mobile = false) {
         ${ic('clock')}${l.next_action ? `${esc(l.next_action.length > 34 ? `${l.next_action.slice(0, 33)}…` : l.next_action)}` : '<em>Harakat yo‘q</em>'}${l.next_action_at ? ` · ${fmtDT(l.next_action_at)}` : ''}</span>`}
       <span class="lc-av" title="Mas’ul: ${esc(l.manager_name || 'belgilanmagan')}">${esc(l.manager_name ? initials(l.manager_name) : '?')}</span>
     </div>
-    ${mobile && next && next.id !== 'won' ? `<button type="button" class="lc-next" data-next="${l.id}" data-to="${next.id}">Keyingi: ${esc(next.name)} ${ic('arrowRight')}</button>` : ''}
+    ${mobile && (l.phone || (next && next.id !== 'won')) ? `<div class="lc-mact">
+      ${l.phone ? `<a class="lc-call" href="tel:${esc(l.phone.replace(/[^\d+]/g, ''))}" aria-label="${esc(l.name)} — qo‘ng‘iroq">${ic('phone')}</a>` : ''}
+      ${next && next.id !== 'won' ? `<button type="button" class="lc-next" data-next="${l.id}" data-to="${next.id}">Keyingi: ${esc(next.name)} ${ic('arrowRight')}</button>` : ''}
+    </div>` : ''}
   </article>`;
 }
 
@@ -361,7 +367,7 @@ function cardHtml(r, hint, composer) {
       <h2>${esc(l.name)}</h2>
       <div class="xc-meta"><span class="tag ${tc}">${tl}</span><span>${SRC_ICON[l.source] || ''} ${esc(l.source)}</span>${l.ad_link_name ? `<span title="Reklama havolasi">${ic('link')}${esc(l.ad_link_name)}</span>` : l.campaign_name ? `<span title="Kampaniya">${ic('megaphone')}${esc(l.campaign_name)}</span>` : ''}
         ${l.phone ? `<a href="tel:${esc(l.phone.replace(/\s/g, ''))}">${ic('phone')}${esc(l.phone)}</a>` : ''}
-        ${r.conversation ? `<a href="#/yozishmalar" data-close-card>${ic('message')}Yozishma</a>` : ''}
+        ${r.conversation ? `<a href="#/yozishmalar?c=${r.conversation.id}" data-close-card>${ic('message')}Yozishma</a>` : ''}
         <span class="muted">#${l.id} · ${fmtDT(l.created_at)}</span></div>
     </div>
     <div class="xc-sum"><small>Summa</small><b>${l.sum ? `${money(l.sum)} so‘m` : '—'}</b></div>
@@ -370,6 +376,11 @@ function cardHtml(r, hint, composer) {
 
   ${lost ? `<div class="xc-lost">Yo‘qotilgan: <b>${esc(data.lostReasons[l.lost_reason] || 'sabab yo‘q')}</b>${l.lost_note ? ` — ${esc(l.lost_note)}` : ''}<button class="btn sm" type="button" id="xc-reopen">Qayta ochish</button></div>`
     : `<nav class="chevrons" aria-label="Bosqichlar">${data.stages.map((s, i) => `<button type="button" class="chv ${i < idx ? 'done' : i === idx ? 'cur' : ''}" style="--sc:${STAGE_COLORS[s.id]}" ${won || s.id === 'won' ? 'disabled' : ''} data-chv="${s.id}" title="${esc(s.steps)}-qadam · ${esc(s.slaText)}"><span>${esc(s.name)}</span></button>`).join('')}</nav>`}
+  ${!lost && !won ? `<div class="xc-quick">
+    ${l.phone ? `<a class="btn primary" href="tel:${esc(l.phone.replace(/[^\d+]/g, ''))}">${ic('phone')}<span>Qo‘ng‘iroq</span></a>` : ''}
+    ${r.conversation ? `<a class="btn" href="#/yozishmalar?c=${r.conversation.id}" data-close-card>${ic('message')}<span>Yozishma</span></a>` : ''}
+    ${nextStage(l.stage) && nextStage(l.stage).id !== 'won' ? `<button class="btn" type="button" data-quick-adv>${ic('arrowRight')}<span>${esc(nextStage(l.stage).name)}</span></button>` : ''}
+  </div>` : ''}
   ${hint?.msg ? `<div class="xc-alert">${ic('alert')}<span>${esc(hint.msg)} — chapdagi maydonlarni to‘ldirib «Saqlash»ni bosing.</span></div>` : ''}
 
   <div class="xc-body">
@@ -385,6 +396,7 @@ function cardHtml(r, hint, composer) {
       </section>` : ''}
 
       <form id="xc-info" class="xc-form">
+        <div class="xc-info-h"><b>Lid ma’lumotlari</b><small class="muted">mijoz, o‘lchov, dizayn, izoh</small></div>
         <section class="xc-sec"><div class="xc-sec-h"><b>Mijoz va ehtiyoj</b></div>
           <div class="grid-2"><label class="field">Ism<input name="name" value="${esc(l.name)}" required></label>
           <label class="field">Telefon<input name="phone" value="${esc(l.phone || '')}" placeholder="+998"></label></div>
@@ -411,7 +423,7 @@ function cardHtml(r, hint, composer) {
         <div class="xc-save"><button class="btn primary" type="submit">Saqlash${hint?.want ? ` va «${esc(stageOf(hint.want).name)}»ga o‘tkazish` : ''}</button></div>
       </form>
 
-      ${o ? `<section class="xc-sec"><div class="xc-sec-h"><b>${ic('contract')}Shartnoma ${esc(o.number)}</b><span class="muted">${esc(o.stageName)}</span></div>
+      ${o ? `<section class="xc-sec xc-pay-sec"><div class="xc-sec-h"><b>${ic('contract')}Shartnoma ${esc(o.number)}</b><span class="muted">${esc(o.stageName)}</span></div>
         <div class="pay-box">
           <div class="row"><span>Summa</span><b>${money(o.total)} so‘m</b></div>
           <div class="row"><span>To‘langan</span><b>${money(o.paid)} (${pct(o.paid, o.total)}%)</b></div>
@@ -503,6 +515,7 @@ function bindCard(dlg, r, ctx, hint, { setComposer, after }) {
     try { await api.patch(`/crm/leads/${l.id}`, { ...collect(), stage: s }); await after(`«${stageOf(s).name}» bosqichiga o‘tkazildi`); }
     catch (err) { toast(err.message); hint = { want: s, msg: err.message }; openLead(l.id, ctx, hint); }
   })));
+  dlg.querySelector('[data-quick-adv]')?.addEventListener('click', () => dlg.querySelector('#xc-advance')?.click());
   dlg.querySelector('#xc-advance')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
     const n = nextStage(l.stage);
     try { await api.patch(`/crm/leads/${l.id}`, { ...collect(), stage: n.id }); await after(`«${n.name}» bosqichiga o‘tkazildi`); }

@@ -156,6 +156,7 @@ const bindEv = (root, ctx) => root.querySelectorAll('[data-ev]').forEach((b) => 
 
 function bind(root, ctx, d) {
   bindEv(root, ctx);
+  if (Number(ctx.params?.get('order'))) openOrder(Number(ctx.params.get('order')), ctx); // bot xabaridan: #/erp?order=7
   root.querySelector('#income').onclick = () => txModal(1, d, ctx);
   root.querySelector('#expense').onclick = () => txModal(-1, d, ctx);
   root.querySelector('#export').onclick = (e) => act(e.currentTarget, async () => {

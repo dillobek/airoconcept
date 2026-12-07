@@ -66,7 +66,7 @@ r.post('/requests', requireClient, async (req, res) => {
     name, phone, item, comment || null, c.id, c.campaign_id || null, c.ad_link_id || null);
   await initLead(id, `Mijoz Telegram WebApp orqali buyurtma qoldirdi: ${item}`);
   emit('lead.created', { actor: { id: null, name: 'Mijoz (Telegram)' }, entity: 'lead', entityId: id, details: name, scope: 'crm', message: `Telegram’dan yangi buyurtma: ${name}` });
-  notifySalesNewRequest({ name, phone, item }).catch(() => {});
+  notifySalesNewRequest({ id, name, phone, item }).catch(() => {});
   const fresh = await get('SELECT * FROM clients WHERE id = ?', c.id);
   res.status(201).json({ ok: true, ...(await clientOverview(fresh)) });
 });

@@ -524,7 +524,7 @@ export async function sendDailyReport() {
   const text = await dailyReport();
   const users = (await all(`SELECT * FROM users WHERE active = 1 AND telegram_id IS NOT NULL`)).filter((u) => hasPerm(u, 'dashboard') || hasPerm(u, 'users'));
   let sent = 0;
-  for (const u of users) if (await sendMessage(u.telegram_id, escHtml(text), webAppKeyboard('📊 Dashboard’ni ochish'))) sent++;
+  for (const u of users) if (await sendMessage(u.telegram_id, escHtml(text), webAppKeyboard('📊 Dashboard’ni ochish', 'dashboard'))) sent++;
   return { text, sent };
 }
 
