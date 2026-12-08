@@ -103,6 +103,44 @@ export async function resetMenuButton(chatId) {
   if (chatId) await api('setChatMenuButton', { chat_id: chatId, menu_button: { type: 'default' } });
 }
 
+// ================================================================ Rahbar boti (alohida token)
+// Xodimlar/mijozlar boti va rahbar boti — ikki xil bot. Rahbar boti faqat rahbar va super adminlarga xizmat qiladi:
+// AI bo'limlari, tizimni boshqarish, tasdiqlashlar va ogohlantirishlar shu bot orqali keladi.
+const boss = { token: '', username: null, source: 'none' };
+export const bossState = () => ({ ...boss });
+
+export async function loadBossSettings() {
+  const token = (await get(`SELECT value FROM settings WHERE key = 'telegram_boss_token'`))?.value || '';
+  const username = (await get(`SELECT value FROM settings WHERE key = 'telegram_boss_username'`))?.value || null;
+  if (token) Object.assign(boss, { token, username, source: 'admin' });
+  else if (process.env.BOSS_BOT_TOKEN) Object.assign(boss, { token: process.env.BOSS_BOT_TOKEN, username: null, source: 'env' });
+  else Object.assign(boss, { token: '', username: null, source: 'none' });
+  return bossState();
+}
+
+export async function saveBossSettings({ token, username }) {
+  await saveSetting('telegram_boss_token', token || null);
+  await saveSetting('telegram_boss_username', token ? username : null);
+  return loadBossSettings();
+}
+
+/** Rahbar botidan xabar (HTML). Rahbar boti ulanmagan bo'lsa — jim o'tadi. */
+export async function sendBossMessage(chatId, text, extra = {}) {
+  if (!boss.token || !chatId) return false;
+  try {
+    const res = await fetch(`${config.telegramApiBase}/bot${boss.token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML', disable_web_page_preview: true, ...extra }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json().catch(() => ({}));
+    // Rahbar botni hali /start qilmagan bo'lsa Telegram 403 qaytaradi — bu normal
+    if (!data.ok && data.error_code !== 403) console.error('[boss-bot] sendMessage:', data.description);
+    return !!data.ok;
+  } catch (e) { console.error('[boss-bot] sendMessage:', e.message); return false; }
+}
+
 export const escHtml = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
 /**

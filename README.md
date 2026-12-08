@@ -77,9 +77,31 @@ Sozlamalar bo'limi faqat "Tizim sozlamalari" ruxsati borlarga (rahbar) ko'rinadi
 
 Botni alohida jarayon sifatida ishlatish ham mumkin (`npm run bot`, `bot/.env`) — bunda backend'da `BOT_IN_BACKEND=0` qo'ying, aks holda bitta token bilan ikki bot ishlab, Telegram 409 xato beradi.
 
-### Rahbar menyusi: botda AI agentni boshqarish
+### Rahbar boti (alohida bot)
 
-Rahbar va u tayinlagan **super adminlar** botda /start bosganda qo'shimcha tugmalarni ko'radi (boshqa xodimlar va mijozlar ko'rmaydi):
+Ikkita **alohida** bot ishlaydi:
+
+| Bot | Kim uchun | Token |
+|---|---|---|
+| Xodimlar va mijozlar boti | Mijozlar (buyurtma ilovasi), xodimlar (vazifalar, panel, login/parol) | Sozlamalar → Telegram bot |
+| **Rahbar boti** | Faqat rahbar va super adminlar | Sozlamalar → Rahbar boti (yoki `.env` dagi `BOSS_BOT_TOKEN`) |
+
+Rahbar boti uchun @BotFather'da **yangi** bot oching. Rahbar/super admin botga kirib `/login` bosadi va tizim login-parolini kiritadi (parol yozilgan xabar darhol o'chiriladi); Telegram hisobi xodimlar botida allaqachon bog'langan bo'lsa, `/start` yetarli. Har bir bosishda huquq qayta tekshiriladi: super admin huquqi olib qo'yilsa yoki xodim faolsizlantirilsa, bot darhol ishlamay qoladi.
+
+**Boshqaruv (o'zgartirishlar bot orqali):**
+
+| Tugma | Nima qiladi |
+|---|---|
+| 📥 Tasdiqlashlar | Xarid so'rovlari, AI agent tavsiyalari, yangi xodimlarning kirish so'rovlari — ✅/✖️ bilan. Kirish so'rovida rol tanlanadi; login va parol xodimga xodimlar botida avtomatik yuboriladi |
+| 👥 Xodimlar | Faollashtirish/faolsizlantirish, rolni o'zgartirish, ruxsatlarni yoqish/o'chirish, yangi parol berish |
+| ⚙️ Sozlamalar | AI ni yoqish/o'chirish, kunlik hisobot vaqti, AI yo'riqnomasi, hisobotni hozir yuborish, xodimlar boti tokenini almashtirish (faqat rahbar) |
+| 🔔 Ogohlantirishlar | Qaysi toifalar kelishini tanlash: tasdiqlash so'rovlari, CRM, moliya, vazifalar, xodimlar, AI agent, reklama, sozlamalar |
+
+**Ogohlantirishlar.** Tasdiq kerak bo'lgan har narsa (xarid, agent tavsiyasi, kirish so'rovi) darhol tugmalari bilan keladi. Tizimdagi boshqa o'zgarishlar (kim nima qildi) 20 soniyalik to'plam bo'lib bitta xabarda keladi. O'zingiz qilgan o'zgarishlar sizga kelmaydi. Kunlik hisobot ham rahbar botiga keladi. Rahbar boti ulanmagan bo'lsa, eski tartib ishlaydi: xabarlar xodimlar botiga boradi.
+
+Himoya adminkadagi bilan bir xil: rahbar o'zini faolsizlantira olmaydi, kamida bitta faol rahbar qoladi, rahbar rolini va super admin huquqini faqat rahbar beradi. Har bir o'zgarish audit log'ga «(rahbar boti)» belgisi bilan yoziladi.
+
+**AI bo'limlari:**
 
 | Tugma | Nima qiladi |
 |---|---|
@@ -91,7 +113,7 @@ Rahbar va u tayinlagan **super adminlar** botda /start bosganda qo'shimcha tugma
 | 🤖 AI bilan suhbat | Agent bilan erkin suhbat; agent taklif qilgan harakatlar tugma bilan tasdiqlanadi (/bekor — yakunlash) |
 | 👑 Super adminlar | Ro'yxat; rahbar xodimni bosib super admin qiladi yoki huquqni olib tashlaydi |
 
-`superadmin` ruxsatini faqat **rahbar** (owner roli) beradi yoki olib tashlaydi: botda yoki adminkada (Xodimlar → ruxsatlar). Boshqa xodimlar ruxsatlarni tahrirlasa ham bu ruxsat o'zgarmaydi. AI javoblari fonda tayyorlanadi, shuning uchun bot boshqa foydalanuvchilar uchun to'xtab qolmaydi. AI ulanmagan bo'lsa, faqat «Umumiy hisobot» oddiy (qoidalar asosidagi) ko'rinishda ishlaydi.
+`superadmin` ruxsatini faqat **rahbar** (owner roli) beradi yoki olib tashlaydi: rahbar botida yoki adminkada (Xodimlar → ruxsatlar). Boshqa xodimlar ruxsatlarni tahrirlasa ham bu ruxsat o'zgarmaydi. AI javoblari fonda tayyorlanadi, shuning uchun bot boshqa foydalanuvchilar uchun to'xtab qolmaydi. AI ulanmagan bo'lsa, faqat «Umumiy hisobot» oddiy (qoidalar asosidagi) ko'rinishda ishlaydi.
 
 **Claude Opus 5.5 ulanishi.** Ssenariy, video montaj, g'oyalar va Meta hisobot asosiy provayder qaysi bo'lishidan qat'i nazar doim `claude-opus-5-5` modelida ishlaydi:
 - Adminka → Sozlamalar → AI ulanishlari → **Claude API** kaliti (tavsiya): rasmiy `@anthropic-ai/sdk` orqali, Claude video kadrlarini ko'radi;

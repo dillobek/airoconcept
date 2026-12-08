@@ -30,7 +30,7 @@ const initialsOf = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0
  * "superadmin" ruxsatini faqat rahbar (owner) bera oladi yoki olib qo'ya oladi —
  * boshqalar uchun u avvalgi holatida qoladi.
  */
-function cleanPerms(role, perms, actor = null, prev = []) {
+export function cleanPerms(role, perms, actor = null, prev = []) {
   if (role === 'owner') return null; // rahbarda hammasi
   let list = Array.isArray(perms) ? perms.filter((p) => ALL_PERMS.includes(p)) : [...(DEFAULT_PERMS[role] || [])];
   if (actor?.role !== 'owner') {
@@ -59,7 +59,7 @@ async function validate(b, existingId = null) {
   return null;
 }
 
-const activeOwners = async (exceptId) => Number((await get(`SELECT COUNT(*) c FROM users WHERE role = 'owner' AND active = 1 AND id != ?`, exceptId)).c);
+export const activeOwners = async (exceptId) => Number((await get(`SELECT COUNT(*) c FROM users WHERE role = 'owner' AND active = 1 AND id != ?`, exceptId)).c);
 
 // Ro'yxat + rollar va ruxsatlar ma'lumotnomasi
 r.get('/', async (req, res) => {
@@ -67,7 +67,7 @@ r.get('/', async (req, res) => {
   res.json({ users, roles: ROLES, permissions: PERMISSIONS, defaults: DEFAULT_PERMS, positions: POSITIONS, meId: req.user.id });
 });
 
-async function insertUser(b, actor, telegramId = null) {
+export async function insertUser(b, actor, telegramId = null) {
   const actorId = actor?.id ?? null;
   const { id } = await run(
     `INSERT INTO users (name, title, role, email, phone, password_hash, initials, permissions, telegram_id, active, created_by, position) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)`,
@@ -79,7 +79,7 @@ async function insertUser(b, actor, telegramId = null) {
 }
 
 /** Xodimga Telegram orqali kirish ma'lumotlarini yuborish */
-async function sendCredentials(u, password, intro) {
+export async function sendCredentials(u, password, intro) {
   if (!u.telegram_id) return false;
   const lines = [
     intro,

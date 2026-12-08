@@ -9,7 +9,8 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { config } from '../../core/config.js';
-import { telegramState, escHtml } from '../../core/telegram.js';
+// Kliplar rahbar botiga yuboriladi — file_id faqat o'sha botda ishlaydi, natija ham o'sha botdan qaytadi
+import { bossState as telegramState, escHtml } from '../../core/telegram.js';
 import { opusCall, opusMode } from './ai.js';
 
 const run = promisify(execFile);

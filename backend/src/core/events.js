@@ -38,6 +38,6 @@ export function audit(actor, action, entity = null, entityId = null, details = n
  */
 export function emit(type, { actor, entity, entityId, details, scope = 'all', message } = {}) {
   audit(actor, type, entity, entityId, details);
-  bus.emit('domain', { type, entity, entityId });
+  bus.emit('domain', { type, entity, entityId, actor: actor ? { id: actor.id ?? null, name: actor.name ?? null } : null, details: details ?? null, scope, message: message || null });
   broadcast('change', { type, scope, message: message || null, by: actor?.name || null });
 }

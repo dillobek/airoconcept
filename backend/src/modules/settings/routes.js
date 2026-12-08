@@ -2,8 +2,8 @@
 import { Router } from 'express';
 import { requirePerm } from '../../core/auth.js';
 import { emit } from '../../core/events.js';
-import { telegramState, saveTelegramSettings, checkToken, setDefaultMenuButton } from '../../core/telegram.js';
-import { restartBot, stopBot, botStatus } from '../../core/bot-runner.js';
+import { telegramState, saveTelegramSettings, checkToken, setDefaultMenuButton, bossState, saveBossSettings } from '../../core/telegram.js';
+import { restartBot, stopBot, botStatus, restartBossBot, stopBossBot, bossBotStatus } from '../../core/bot-runner.js';
 import { fillDemo, clearDemo, isDemoFilled } from '../../db/demo-fill.js';
 import { broadcast } from '../../core/events.js';
 
@@ -76,6 +76,39 @@ r.post('/telegram/restart', async (req, res) => {
   await restartBot();
   await new Promise((r2) => setTimeout(r2, 1500));
   res.json(view());
+});
+
+// ---------- Rahbar boti (alohida token) ----------
+function bossView() {
+  const s = bossState();
+  const st = bossBotStatus();
+  const username = s.username || st.username;
+  return { configured: !!s.token, source: s.source, tokenMasked: mask(s.token), username, link: username ? `https://t.me/${username}` : null, bot: st };
+}
+r.get('/telegram/boss', (req, res) => res.json(bossView()));
+r.put('/telegram/boss', async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  if (!token) return res.status(400).json({ error: 'Tokenni kiriting' });
+  if (token === telegramState().token) return res.status(400).json({ error: 'Bu xodimlar botining tokeni. Rahbar uchun @BotFather’da alohida bot oching.' });
+  const check = await checkToken(token);
+  if (!check.ok) return res.status(400).json({ error: check.error });
+  await saveBossSettings({ token, username: check.username });
+  await restartBossBot();
+  emit('settings.telegram', { actor: req.user, entity: 'settings', details: `rahbar boti @${check.username}`, scope: 'none' });
+  await new Promise((r2) => setTimeout(r2, 1500));
+  res.json(bossView());
+});
+r.delete('/telegram/boss', async (req, res) => {
+  await saveBossSettings({ token: null });
+  await stopBossBot();
+  await restartBossBot(); // .env dagi BOSS_BOT_TOKEN bo'lsa, o'sha bilan
+  emit('settings.telegram', { actor: req.user, entity: 'settings', details: 'rahbar boti uzildi', scope: 'none' });
+  res.json(bossView());
+});
+r.post('/telegram/boss/restart', async (req, res) => {
+  await restartBossBot();
+  await new Promise((r2) => setTimeout(r2, 1500));
+  res.json(bossView());
 });
 
 // Demo ma'lumotlar: qo'shish / o'chirish (faqat is_demo belgili yozuvlar)

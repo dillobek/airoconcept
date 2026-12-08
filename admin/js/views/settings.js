@@ -27,7 +27,8 @@ export async function renderSettings(root, ctx) {
     await renderAiSettings(root.querySelector('#ai-set'), ctx);
     return;
   }
-  const [s, demo, meta] = await Promise.all([api.get('/settings/telegram'), api.get('/settings/demo'), api.get('/settings/meta')]);
+  const [s, demo, meta, boss] = await Promise.all([api.get('/settings/telegram'), api.get('/settings/demo'), api.get('/settings/meta'), api.get('/settings/telegram/boss')]);
+  const [bLabel, bCls] = STATUS[boss.bot.status] || STATUS.stopped;
   const hook = `${location.origin}/api/webhooks/meta`;
   const [label, cls] = STATUS[s.bot.status] || STATUS.stopped;
   const botLink = s.username ? `https://t.me/${s.username}` : null;
@@ -42,7 +43,7 @@ export async function renderSettings(root, ctx) {
   <div class="split" id="tg-sec">
     <section class="card main settings-card">
       <div class="card-head">
-        <h2>Telegram bot</h2>
+        <h2>Telegram bot — xodimlar va mijozlar</h2>
         <span class="pill ${cls}">${label}</span>
       </div>
 
@@ -75,6 +76,30 @@ export async function renderSettings(root, ctx) {
           ${s.configured && s.source === 'admin' ? '<button class="btn danger" type="button" id="tg-delete">Botni uzish</button>' : ''}
         </div>
       </form>
+
+      <div class="card-head" style="margin-top:28px">
+        <h2>Rahbar boti</h2>
+        <span class="pill ${bCls}">${bLabel}</span>
+      </div>
+      <p class="muted" style="margin:0 0 12px;font-size:13px">Alohida bot — faqat rahbar va super adminlar uchun: AI (ssenariy, video montaj, g‘oyalar, hisobotlar), tasdiqlashlar, xodimlar va sozlamalarni boshqarish. Tasdiq so‘rovlari va tizimdagi o‘zgarishlar shu botga ogohlantirish bo‘lib keladi. @BotFather’da <b>yangi</b> bot oching — xodimlar botining tokenini ishlatmang.</p>
+      ${boss.configured ? `
+      <div class="bot-info">
+        <div><span class="muted">Bot</span><b>${boss.username ? `<a href="${esc(boss.link)}" target="_blank" rel="noopener">@${esc(boss.username)}</a>` : '—'}</b></div>
+        <div><span class="muted">Token</span><code>${esc(boss.tokenMasked)}</code></div>
+        <div><span class="muted">Manba</span><b>${boss.source === 'env' ? 'Server .env (BOSS_BOT_TOKEN)' : 'Adminka'}</b></div>
+      </div>` : '<div class="result no">Rahbar boti ulanmagan. Hozircha rahbar xabarlari xodimlar botiga keladi.</div>'}
+      ${boss.bot.error ? `<div class="result no">${esc(boss.bot.error)}</div>` : ''}
+      <form id="boss-form" class="settings-form" autocomplete="off">
+        <label class="field" for="boss-token">${boss.configured ? 'Yangi token (almashtirish uchun)' : 'Rahbar boti tokeni'}
+          <input id="boss-token" name="token" type="password" placeholder="123456789:AAH…" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="actions" style="justify-content:flex-start">
+          <button class="btn primary" type="submit">Saqlash va tekshirish</button>
+          ${boss.configured ? '<button class="btn" type="button" id="boss-restart">Qayta ishga tushirish</button>' : ''}
+          ${boss.configured && boss.source === 'admin' ? '<button class="btn danger" type="button" id="boss-delete">Uzish</button>' : ''}
+        </div>
+      </form>
+      ${boss.link ? `<p class="muted" style="font-size:12px;margin-top:8px">Rahbar va super adminlar botga kirib <b>/login</b> bosadi va tizim login-parolini kiritadi (Telegram allaqachon bog‘langan bo‘lsa, /start yetarli).</p>` : ''}
     </section>
 
     <aside class="side">
@@ -225,5 +250,24 @@ export async function renderSettings(root, ctx) {
   root.querySelector('#tg-delete')?.addEventListener('click', (e) => {
     if (!window.confirm('Botni uzasizmi? Xodimlar Telegram orqali kira olmay qoladi.')) return;
     act(e.currentTarget, async () => { await api.del('/settings/telegram'); toast('Bot uzildi'); ctx.refresh(); });
+  });
+  // Rahbar boti
+  const bossForm = root.querySelector('#boss-form');
+  bossForm.onsubmit = (e) => {
+    e.preventDefault();
+    const token = bossForm.token.value.trim();
+    if (!token) return toast('Tokenni kiriting');
+    act(bossForm.querySelector('[type=submit]'), async () => {
+      const r = await api.put('/settings/telegram/boss', { token });
+      toast(r.username ? `Rahbar boti: @${r.username}` : 'Saqlandi');
+      ctx.refresh();
+    });
+  };
+  root.querySelector('#boss-restart')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
+    await api.post('/settings/telegram/boss/restart'); toast('Rahbar boti qayta ishga tushirildi'); ctx.refresh();
+  }));
+  root.querySelector('#boss-delete')?.addEventListener('click', (e) => {
+    if (!window.confirm('Rahbar botini uzasizmi? Ogohlantirishlar va boshqaruv bot orqali ishlamay qoladi.')) return;
+    act(e.currentTarget, async () => { await api.del('/settings/telegram/boss'); toast('Rahbar boti uzildi'); ctx.refresh(); });
   });
 }

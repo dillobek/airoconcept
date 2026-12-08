@@ -1,0 +1,419 @@
+// RAHBAR BOTI — xodimlar/mijozlar botidan alohida, o'z tokeni bilan (Sozlamalar → Rahbar boti).
+// Faqat rahbar va super adminlar foydalanadi. Backend ichida ishlaydi va funksiyalarni to'g'ridan-to'g'ri chaqiradi.
+// Bo'limlar: AI (ssenariy, video montaj, g'oyalar, hisobotlar, suhbat), tasdiqlashlar, xodimlar, sozlamalar,
+// ogohlantirishlar, super adminlar. Tasdiqlash so'rovlari va o'zgarishlar ogohlantirish bo'lib keladi (notify.js).
+import { Bot, Keyboard, InlineKeyboard } from 'grammy';
+import * as S from './service.js';
+import { ROLES, PERMISSIONS, userPerms } from '../../core/auth.js';
+import { audit } from '../../core/events.js';
+import { bossGenerate, chat as aiChat, opusMode } from '../ai/ai.js';
+import { enqueueMontage, ffmpegReady } from '../ai/video.js';
+import { mln } from '../../rules/domain.js';
+
+export const BOSS_COMMANDS = [
+  { command: 'start', description: 'Menyu' },
+  { command: 'tasdiq', description: 'Tasdiq kutayotganlar' },
+  { command: 'xodimlar', description: 'Xodimlarni boshqarish' },
+  { command: 'sozlamalar', description: 'Tizim sozlamalari' },
+  { command: 'login', description: 'Login/parol bilan kirish' },
+  { command: 'bekor', description: 'Joriy amalni bekor qilish' },
+];
+
+const B = {
+  scenario: '🎬 Ssenariy', video: '🎥 Video yasash', ideas: '💡 G‘oyalar', report: '📊 Umumiy hisobot', meta: '📈 Meta hisobot',
+  chat: '🤖 AI bilan suhbat', approvals: '📥 Tasdiqlashlar', staff: '👥 Xodimlar', settings: '⚙️ Sozlamalar', notify: '🔔 Ogohlantirishlar',
+  supers: '👑 Super adminlar',
+};
+const ALL_BTNS = Object.values(B);
+
+const menu = () => new Keyboard()
+  .text(B.scenario).text(B.video).row()
+  .text(B.ideas).text(B.report).row()
+  .text(B.meta).text(B.chat).row()
+  .text(B.approvals).text(B.staff).row()
+  .text(B.settings).text(B.notify).row()
+  .text(B.supers)
+  .resized().persistent();
+
+export function createBossBot({ token, apiRoot }) {
+  const bot = new Bot(token, apiRoot && apiRoot !== 'https://api.telegram.org' ? { client: { apiRoot } } : undefined);
+
+  // ---- dialog holati (chat bo'yicha) ----
+  const dialogs = new Map();
+  const ttl = (d) => (['aichat', 'video'].includes(d.step) ? 30 : 10) * 60_000;
+  const getDialog = (id) => { const d = dialogs.get(id); if (d && Date.now() - d.ts > ttl(d)) { dialogs.delete(id); return null; } return d || null; };
+  const setDialog = (id, d) => dialogs.set(id, { ...d, ts: Date.now() });
+
+  // Faqat shaxsiy chat; har bir yangilanishda kimligini tekshiramiz (huquq olib qo'yilsa darhol ishlamaydi)
+  bot.use(async (ctx, next) => {
+    if (ctx.chat?.type !== 'private' || !ctx.from) return;
+    ctx.boss = await S.bossByTg(ctx.from.id);
+    if (ctx.boss) return next();
+    const d = getDialog(ctx.chat.id);
+    const text = ctx.message?.text || '';
+    if (/^\/(start|login|bekor)\b/.test(text) || d?.step === 'login' || d?.step === 'password') return next();
+    if (ctx.callbackQuery) return ctx.answerCallbackQuery({ text: 'Ruxsat yo‘q. /login', show_alert: true });
+    return ctx.reply('⛔ Bu bot faqat rahbar va super adminlar uchun.\nKirish: /login');
+  });
+
+  // ================================================================ Kirish
+  bot.command('start', async (ctx) => {
+    dialogs.delete(ctx.chat.id);
+    if (!ctx.boss) {
+      return ctx.reply('👋 Airoconcept — rahbar boti.\n\nBu bot faqat rahbar va super adminlar uchun. Kirish uchun /login bosing va tizimdagi login-parolingizni kiriting.');
+    }
+    await ctx.reply(`Assalomu alaykum, ${ctx.boss.name}! 👋\n\nBu — rahbar boti. Bu yerdan:\n• AI bilan ssenariy, video montaj, g‘oyalar va hisobotlar;\n• tasdiqlashlar (xarid, agent tavsiyalari, yangi xodimlar);\n• xodimlar, ruxsatlar va sozlamalarni o‘zgartirish;\n• tizimdagi o‘zgarishlar haqida ogohlantirishlar.\n\nPastdagi menyudan tanlang.`, { reply_markup: menu() });
+  });
+
+  bot.command('login', async (ctx) => {
+    setDialog(ctx.chat.id, { step: 'login' });
+    await ctx.reply('Tizimdagi loginingizni (yoki telefon raqamingizni) yuboring.\nBekor qilish: /bekor');
+  });
+
+  bot.command('bekor', async (ctx) => { dialogs.delete(ctx.chat.id); await ctx.reply('Bekor qilindi.', ctx.boss ? { reply_markup: menu() } : undefined); });
+
+  // ================================================================ Yordamchilar
+  async function replyLong(ctx, text, extra) {
+    const parts = [];
+    let rest = String(text || '');
+    while (rest.length > 3900) {
+      let cut = rest.lastIndexOf('\n', 3900);
+      if (cut < 1000) cut = 3900;
+      parts.push(rest.slice(0, cut));
+      rest = rest.slice(cut).replace(/^\n+/, '');
+    }
+    if (rest) parts.push(rest);
+    for (let i = 0; i < parts.length; i++) await ctx.reply(parts[i], i === parts.length - 1 ? extra : undefined);
+  }
+
+  // AI ishi bir necha daqiqa olishi mumkin — fonda bajariladi, bot boshqa xabarlarga javob beraveradi
+  const busy = new Set();
+  function background(ctx, waitText, job) {
+    const chatId = ctx.chat.id;
+    if (busy.has(chatId)) return ctx.reply('⏳ Oldingi so‘rov hali tayyorlanmoqda, biroz kuting.');
+    busy.add(chatId);
+    const typing = setInterval(() => ctx.api.sendChatAction(chatId, 'typing').catch(() => {}), 4500);
+    ctx.api.sendChatAction(chatId, 'typing').catch(() => {});
+    void (async () => {
+      try { if (waitText) await ctx.reply(waitText); await job(); } catch (e) { await ctx.reply(`❌ ${e.message}`).catch(() => {}); } finally { clearInterval(typing); busy.delete(chatId); }
+    })();
+  }
+
+  const safe = (fn) => async (ctx) => {
+    try { await fn(ctx); } catch (e) {
+      if (ctx.callbackQuery) await ctx.answerCallbackQuery({ text: e.message.slice(0, 190), show_alert: true }).catch(() => {});
+      else await ctx.reply(`❌ ${e.message}`);
+    }
+  };
+  const answer = (ctx, text) => ctx.answerCallbackQuery(text ? { text } : undefined).catch(() => {});
+  const edit = (ctx, text, reply_markup) => ctx.editMessageText(text, reply_markup ? { reply_markup } : undefined).catch(() => {});
+
+  // ================================================================ AI bo'limlari (Claude Opus 5.5)
+  const WAIT = { scenario: '🎬 Claude Opus 5.5 ssenariy yozmoqda…', ideas: '💡 G‘oyalar tayyorlanmoqda…', report: '📊 Umumiy hisobot tayyorlanmoqda…', meta: '📈 Meta ma’lumotlari yig‘ilmoqda…' };
+  function runAi(ctx, kind, topic = '') {
+    const boss = ctx.boss;
+    return background(ctx, WAIT[kind], async () => {
+      const text = await bossGenerate(kind, topic);
+      audit(boss, 'ai.bot', 'ai', null, `${kind} (rahbar boti)`);
+      await replyLong(ctx, text, ['scenario', 'ideas'].includes(kind) ? { reply_markup: new InlineKeyboard().text('🔁 Yana', `ai:${kind}`) } : undefined);
+    });
+  }
+  async function askTopic(ctx, kind) {
+    setDialog(ctx.chat.id, { step: 'topic', kind });
+    if (kind === 'ideas') {
+      return ctx.reply('💡 Qaysi yo‘nalishda g‘oya kerak? Mavzuni yozing («Instagram kontent», «sotuvni oshirish»…) yoki umumiy g‘oyalar uchun tugmani bosing.',
+        { reply_markup: new InlineKeyboard().text('⚡ Umumiy g‘oyalar', 'ai:ideas-now') });
+    }
+    return ctx.reply('🎬 Qaysi mavzuda video ssenariy kerak?\nMasalan: «Oq rangli zamonaviy oshxona — oldin/keyin», «Shkaf-kupe ichki tartibi».\n\nBekor qilish: /bekor');
+  }
+  bot.hears(B.scenario, (ctx) => askTopic(ctx, 'scenario'));
+  bot.hears(B.ideas, (ctx) => askTopic(ctx, 'ideas'));
+  bot.hears(B.report, (ctx) => { dialogs.delete(ctx.chat.id); return runAi(ctx, 'report'); });
+  bot.hears(B.meta, (ctx) => { dialogs.delete(ctx.chat.id); return runAi(ctx, 'meta'); });
+  bot.callbackQuery(/^ai:(scenario|ideas|ideas-now)$/, async (ctx) => {
+    await answer(ctx);
+    if (ctx.match[1] === 'ideas-now') { dialogs.delete(ctx.chat.id); await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {}); return runAi(ctx, 'ideas'); }
+    return askTopic(ctx, ctx.match[1]);
+  });
+
+  // ---- AI suhbat: agent taklif qilgan amallar tasdiqlash tugmasi bilan chiqadi ----
+  bot.hears(B.chat, async (ctx) => {
+    setDialog(ctx.chat.id, { step: 'aichat' });
+    await ctx.reply('🤖 AI agent bilan suhbat yoqildi. Savol yoki topshiriq yozing:\n«Bugun biznes qanday?», «Kim kechikmoqda?», «Dilshodga ertaga o‘lchov vazifasini ber».\n\nAgent tizimdagi o‘zgarishni taklif qiladi — siz «✅» bilan tasdiqlaysiz.\nYakunlash: /bekor');
+  });
+  function runChat(ctx, text) {
+    const boss = ctx.boss;
+    return background(ctx, null, async () => {
+      const r = await aiChat(boss, text);
+      await replyLong(ctx, r.reply);
+      for (const p of r.proposals.filter((x) => x.status === 'pending')) {
+        await ctx.reply(`📝 ${p.text}`, { reply_markup: new InlineKeyboard().text(`✅ ${p.action_label || 'Tasdiqlash'}`, `ap:sug:${p.id}:ok`).text('✖️ Bekor', `ap:sug:${p.id}:no`) });
+      }
+    });
+  }
+
+  // ---- Video montaj ----
+  const MAX_CLIPS = 10, MAX_CLIP_MB = 20;
+  const vidKb = () => new InlineKeyboard().text('✅ Montaj qilish', 'vid:go').text('✖️ Bekor', 'vid:cancel');
+  bot.hears(B.video, async (ctx) => {
+    setDialog(ctx.chat.id, { step: 'video', clips: [], topic: '' });
+    await ctx.reply(`🎥 Video montaj (Claude Opus 5.5)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ Xohlasangiz mavzu/maqsadni yozing («Oq oshxona, Instagram reklamasi»).\n3️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude kliplarni ko‘rib eng yaxshi kadrlarni tanlaydi, tartiblaydi, yozuv qo‘yadi; vertikal 9:16 video yig‘iladi.`, { reply_markup: vidKb() });
+  });
+  bot.on(['message:video', 'message:document', 'message:animation'], async (ctx, next) => {
+    const d = getDialog(ctx.chat.id);
+    if (d?.step !== 'video') return next();
+    const m = ctx.message;
+    const v = m.video || m.animation || (m.document?.mime_type?.startsWith('video/') ? m.document : null);
+    if (!v) return ctx.reply('❗ Bu video emas. Video klip yuboring.');
+    if (v.file_size && v.file_size > MAX_CLIP_MB * 1024 * 1024) return ctx.reply(`❗ Klip ${MAX_CLIP_MB} MB dan katta — Telegram botga bunday faylni bermaydi. Qisqartirib yuboring.`);
+    if (d.clips.length >= MAX_CLIPS) return ctx.reply(`❗ Ko‘pi bilan ${MAX_CLIPS} ta klip. «✅ Montaj qilish» ni bosing.`);
+    d.clips.push({ fileId: v.file_id }); d.ts = Date.now();
+    if (m.caption && !d.topic) d.topic = m.caption.slice(0, 500);
+    await ctx.reply(`✅ ${d.clips.length}-klip qabul qilindi${v.duration ? ` (${v.duration} s)` : ''}.`, { reply_markup: vidKb() });
+  });
+  bot.callbackQuery(/^vid:(go|cancel)$/, safe(async (ctx) => {
+    await answer(ctx);
+    const d = getDialog(ctx.chat.id);
+    if (ctx.match[1] === 'cancel') { if (d?.step === 'video') dialogs.delete(ctx.chat.id); return edit(ctx, 'Video montaj bekor qilindi.'); }
+    if (d?.step !== 'video') return ctx.reply('Montaj oynasi yopilgan. Qaytadan «🎥 Video yasash» ni bosing.');
+    if (!d.clips.length) return ctx.reply('❗ Avval kamida bitta video klip yuboring.');
+    if (!(await opusMode())) throw S.err('Claude ulanmagan: Adminka → Sozlamalar → AI ulanishlarida Claude API kaliti kerak');
+    if (!(await ffmpegReady())) throw S.err('Serverda ffmpeg o‘rnatilmagan (apt install ffmpeg fonts-dejavu-core)');
+    const { position } = enqueueMontage({ chatId: ctx.chat.id, clips: d.clips, topic: d.topic });
+    audit(ctx.boss, 'ai.video', 'ai', null, `${d.clips.length} ta klip (rahbar boti)`);
+    dialogs.delete(ctx.chat.id);
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    await ctx.reply(`🎬 Montaj boshlandi${position > 1 ? ` (navbatda ${position}-o‘rin)` : ''}. Bir necha daqiqada tayyor video shu yerga keladi.`);
+  }));
+
+  // ================================================================ Tasdiqlashlar
+  async function showApprovals(ctx) {
+    dialogs.delete(ctx.chat.id);
+    const { purchases, suggestions, requests } = await S.pendingApprovals();
+    if (!purchases.length && !suggestions.length && !requests.length) return ctx.reply('✅ Tasdiq kutayotgan narsa yo‘q.');
+    await ctx.reply(`📥 Tasdiq kutmoqda: ${purchases.length} ta xarid, ${requests.length} ta kirish so‘rovi, ${suggestions.length} ta agent tavsiyasi.`);
+    for (const p of purchases) {
+      await ctx.reply(`🧾 Xarid: ${p.title}\n${p.text || ''}\n💰 ${mln(p.sum)} so‘m`, { reply_markup: new InlineKeyboard().text('✅ Tasdiqlash', `ap:pur:${p.id}:ok`).text('✖️ Rad etish', `ap:pur:${p.id}:no`) });
+    }
+    for (const r of requests) {
+      const k = new InlineKeyboard();
+      Object.entries(ROLES).filter(([x]) => x !== 'owner').forEach(([x, v], i) => { k.text(`➕ ${v}`, `ap:acc:${r.id}:${x}`); if (i % 2) k.row(); });
+      k.row().text('✖️ Rad etish', `ap:acc:${r.id}:no`);
+      await ctx.reply(`🔔 Kirish so‘rovi: ${[r.first_name, r.last_name].filter(Boolean).join(' ') || 'Noma’lum'}${r.username ? ` (@${r.username})` : ''}${r.phone ? `\n📱 ${r.phone}` : ''}\nRolni tanlang:`, { reply_markup: k });
+    }
+    for (const s of suggestions.slice(0, 10)) {
+      await ctx.reply(`🤖 ${s.kind || 'Tavsiya'}\n${s.text}`, { reply_markup: new InlineKeyboard().text(`✅ ${s.action_label || 'Bajarish'}`, `ap:sug:${s.id}:ok`).text('✖️ Bekor', `ap:sug:${s.id}:no`) });
+    }
+    if (suggestions.length > 10) await ctx.reply(`…yana ${suggestions.length - 10} ta tavsiya adminkada (AI agent bo‘limi).`);
+  }
+  bot.hears(B.approvals, safe(showApprovals));
+  bot.command('tasdiq', safe(showApprovals));
+
+  bot.callbackQuery(/^ap:(pur|sug|acc):(\d+):(\w+)$/, safe(async (ctx) => {
+    const [, type, id, val] = ctx.match;
+    let result;
+    if (type === 'pur') result = await S.decidePurchase(ctx.boss, id, val === 'ok');
+    else if (type === 'sug') result = await S.decideSuggestion(ctx.boss, id, val === 'ok');
+    else result = (await S.decideAccess(ctx.boss, Number(id), val === 'no' ? null : val)).text;
+    await answer(ctx, result.slice(0, 190));
+    const ok = !/rad|bekor/i.test(result);
+    await edit(ctx, `${ctx.callbackQuery.message?.text || ''}\n\n${ok ? '✅' : '✖️'} ${result} — ${ctx.boss.name}`);
+  }));
+
+  // ================================================================ Xodimlar
+  const PAGE = 8;
+  async function staffListView(page = 0) {
+    const list = await S.staffList();
+    const pages = Math.max(1, Math.ceil(list.length / PAGE));
+    page = Math.min(Math.max(0, page), pages - 1);
+    const k = new InlineKeyboard();
+    for (const u of list.slice(page * PAGE, page * PAGE + PAGE)) {
+      const sup = u.role !== 'owner' && userPerms(u).includes('superadmin') ? ' 👑' : '';
+      k.text(`${u.active ? '🟢' : '⚪️'} ${u.name} — ${ROLES[u.role] || u.role}${sup}`, `st:open:${u.id}`).row();
+    }
+    if (pages > 1) {
+      if (page > 0) k.text('⬅️', `st:list:${page - 1}`);
+      k.text(`${page + 1}/${pages}`, 'st:noop');
+      if (page < pages - 1) k.text('➡️', `st:list:${page + 1}`);
+    }
+    return { text: `👥 Xodimlar (${list.filter((u) => u.active).length} faol / ${list.length})\nXodimni tanlang:`, kb: k };
+  }
+  function staffKb(u) {
+    const k = new InlineKeyboard()
+      .text(u.active ? '⛔ Faolsizlantirish' : '✅ Faollashtirish', `st:act:${u.id}:${u.active ? 0 : 1}`).row()
+      .text('🎭 Rol', `st:roles:${u.id}`).text('🔑 Ruxsatlar', `st:perms:${u.id}`).row()
+      .text('🔐 Yangi parol', `st:pw:${u.id}`).row()
+      .text('⬅️ Ro‘yxat', 'st:list:0');
+    return k;
+  }
+  const showStaff = safe(async (ctx) => { dialogs.delete(ctx.chat.id); const v = await staffListView(0); await ctx.reply(v.text, { reply_markup: v.kb }); });
+  bot.hears(B.staff, showStaff);
+  bot.command('xodimlar', showStaff);
+  bot.callbackQuery('st:noop', (ctx) => answer(ctx));
+  bot.callbackQuery(/^st:list:(\d+)$/, safe(async (ctx) => { await answer(ctx); const v = await staffListView(Number(ctx.match[1])); await edit(ctx, v.text, v.kb); }));
+  bot.callbackQuery(/^st:open:(\d+)$/, safe(async (ctx) => { await answer(ctx); const u = await S.staffById(Number(ctx.match[1])); await edit(ctx, S.staffCard(u), staffKb(u)); }));
+  bot.callbackQuery(/^st:act:(\d+):([01])$/, safe(async (ctx) => {
+    const u = await S.setActive(ctx.boss, Number(ctx.match[1]), ctx.match[2] === '1');
+    await answer(ctx, u.active ? 'Faollashtirildi' : 'Faolsizlantirildi');
+    await edit(ctx, S.staffCard(u), staffKb(u));
+  }));
+  bot.callbackQuery(/^st:roles:(\d+)$/, safe(async (ctx) => {
+    await answer(ctx);
+    const u = await S.staffById(Number(ctx.match[1]));
+    const k = new InlineKeyboard();
+    Object.entries(ROLES).forEach(([r, v], i) => { k.text(`${u.role === r ? '● ' : ''}${v}`, `st:role:${u.id}:${r}`); if (i % 2) k.row(); });
+    k.row().text('⬅️ Orqaga', `st:open:${u.id}`);
+    await edit(ctx, `${S.staffCard(u)}\n\n🎭 Yangi rolni tanlang (ruxsatlar shu rolning standartiga o‘tadi):`, k);
+  }));
+  bot.callbackQuery(/^st:role:(\d+):(\w+)$/, safe(async (ctx) => {
+    const u = await S.setRole(ctx.boss, Number(ctx.match[1]), ctx.match[2]);
+    await answer(ctx, `Rol: ${ROLES[u.role]}`);
+    await edit(ctx, S.staffCard(u), staffKb(u));
+  }));
+  const permsKb = (u) => {
+    const k = new InlineKeyboard();
+    const has = new Set(userPerms(u));
+    Object.keys(PERMISSIONS).forEach((p, i) => { k.text(`${has.has(p) ? '✅' : '▫️'} ${S.PERM_SHORT[p] || p}`, `st:perm:${u.id}:${p}`); if (i % 2) k.row(); });
+    return k.row().text('⬅️ Orqaga', `st:open:${u.id}`);
+  };
+  bot.callbackQuery(/^st:perms:(\d+)$/, safe(async (ctx) => {
+    await answer(ctx);
+    const u = await S.staffById(Number(ctx.match[1]));
+    if (u.role === 'owner') return edit(ctx, `${S.staffCard(u)}\n\nRahbarda barcha ruxsatlar doim yoqilgan.`, staffKb(u));
+    await edit(ctx, `${S.staffCard(u)}\n\n🔑 Ruxsatni bosib yoqing/o‘chiring:`, permsKb(u));
+  }));
+  bot.callbackQuery(/^st:perm:(\d+):([\w.]+)$/, safe(async (ctx) => {
+    const u = await S.togglePerm(ctx.boss, Number(ctx.match[1]), ctx.match[2]);
+    await answer(ctx, 'Saqlandi');
+    await edit(ctx, `${S.staffCard(u)}\n\n🔑 Ruxsatni bosib yoqing/o‘chiring:`, permsKb(u));
+  }));
+  bot.callbackQuery(/^st:pw:(\d+)$/, safe(async (ctx) => {
+    await answer(ctx);
+    const u = await S.staffById(Number(ctx.match[1]));
+    await edit(ctx, `${S.staffCard(u)}\n\n🔐 ${u.name} uchun yangi parol yaratilsinmi? Eski parol va barcha ochiq sessiyalar bekor bo‘ladi.`,
+      new InlineKeyboard().text('✅ Ha, yangi parol', `st:pwok:${u.id}`).text('⬅️ Orqaga', `st:open:${u.id}`));
+  }));
+  bot.callbackQuery(/^st:pwok:(\d+)$/, safe(async (ctx) => {
+    const r = await S.resetPassword(ctx.boss, Number(ctx.match[1]));
+    await answer(ctx, 'Yangi parol yaratildi');
+    const u = await S.staffById(Number(ctx.match[1]));
+    await edit(ctx, S.staffCard(u), staffKb(u));
+    const msg = await ctx.reply(`🔐 ${u.name}\nLogin: ${r.login}\nParol: ${r.password}\n${r.sent ? '📨 Xodimga Telegram’da yuborildi.' : '⚠️ Xodimga yuborilmadi (Telegram ulanmagan) — o‘zingiz yetkazing.'}\n\nBu xabar 2 daqiqadan keyin o‘chiriladi.`);
+    setTimeout(() => ctx.api.deleteMessage(ctx.chat.id, msg.message_id).catch(() => {}), 120_000);
+  }));
+
+  // ================================================================ Super adminlar
+  async function supersView(boss) {
+    const staff = (await S.staffList()).filter((u) => u.active);
+    const isSup = (u) => u.role === 'owner' || userPerms(u).includes('superadmin');
+    const text = `👑 Super adminlar\n${staff.filter(isSup).map((u) => `• ${u.name}${u.role === 'owner' ? ' — rahbar' : ''}`).join('\n')}\n\n`
+      + (boss.role === 'owner' ? 'Super admin shu rahbar botidan to‘liq foydalanadi. Xodimni bosib qo‘shing yoki olib tashlang (✅ — super admin).' : 'Super adminlarni faqat rahbar qo‘sha oladi.');
+    if (boss.role !== 'owner') return { text };
+    const k = new InlineKeyboard();
+    for (const u of staff.filter((x) => x.role !== 'owner')) k.text(`${isSup(u) ? '✅' : '➕'} ${u.name}`, `sa:${u.id}:${isSup(u) ? 0 : 1}`).row();
+    return { text, kb: k };
+  }
+  bot.hears(B.supers, safe(async (ctx) => { dialogs.delete(ctx.chat.id); const v = await supersView(ctx.boss); await ctx.reply(v.text, v.kb ? { reply_markup: v.kb } : undefined); }));
+  bot.callbackQuery(/^sa:(\d+):([01])$/, safe(async (ctx) => {
+    await S.setSuper(ctx.boss, Number(ctx.match[1]), ctx.match[2] === '1');
+    await answer(ctx, ctx.match[2] === '1' ? 'Super admin qo‘shildi' : 'Olib tashlandi');
+    const v = await supersView(ctx.boss);
+    await edit(ctx, v.text, v.kb);
+  }));
+
+  // ================================================================ Sozlamalar
+  async function settingsMsg(boss) {
+    const s = await S.settingsView();
+    const text = `⚙️ Sozlamalar\n\n🤖 AI agent: ${s.aiOn ? (s.aiReady ? 'yoqilgan' : 'yoqilgan, lekin kalit yo‘q') : 'o‘chiq'} (provayder: ${s.provider})\n🕖 Kunlik hisobot vaqti: ${s.reportTime}\n📝 AI yo‘riqnomasi: ${s.instructions ? `${s.instructions.slice(0, 300)}${s.instructions.length > 300 ? '…' : ''}` : '— (yo‘q)'}\n📱 Xodimlar boti: ${s.staffBot}`;
+    const k = new InlineKeyboard()
+      .text(s.aiOn ? '⏸ AI ni o‘chirish' : '▶️ AI ni yoqish', `set:ai:${s.aiOn ? 0 : 1}`).row()
+      .text('🕖 Hisobot vaqti', 'set:time').text('📝 Yo‘riqnoma', 'set:instr').row()
+      .text('📊 Hisobotni hozir yuborish', 'set:report');
+    if (boss.role === 'owner') k.row().text('📱 Xodimlar boti tokeni', 'set:token');
+    return { text, kb: k };
+  }
+  const showSettings = safe(async (ctx) => { dialogs.delete(ctx.chat.id); const v = await settingsMsg(ctx.boss); await ctx.reply(v.text, { reply_markup: v.kb }); });
+  bot.hears(B.settings, showSettings);
+  bot.command('sozlamalar', showSettings);
+  bot.callbackQuery(/^set:ai:([01])$/, safe(async (ctx) => {
+    await S.setAiEnabled(ctx.boss, ctx.match[1] === '1');
+    await answer(ctx, ctx.match[1] === '1' ? 'AI yoqildi' : 'AI o‘chirildi');
+    const v = await settingsMsg(ctx.boss); await edit(ctx, v.text, v.kb);
+  }));
+  bot.callbackQuery('set:time', async (ctx) => { await answer(ctx); setDialog(ctx.chat.id, { step: 'time' }); await ctx.reply('🕖 Kunlik hisobot vaqtini yuboring (HH:MM, masalan 19:00). O‘chirish uchun: 0\nBekor: /bekor'); });
+  bot.callbackQuery('set:instr', async (ctx) => { await answer(ctx); setDialog(ctx.chat.id, { step: 'instr' }); await ctx.reply('📝 AI agent uchun yangi yo‘riqnomani yuboring (narxlar siyosati, muddatlar, muomala uslubi…). Eski matn to‘liq almashtiriladi. Tozalash: 0\nBekor: /bekor'); });
+  bot.callbackQuery('set:token', async (ctx) => {
+    await answer(ctx);
+    if (ctx.boss.role !== 'owner') return ctx.reply('⛔ Faqat rahbar.');
+    setDialog(ctx.chat.id, { step: 'token' });
+    await ctx.reply('📱 Xodimlar/mijozlar botining yangi tokenini yuboring (@BotFather → /newbot yoki /token). Xabaringiz darhol o‘chiriladi.\nBekor: /bekor');
+  });
+  bot.callbackQuery('set:report', safe(async (ctx) => { await answer(ctx); dialogs.delete(ctx.chat.id); runAi(ctx, 'report'); }));
+
+  // ================================================================ Ogohlantirishlar
+  async function notifyKb(userId) {
+    const p = await S.notifyPrefs(userId);
+    const k = new InlineKeyboard();
+    for (const [c, label] of Object.entries(S.NOTIFY_CATS)) k.text(`${p[c] ? '🔔' : '🔕'} ${label}`, `nt:${c}`).row();
+    return k;
+  }
+  bot.hears(B.notify, safe(async (ctx) => {
+    dialogs.delete(ctx.chat.id);
+    await ctx.reply('🔔 Ogohlantirishlar\nTasdiqlash so‘rovlari darhol keladi; tizimdagi o‘zgarishlar 20 soniyalik to‘plam bo‘lib keladi (o‘zingiz qilgan ishlar kelmaydi). Toifani bosib yoqing/o‘chiring:', { reply_markup: await notifyKb(ctx.boss.id) });
+  }));
+  bot.callbackQuery(/^nt:(\w+)$/, safe(async (ctx) => {
+    await S.toggleNotify(ctx.boss.id, ctx.match[1]);
+    await answer(ctx, 'Saqlandi');
+    await ctx.editMessageReplyMarkup({ reply_markup: await notifyKb(ctx.boss.id) }).catch(() => {});
+  }));
+
+  // ================================================================ Matnli dialoglar (oxirida)
+  bot.on('message:text', safe(async (ctx) => {
+    const text = ctx.message.text;
+    if (text.startsWith('/') || ALL_BTNS.includes(text)) return;
+    const d = getDialog(ctx.chat.id);
+    if (!d) return ctx.boss ? ctx.reply('Menyudan bo‘limni tanlang yoki «🤖 AI bilan suhbat» ni yoqing.', { reply_markup: menu() }) : undefined;
+    d.ts = Date.now();
+
+    switch (d.step) {
+      case 'login':
+        setDialog(ctx.chat.id, { step: 'password', login: text.trim() });
+        return ctx.reply('Endi parolni yuboring.\n🔒 Xabaringiz darhol o‘chiriladi.');
+      case 'password': {
+        await ctx.deleteMessage().catch(() => {});
+        dialogs.delete(ctx.chat.id);
+        const u = await S.linkByLogin(ctx.from.id, d.login, text);
+        return ctx.reply(`✅ Xush kelibsiz, ${u.name}! Telegram hisobingiz bog‘landi.`, { reply_markup: menu() });
+      }
+      case 'topic':
+        dialogs.delete(ctx.chat.id);
+        return runAi(ctx, d.kind, text);
+      case 'aichat':
+        return runChat(ctx, text);
+      case 'video':
+        d.topic = text.slice(0, 500);
+        return ctx.reply(`📝 Mavzu saqlandi. Kliplar: ${d.clips.length} ta.`, { reply_markup: vidKb() });
+      case 'time': {
+        const v = text.trim() === '0' ? '' : text.trim();
+        await S.setReportTime(ctx.boss, v);
+        dialogs.delete(ctx.chat.id);
+        return ctx.reply(v ? `✅ Kunlik hisobot har kuni ${v} da keladi.` : '✅ Kunlik hisobot o‘chirildi.');
+      }
+      case 'instr':
+        await S.setInstructions(ctx.boss, text.trim() === '0' ? '' : text);
+        dialogs.delete(ctx.chat.id);
+        return ctx.reply('✅ AI yo‘riqnomasi saqlandi.');
+      case 'token': {
+        await ctx.deleteMessage().catch(() => {});
+        dialogs.delete(ctx.chat.id);
+        const username = await S.setStaffBotToken(ctx.boss, text);
+        return ctx.reply(`✅ Xodimlar boti almashtirildi: @${username}. Xodimlarga yangi havolani yuboring: https://t.me/${username}?start=xodim`);
+      }
+      default:
+        dialogs.delete(ctx.chat.id);
+    }
+  }));
+
+  bot.catch((e) => console.error('[boss-bot]', e.message));
+  return bot;
+}

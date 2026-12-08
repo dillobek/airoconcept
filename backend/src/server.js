@@ -11,8 +11,9 @@ import clientRouter from './modules/crm/client-routes.js';
 import dashboardRouter from './modules/dashboard/routes.js';
 import aiRouter from './modules/ai/routes.js';
 import { startReportScheduler } from './modules/ai/ai.js';
-import { loadTelegramSettings } from './core/telegram.js';
-import { restartBot } from './core/bot-runner.js';
+import { loadTelegramSettings, loadBossSettings } from './core/telegram.js';
+import { restartBot, restartBossBot } from './core/bot-runner.js';
+import { startBossNotifications } from './modules/boss/notify.js';
 import { authRouter, agentRouter, eventsRouter, publicRouter, botRouter } from './modules/system/routes.js';
 import { startAgent } from './modules/ai/brain.js';
 import { mcpRouter } from './modules/ai/codex-sub.js';
@@ -91,6 +92,10 @@ app.listen(config.port, config.host, async () => {
   await startAgent(config.agentIntervalSec);
   // Telegram bot: token adminkadagi Sozlamalardan (yoki .env BOT_TOKEN)
   await loadTelegramSettings();
+  await loadBossSettings();
   await restartBot();
+  // Rahbar boti: alohida token (Sozlamalar → Rahbar boti), tasdiqlar va o'zgarishlar ogohlantirishlari
+  await restartBossBot();
+  startBossNotifications();
   startReportScheduler(); // AI kunlik hisobot (belgilangan vaqtda Telegram'ga)
 });

@@ -35,9 +35,12 @@ export async function suggest(s) {
   );
   if (mode === 'auto') {
     try { await execute(id, await agentUser(), { system: true }); } catch (e) { console.error('[agent auto]', e.message); }
-  } else if (cfg.enabled && s.action_type === 'reply_lead') {
-    // AI yoqilgan bo'lsa: mijozga javob qoralamasini LLM yozadi
-    import('./ai.js').then((m) => m.enrichSuggestion(id)).catch((e) => console.error('[ai enrich]', e.message));
+  } else {
+    bus.emit('suggestion', { id }); // rahbar botiga tasdiqlash kartochkasi
+    if (cfg.enabled && s.action_type === 'reply_lead') {
+      // AI yoqilgan bo'lsa: mijozga javob qoralamasini LLM yozadi
+      import('./ai.js').then((m) => m.enrichSuggestion(id)).catch((e) => console.error('[ai enrich]', e.message));
+    }
   }
   return id;
 }

@@ -2,11 +2,11 @@
 // Qoida: AI faqat o'qiydi va TAKLIF qiladi. Har bir harakat suggestions jadvaliga tushadi va
 // mustaqillik darajasiga qarab foydalanuvchi tasdiqlaydi (yoki xavfsiz harakatlarni agent o'zi bajaradi).
 import { all, get, run, nowIso } from '../../db/index.js';
-import { hasPerm } from '../../core/auth.js';
+import { hasPerm, isBoss } from '../../core/auth.js';
 import { getAiConfig, getSettingValue, setSettingValue } from './ai-config.js';
 import { suggest, summary } from './brain.js';
 import { LEAD_STAGES, ORDER_STAGES, waitingDays, orderView, taskView, cashBalances, monthStats, mln, startOfToday } from '../../rules/domain.js';
-import { sendMessage, webAppKeyboard, escHtml } from '../../core/telegram.js';
+import { sendMessage, webAppKeyboard, escHtml, bossState, sendBossMessage } from '../../core/telegram.js';
 import { join } from 'node:path';
 import { sdkDir } from './claude-login.js';
 import { codexSubCall } from './codex-sub.js';
@@ -522,8 +522,14 @@ export async function dailyReport() {
 
 export async function sendDailyReport() {
   const text = await dailyReport();
-  const users = (await all(`SELECT * FROM users WHERE active = 1 AND telegram_id IS NOT NULL`)).filter((u) => hasPerm(u, 'dashboard') || hasPerm(u, 'users'));
   let sent = 0;
+  if (bossState().token) {
+    // Rahbar boti ulangan: hisobot faqat rahbar va super adminlarga, rahbar botidan
+    const bosses = (await all(`SELECT * FROM users WHERE active = 1 AND telegram_id IS NOT NULL`)).filter(isBoss);
+    for (const u of bosses) if (await sendBossMessage(u.telegram_id, escHtml(text))) sent++;
+    return { text, sent };
+  }
+  const users = (await all(`SELECT * FROM users WHERE active = 1 AND telegram_id IS NOT NULL`)).filter((u) => hasPerm(u, 'dashboard') || hasPerm(u, 'users'));
   for (const u of users) if (await sendMessage(u.telegram_id, escHtml(text), webAppKeyboard('📊 Dashboard’ni ochish', 'dashboard'))) sent++;
   return { text, sent };
 }
