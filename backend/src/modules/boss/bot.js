@@ -9,13 +9,14 @@ import { audit } from '../../core/events.js';
 import { bossGenerate, chat as aiChat, opusMode } from '../ai/ai.js';
 import { enqueueMontage, ffmpegReady } from '../ai/video.js';
 import { mln } from '../../rules/domain.js';
+import { get } from '../../db/index.js';
+import { bossRequestCard } from './notify.js';
 
 export const BOSS_COMMANDS = [
   { command: 'start', description: 'Menyu' },
   { command: 'tasdiq', description: 'Tasdiq kutayotganlar' },
   { command: 'xodimlar', description: 'Xodimlarni boshqarish' },
   { command: 'sozlamalar', description: 'Tizim sozlamalari' },
-  { command: 'login', description: 'Login/parol bilan kirish' },
   { command: 'bekor', description: 'Joriy amalni bekor qilish' },
 ];
 
@@ -49,25 +50,23 @@ export function createBossBot({ token, apiRoot }) {
     if (ctx.chat?.type !== 'private' || !ctx.from) return;
     ctx.boss = await S.bossByTg(ctx.from.id);
     if (ctx.boss) return next();
-    const d = getDialog(ctx.chat.id);
-    const text = ctx.message?.text || '';
-    if (/^\/(start|login|bekor)\b/.test(text) || d?.step === 'login' || d?.step === 'password') return next();
-    if (ctx.callbackQuery) return ctx.answerCallbackQuery({ text: 'Ruxsat yo‘q. /login', show_alert: true });
-    return ctx.reply('⛔ Bu bot faqat rahbar va super adminlar uchun.\nKirish: /login');
+    if (/^\/start\b/.test(ctx.message?.text || '')) return next();
+    if (ctx.callbackQuery) return ctx.answerCallbackQuery({ text: 'Ruxsat yo‘q. /start bosib so‘rov yuboring.', show_alert: true });
+    return ctx.reply('⛔ Bu bot faqat rahbar va super adminlar uchun.\n/start bosing — rahbarga kirish so‘rovi yuboriladi.');
   });
 
-  // ================================================================ Kirish
+  // ================================================================ Kirish (login-parolsiz: Telegram ID + rahbar ruxsati)
   bot.command('start', async (ctx) => {
     dialogs.delete(ctx.chat.id);
     if (!ctx.boss) {
-      return ctx.reply('👋 Airoconcept — rahbar boti.\n\nBu bot faqat rahbar va super adminlar uchun. Kirish uchun /login bosing va tizimdagi login-parolingizni kiriting.');
+      const r = await S.requestBossAccess(ctx.from).catch((e) => { console.error('[boss-bot] so‘rov:', e.message); return null; });
+      if (!r) return ctx.reply('⚠️ So‘rovni yuborib bo‘lmadi, birozdan keyin qayta urinib ko‘ring.');
+      if (r.status === 'rejected') return ctx.reply('❌ So‘rovingiz rad etilgan. 24 soatdan keyin qayta yuborishingiz mumkin.');
+      return ctx.reply(r.isNew
+        ? '👋 Airoconcept — rahbar boti.\n\n📨 Kirish so‘rovingiz rahbarga yuborildi. Ruxsat berilgach shu yerga xabar keladi.'
+        : '⏳ So‘rovingiz rahbar ko‘rib chiqishini kutmoqda. Ruxsat berilgach xabar keladi.');
     }
     await ctx.reply(`Assalomu alaykum, ${ctx.boss.name}! 👋\n\nBu — rahbar boti. Bu yerdan:\n• AI bilan ssenariy, video montaj, g‘oyalar va hisobotlar;\n• tasdiqlashlar (xarid, agent tavsiyalari, yangi xodimlar);\n• xodimlar, ruxsatlar va sozlamalarni o‘zgartirish;\n• tizimdagi o‘zgarishlar haqida ogohlantirishlar.\n\nPastdagi menyudan tanlang.`, { reply_markup: menu() });
-  });
-
-  bot.command('login', async (ctx) => {
-    setDialog(ctx.chat.id, { step: 'login' });
-    await ctx.reply('Tizimdagi loginingizni (yoki telefon raqamingizni) yuboring.\nBekor qilish: /bekor');
   });
 
   bot.command('bekor', async (ctx) => { dialogs.delete(ctx.chat.id); await ctx.reply('Bekor qilindi.', ctx.boss ? { reply_markup: menu() } : undefined); });
@@ -106,7 +105,7 @@ export function createBossBot({ token, apiRoot }) {
     }
   };
   const answer = (ctx, text) => ctx.answerCallbackQuery(text ? { text } : undefined).catch(() => {});
-  const edit = (ctx, text, reply_markup) => ctx.editMessageText(text, reply_markup ? { reply_markup } : undefined).catch(() => {});
+  const edit = (ctx, text, reply_markup, parse_mode) => ctx.editMessageText(text, { ...(reply_markup ? { reply_markup } : {}), ...(parse_mode ? { parse_mode } : {}) }).catch(() => {});
 
   // ================================================================ AI bo'limlari (Claude Opus 5.5)
   const WAIT = { scenario: '🎬 Claude Opus 5.5 ssenariy yozmoqda…', ideas: '💡 G‘oyalar tayyorlanmoqda…', report: '📊 Umumiy hisobot tayyorlanmoqda…', meta: '📈 Meta ma’lumotlari yig‘ilmoqda…' };
@@ -196,6 +195,12 @@ export function createBossBot({ token, apiRoot }) {
       await ctx.reply(`🧾 Xarid: ${p.title}\n${p.text || ''}\n💰 ${mln(p.sum)} so‘m`, { reply_markup: new InlineKeyboard().text('✅ Tasdiqlash', `ap:pur:${p.id}:ok`).text('✖️ Rad etish', `ap:pur:${p.id}:no`) });
     }
     for (const r of requests) {
+      if (r.kind === 'boss') {
+        if (ctx.boss.role !== 'owner') continue;
+        const c = bossRequestCard(r);
+        await ctx.reply(c.text, { parse_mode: 'HTML', reply_markup: { inline_keyboard: c.rows } });
+        continue;
+      }
       const k = new InlineKeyboard();
       Object.entries(ROLES).filter(([x]) => x !== 'owner').forEach(([x, v], i) => { k.text(`➕ ${v}`, `ap:acc:${r.id}:${x}`); if (i % 2) k.row(); });
       k.row().text('✖️ Rad etish', `ap:acc:${r.id}:no`);
@@ -218,6 +223,37 @@ export function createBossBot({ token, apiRoot }) {
     await answer(ctx, result.slice(0, 190));
     const ok = !/rad|bekor/i.test(result);
     await edit(ctx, `${ctx.callbackQuery.message?.text || ''}\n\n${ok ? '✅' : '✖️'} ${result} — ${ctx.boss.name}`);
+  }));
+
+  // Rahbar boti so'rovi: bq:<id>:pick:<sahifa> | bq:<id>:u:<userId> | bq:<id>:new | bq:<id>:no | bq:<id>:back
+  bot.callbackQuery(/^bq:(\d+):(pick|u|new|no|back)(?::(\d+))?$/, safe(async (ctx) => {
+    const [, id, act, arg] = ctx.match;
+    if (ctx.boss.role !== 'owner') return answer(ctx, 'Faqat rahbar ruxsat beradi');
+    if (act === 'back' || act === 'pick') {
+      const r = await get(`SELECT * FROM access_requests WHERE id = ? AND kind = 'boss' AND status = 'pending'`, Number(id));
+      if (!r) { await answer(ctx, 'So‘rov allaqachon hal qilingan'); return ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {}); }
+      await answer(ctx);
+      const c = bossRequestCard(r);
+      if (act === 'back') return edit(ctx, c.text, { inline_keyboard: c.rows }, 'HTML');
+      const list = (await S.staffList()).filter((u) => u.active);
+      const per = 8;
+      const pages = Math.max(1, Math.ceil(list.length / per));
+      const page = Math.min(Number(arg || 0), pages - 1);
+      const k = new InlineKeyboard();
+      for (const u of list.slice(page * per, page * per + per)) k.text(`${u.name} — ${ROLES[u.role] || u.role}${u.telegram_id ? ' 📱' : ''}`, `bq:${id}:u:${u.id}`).row();
+      if (pages > 1) {
+        if (page > 0) k.text('⬅️', `bq:${id}:pick:${page - 1}`);
+        k.text(`${page + 1}/${pages}`, 'st:noop');
+        if (page < pages - 1) k.text('➡️', `bq:${id}:pick:${page + 1}`);
+        k.row();
+      }
+      k.text('⬅️ Orqaga', `bq:${id}:back`);
+      return edit(ctx, `${c.text}\n\n🔗 Qaysi xodim? (📱 — boshqa Telegram ulangan, u shu hisobga almashtiriladi)`, k, 'HTML');
+    }
+    const target = act === 'no' ? null : act === 'new' ? {} : { userId: Number(arg) };
+    const res = await S.decideBossRequest(ctx.boss, Number(id), target);
+    await answer(ctx, res.text.slice(0, 190));
+    await edit(ctx, `${ctx.callbackQuery.message?.text || ''}\n\n${target ? '✅' : '✖️'} ${res.text} — ${ctx.boss.name}`);
   }));
 
   // ================================================================ Xodimlar
@@ -376,15 +412,6 @@ export function createBossBot({ token, apiRoot }) {
     d.ts = Date.now();
 
     switch (d.step) {
-      case 'login':
-        setDialog(ctx.chat.id, { step: 'password', login: text.trim() });
-        return ctx.reply('Endi parolni yuboring.\n🔒 Xabaringiz darhol o‘chiriladi.');
-      case 'password': {
-        await ctx.deleteMessage().catch(() => {});
-        dialogs.delete(ctx.chat.id);
-        const u = await S.linkByLogin(ctx.from.id, d.login, text);
-        return ctx.reply(`✅ Xush kelibsiz, ${u.name}! Telegram hisobingiz bog‘landi.`, { reply_markup: menu() });
-      }
       case 'topic':
         dialogs.delete(ctx.chat.id);
         return runAi(ctx, d.kind, text);

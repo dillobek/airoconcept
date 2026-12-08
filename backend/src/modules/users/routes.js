@@ -123,6 +123,16 @@ r.post('/requests/:id/approve', async (req, res) => {
   const reqRow = await get(`SELECT * FROM access_requests WHERE id = ? AND status = 'pending'`, req.params.id);
   if (!reqRow) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
   const b = req.body || {};
+  if (reqRow.kind === 'boss') {
+    // Rahbar boti: login-parolsiz, faqat rahbar ruxsat beradi (service tekshiradi)
+    const { decideBossRequest } = await import('../boss/service.js');
+    try {
+      const target = b.mode === 'existing' ? { userId: Number(b.userId) } : { name: b.name, role: b.role };
+      if (b.mode === 'existing' && !target.userId) return res.status(400).json({ error: 'Xodimni tanlang' });
+      const out = await decideBossRequest(req.user, reqRow.id, target);
+      return res.json({ user: view(await get('SELECT * FROM users WHERE id = ?', out.user.id)), sent: true, boss: true });
+    } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+  }
   let userId;
   let password = b.password || null;
 
@@ -152,7 +162,7 @@ r.post('/requests/:id/approve', async (req, res) => {
 
   await run(`UPDATE access_requests SET status = 'approved', user_id = ?, decided_by = ?, decided_at = ? WHERE id = ?`, userId, req.user.id, nowIso(), reqRow.id);
   // shu Telegram'dan qolgan eski so'rovlar ham yopiladi
-  await run(`UPDATE access_requests SET status = 'approved', user_id = ?, decided_by = ?, decided_at = ? WHERE telegram_id = ? AND status = 'pending'`, userId, req.user.id, nowIso(), reqRow.telegram_id);
+  await run(`UPDATE access_requests SET status = 'approved', user_id = ?, decided_by = ?, decided_at = ? WHERE telegram_id = ? AND kind = 'staff' AND status = 'pending'`, userId, req.user.id, nowIso(), reqRow.telegram_id);
   const u = await get('SELECT * FROM users WHERE id = ?', userId);
   const sent = await sendCredentials(u, password, '✅ <b>Sizga Airoconcept tizimiga kirish ruxsati berildi!</b>');
   emit('access.approved', { actor: req.user, entity: 'user', entityId: userId, details: `${u.name} (tg ${reqRow.telegram_id})`, scope: 'users' });
@@ -162,6 +172,11 @@ r.post('/requests/:id/approve', async (req, res) => {
 r.post('/requests/:id/reject', async (req, res) => {
   const reqRow = await get(`SELECT * FROM access_requests WHERE id = ? AND status = 'pending'`, req.params.id);
   if (!reqRow) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
+  if (reqRow.kind === 'boss') {
+    const { decideBossRequest } = await import('../boss/service.js');
+    try { await decideBossRequest(req.user, reqRow.id, null); return res.json({ ok: true }); }
+    catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+  }
   await run(`UPDATE access_requests SET status = 'rejected', decided_by = ?, decided_at = ? WHERE id = ?`, req.user.id, nowIso(), reqRow.id);
   await sendMessage(reqRow.telegram_id, '❌ Kirish so‘rovingiz rad etildi. Savollar bo‘lsa, rahbarga murojaat qiling.');
   emit('access.rejected', { actor: req.user, entity: 'access_request', entityId: reqRow.id, scope: 'users' });

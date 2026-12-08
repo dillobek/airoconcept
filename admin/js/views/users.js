@@ -302,21 +302,75 @@ function requestsBlock() {
       <div class="req">
         <span class="avatar sm">${esc((r.name || '?').slice(0, 1).toUpperCase())}</span>
         <div class="req-body">
-          <b>${esc(r.name)}</b>
-          <small>${r.username ? `@${esc(r.username)} · ` : ''}${r.phone ? esc(r.phone) : 'raqam yuborilmagan'} · ${ago(r.created_at)}</small>
+          <b>${esc(r.name)}</b> ${r.kind === 'boss' ? `<span class="pill p-today pill-ic">${ic('crown')} Rahbar boti</span>` : ''}
+          <small>${r.username ? `@${esc(r.username)} · ` : ''}${r.kind === 'boss' ? `TG ID ${esc(r.telegram_id)}` : r.phone ? esc(r.phone) : 'raqam yuborilmagan'} · ${ago(r.created_at)}</small>
           ${r.matchUser ? `<small class="text-orange">Bu raqam «${esc(r.matchUser.name)}» xodimiga tegishli</small>` : ''}
         </div>
         <div class="req-actions">
+          ${r.kind === 'boss' && me?.role !== 'owner' ? '<small class="muted">Faqat rahbar hal qiladi</small>' : `
           <button class="btn primary sm" data-approve-req="${r.id}">Ruxsat berish</button>
-          <button class="btn sm" data-reject-req="${r.id}">Rad etish</button>
+          <button class="btn sm" data-reject-req="${r.id}">Rad etish</button>`}
         </div>
       </div>`).join('')}
     </div>
   </section>`;
 }
 
+/** Rahbar boti so'rovi: login-parolsiz — mavjud xodimga (o'zingizga ham) bog'lash yoki yangi super admin */
+function bossApproveForm(r, ctx) {
+  const dlg = document.getElementById('modal');
+  const candidates = ref.users.filter((u) => u.active);
+  let mode = 'existing';
+  dlg.innerHTML = `<form method="dialog" class="user-form">
+    <h2 class="h-ic">${ic('crown')} Rahbar botiga ruxsat — ${esc(r.name)}</h2>
+    <p class="muted" style="margin:0;font-size:13px">${r.username ? `@${esc(r.username)} · ` : ''}Telegram ID ${esc(r.telegram_id)}. Login-parol kerak emas: bu Telegram hisobi tanlangan xodimga bog‘lanadi va unga super admin huquqi beriladi.</p>
+    <div class="seg" role="tablist">
+      <button type="button" data-mode="existing" class="on">Mavjud xodimga bog‘lash</button>
+      <button type="button" data-mode="new">Yangi super admin</button>
+    </div>
+    <div data-pane="existing">
+      <label class="field">Xodim
+        <select name="userId">${candidates.map((u) => `<option value="${u.id}">${esc(u.name)} — ${esc(u.roleName)}${u.id === ref.meId ? ' (siz)' : ''}${u.telegram ? ' · Telegram almashtiriladi' : ''}</option>`).join('')}</select>
+      </label>
+    </div>
+    <div data-pane="new" hidden style="display:none;flex-direction:column;gap:14px">
+      <div class="grid-2">
+        <label class="field">Ism familiya<input name="name" value="${esc(r.name)}"></label>
+        <label class="field">Rol<select name="role">${Object.entries(ref.roles).filter(([k]) => k !== 'owner').map(([k, v]) => `<option value="${k}" ${k === 'coordinator' ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+      </div>
+      <small class="muted">Rolning standart ruxsatlari + super admin beriladi. Keyin «Rollar va ruxsatlar»da o‘zgartirsa bo‘ladi.</small>
+    </div>
+    <div class="actions">
+      <button class="btn" type="button" data-close>Bekor qilish</button>
+      <button class="btn primary" type="submit">Ruxsat berish</button>
+    </div>
+  </form>`;
+  const form = dlg.querySelector('form');
+  dlg.querySelector('[data-close]').onclick = () => dlg.close();
+  form.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => {
+    mode = b.dataset.mode;
+    form.querySelectorAll('[data-mode]').forEach((x) => x.classList.toggle('on', x === b));
+    form.querySelectorAll('[data-pane]').forEach((p) => { const on = p.dataset.pane === mode; p.hidden = !on; p.style.display = on ? (mode === 'new' ? 'flex' : 'block') : 'none'; });
+  }));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const body = mode === 'existing' ? { mode, userId: Number(form.userId.value) } : { mode, name: form.name.value.trim(), role: form.role.value };
+    if (mode === 'existing' && !body.userId) return toast('Xodimni tanlang');
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
+    try {
+      const res = await api.post(`/users/requests/${r.id}/approve`, body);
+      dlg.close();
+      toast(`${res.user.name}ga rahbar boti ruxsati berildi — Telegram orqali xabar yuborildi`);
+      ctx.refresh();
+    } catch (err) { toast(err.message); } finally { btn.disabled = false; }
+  };
+  dlg.showModal();
+}
+
 /** Kirish so'roviga ruxsat berish: yangi xodim yaratish yoki mavjud xodimga bog'lash */
 function approveForm(r, ctx) {
+  if (r.kind === 'boss') return bossApproveForm(r, ctx);
   const dlg = document.getElementById('modal');
   const candidates = ref.users.filter((u) => u.active && !u.telegram);
   const role = 'sales';

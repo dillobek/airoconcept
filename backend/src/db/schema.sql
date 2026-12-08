@@ -159,6 +159,8 @@ CREATE TABLE IF NOT EXISTS access_requests (
   created_at  TEXT NOT NULL DEFAULT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 );
 CREATE INDEX IF NOT EXISTS idx_access_req ON access_requests(status, telegram_id);
+-- staff — xodimlar botidagi so'rov; boss — rahbar botiga kirish so'rovi (faqat rahbar tasdiqlaydi, login-parol kerak emas)
+ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'staff';
 
 -- Mijozlar (Telegram orqali mijozlar ilovasidan foydalanadiganlar)
 CREATE TABLE IF NOT EXISTS clients (

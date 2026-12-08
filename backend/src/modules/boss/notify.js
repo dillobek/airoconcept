@@ -67,7 +67,26 @@ export async function sendSuggestionCard(s, to = null) {
   }
 }
 
+/** Rahbar boti so'rovi: kim ekanini tanlash tugmalari (faqat rahbar hal qiladi) */
+export function bossRequestCard(r) {
+  const name = [r.first_name, r.last_name].filter(Boolean).join(' ') || 'Noma’lum';
+  const text = `👑 <b>Rahbar botiga kirish so‘rovi</b>\n${escHtml(name)}${r.username ? ` (@${escHtml(r.username)})` : ''}\nTelegram ID: <code>${escHtml(r.telegram_id)}</code>\n\nBu kim? Mavjud xodimga bog‘lang yoki yangi super admin qiling. Login-parol kerak emas — kirish Telegram ID orqali.`;
+  return {
+    text,
+    rows: [
+      [{ text: '🔗 Mavjud xodimga bog‘lash', callback_data: `bq:${r.id}:pick:0` }],
+      [{ text: '➕ Yangi super admin', callback_data: `bq:${r.id}:new` }, { text: '✖️ Rad etish', callback_data: `bq:${r.id}:no` }],
+    ],
+  };
+}
+
 export async function sendAccessCard(r, to = null) {
+  if (r.kind === 'boss') {
+    const owners = to ? [to] : (await all(`SELECT * FROM users WHERE active = 1 AND role = 'owner' AND telegram_id IS NOT NULL`));
+    const c = bossRequestCard(r);
+    for (const u of owners) await sendBossMessage(u.telegram_id, c.text, kb(c.rows));
+    return;
+  }
   const list = to ? [to] : await recipients('approvals');
   const name = [r.first_name, r.last_name].filter(Boolean).join(' ') || 'Noma’lum';
   const roles = Object.entries(ROLES).filter(([k]) => k !== 'owner');

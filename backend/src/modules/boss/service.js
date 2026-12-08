@@ -2,7 +2,7 @@
 // (oxirgi rahbar qoladi, o'zini faolsizlantirmaydi, super adminni faqat rahbar beradi) va audit log'ga yoziladi.
 import crypto from 'node:crypto';
 import { all, get, run, tx, nowIso } from '../../db/index.js';
-import { login, isBoss, userPerms, ROLES, PERMISSIONS, hashPassword } from '../../core/auth.js';
+import { isBoss, userPerms, ROLES, PERMISSIONS, DEFAULT_PERMS, hashPassword } from '../../core/auth.js';
 import { emit, broadcast } from '../../core/events.js';
 import { sendMessage, webAppKeyboard, setMenuButton, resetMenuButton, checkToken, saveTelegramSettings, telegramState } from '../../core/telegram.js';
 import { insertUser, sendCredentials, cleanPerms, activeOwners } from '../users/routes.js';
@@ -19,18 +19,68 @@ export async function bossByTg(tgId) {
   return isBoss(u) ? u : null;
 }
 
-/** Rahbar botiga login/parol bilan kirish: Telegram hisobi shu xodimga bog'lanadi */
-export async function linkByLogin(tgId, identifier, password) {
-  const r = await login(identifier, password);
-  if (r.error) throw err(r.error, 401);
-  const u = await get('SELECT * FROM users WHERE id = ?', r.user.id);
-  if (!isBoss(u)) throw err('Bu bot faqat rahbar va super adminlar uchun. Rahbardan super admin huquqini so‘rang.', 403);
-  await tx(async () => {
-    await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ? AND id != ?', String(tgId), u.id);
-    await run('UPDATE users SET telegram_id = ? WHERE id = ?', String(tgId), u.id);
-  });
-  emit('user.telegram_linked', { actor: u, entity: 'user', entityId: u.id, details: 'rahbar boti', scope: 'users' });
-  return get('SELECT * FROM users WHERE id = ?', u.id);
+// ---------------------------------------------------------------- Rahbar botiga kirish so'rovi (login-parolsiz)
+// Kishi rahbar botida /start bosadi → so'rov rahbarga (rahbar botida va adminkada) boradi →
+// rahbar uni mavjud xodimga bog'laydi yoki yangi super admin qiladi. Keyin kirish faqat Telegram ID bo'yicha.
+
+/** /start: { status: 'pending' | 'rejected', isNew } */
+export async function requestBossAccess(from) {
+  const tg = String(from.id);
+  const last = await get(`SELECT * FROM access_requests WHERE telegram_id = ? AND kind = 'boss' ORDER BY id DESC LIMIT 1`, tg);
+  if (last?.status === 'pending') return { status: 'pending', isNew: false };
+  if (last?.status === 'rejected' && Date.now() - new Date(last.decided_at).getTime() < 24 * 3600 * 1000) return { status: 'rejected' };
+  const clip = (v, n) => (v ? String(v).slice(0, n) : null);
+  const { id } = await run(`INSERT INTO access_requests (telegram_id, first_name, last_name, username, kind) VALUES (?,?,?,?,'boss')`,
+    tg, clip(from.first_name, 64), clip(from.last_name, 64), clip(from.username, 64));
+  const name = [from.first_name, from.last_name].filter(Boolean).join(' ') || 'Noma’lum';
+  // access.requested → adminka (Xodimlar bo'limi) yangilanadi va rahbarlarga kartochka boradi (notify.js)
+  emit('access.requested', { actor: { id: null, name: 'Rahbar boti' }, entity: 'access_request', entityId: id, details: `${name} — rahbar boti`, scope: 'users', message: `👑 Rahbar botiga kirish so‘rovi: ${name}` });
+  return { status: 'pending', isNew: true };
+}
+
+/**
+ * Rahbar boti so'roviga qaror (faqat rahbar).
+ * target: { userId } — mavjud xodimga bog'lash; { name, role } — yangi xodim; null — rad etish.
+ * Bog'langan xodimga super admin huquqi beriladi (rahbarda u doim bor).
+ */
+export async function decideBossRequest(actor, id, target) {
+  if (actor.role !== 'owner') throw err('Rahbar botiga kirishga faqat rahbar ruxsat beradi', 403);
+  const r = await get(`SELECT * FROM access_requests WHERE id = ? AND kind = 'boss' AND status = 'pending'`, id);
+  if (!r) throw err('So‘rov topilmadi yoki allaqachon hal qilingan', 404);
+  const { sendBossMessage } = await import('../../core/telegram.js');
+
+  if (!target) {
+    await run(`UPDATE access_requests SET status = 'rejected', decided_by = ?, decided_at = ? WHERE id = ?`, actor.id, nowIso(), r.id);
+    await sendBossMessage(r.telegram_id, '❌ Rahbar botiga kirish so‘rovingiz rad etildi.');
+    emit('access.rejected', { actor, entity: 'access_request', entityId: r.id, details: 'rahbar boti', scope: 'users' });
+    return { text: 'Rad etildi' };
+  }
+
+  let userId;
+  if (target.userId) {
+    const u = await staffById(Number(target.userId));
+    if (!u.active) throw err('Bu xodim faolsizlantirilgan — avval faollashtiring');
+    await tx(async () => {
+      await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ? AND id != ?', r.telegram_id, u.id);
+      await run('UPDATE users SET telegram_id = ? WHERE id = ?', r.telegram_id, u.id);
+      if (u.role !== 'owner' && !userPerms(u).includes('superadmin')) {
+        await run('UPDATE users SET permissions = ? WHERE id = ?', JSON.stringify([...userPerms(u), 'superadmin']), u.id);
+      }
+    });
+    userId = u.id;
+  } else {
+    const role = ROLES[target.role] && target.role !== 'owner' ? target.role : 'coordinator';
+    const name = String(target.name || [r.first_name, r.last_name].filter(Boolean).join(' ') || 'Super admin').trim().slice(0, 80);
+    await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ?', r.telegram_id);
+    // login-parolsiz: kirish faqat Telegram ID orqali (keyin kerak bo'lsa «Yangi parol» bilan beriladi)
+    userId = await insertUser({ name, role, permissions: [...(DEFAULT_PERMS[role] || []), 'superadmin'] }, actor, r.telegram_id);
+  }
+  await run(`UPDATE access_requests SET status = 'approved', user_id = ?, decided_by = ?, decided_at = ? WHERE telegram_id = ? AND kind = 'boss' AND status = 'pending'`, userId, actor.id, nowIso(), r.telegram_id);
+  const u = await staffById(userId);
+  await sendBossMessage(r.telegram_id, `✅ Rahbar botiga kirish ruxsati berildi, ${u.name}!\n/start bosing — menyu ochiladi.`);
+  emit('access.approved', { actor, entity: 'user', entityId: userId, details: `${u.name} — rahbar boti (super admin)`, scope: 'users' });
+  broadcast('account', { userId });
+  return { text: `Ruxsat berildi: ${u.name} (super admin)`, user: u };
 }
 
 const genPassword = () => crypto.randomBytes(9).toString('base64').replace(/[^a-zA-Z0-9]/g, '').slice(0, 10).padEnd(10, '7');
@@ -154,7 +204,7 @@ export async function pendingApprovals() {
   const [purchases, suggestions, requests] = await Promise.all([
     all(`SELECT id, title, text, sum FROM purchase_requests WHERE status = 'pending' ORDER BY id`),
     all(`SELECT id, scope, kind, text, action_label FROM suggestions WHERE status = 'pending' ORDER BY id DESC LIMIT 30`),
-    all(`SELECT * FROM access_requests WHERE status = 'pending' ORDER BY id`),
+    all(`SELECT * FROM access_requests WHERE status = 'pending' ORDER BY kind, id`),
   ]);
   return { purchases, suggestions, requests };
 }
@@ -173,7 +223,7 @@ export async function decideSuggestion(actor, id, ok) {
 
 /** Kirish so'rovi: role berilsa — yangi xodim yaratiladi, login/parol unga xodimlar botida yuboriladi */
 export async function decideAccess(actor, id, role) {
-  const r = await get(`SELECT * FROM access_requests WHERE id = ? AND status = 'pending'`, id);
+  const r = await get(`SELECT * FROM access_requests WHERE id = ? AND kind = 'staff' AND status = 'pending'`, id);
   if (!r) throw err('So‘rov topilmadi yoki allaqachon hal qilingan', 404);
   if (!role) {
     await run(`UPDATE access_requests SET status = 'rejected', decided_by = ?, decided_at = ? WHERE id = ?`, actor.id, nowIso(), r.id);
@@ -187,7 +237,7 @@ export async function decideAccess(actor, id, role) {
   const password = genPassword();
   await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ?', r.telegram_id);
   const userId = await insertUser({ name, role, login: loginName, password, phone: r.phone || null }, actor, r.telegram_id);
-  await run(`UPDATE access_requests SET status = 'approved', user_id = ?, decided_by = ?, decided_at = ? WHERE telegram_id = ? AND status = 'pending'`, userId, actor.id, nowIso(), r.telegram_id);
+  await run(`UPDATE access_requests SET status = 'approved', user_id = ?, decided_by = ?, decided_at = ? WHERE telegram_id = ? AND kind = 'staff' AND status = 'pending'`, userId, actor.id, nowIso(), r.telegram_id);
   const u = await get('SELECT * FROM users WHERE id = ?', userId);
   const sent = await sendCredentials(u, password, '✅ <b>Sizga Airoconcept tizimiga kirish ruxsati berildi!</b>');
   emit('access.approved', { actor, entity: 'user', entityId: userId, details: `${name} — ${ROLES[role]} (rahbar boti)`, scope: 'users' });

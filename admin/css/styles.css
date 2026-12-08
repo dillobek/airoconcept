@@ -788,7 +788,12 @@ table.compact td, table.compact th { padding: 10px 6px; }
 .timeline time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 1px; }
 .timeline p { margin: 2px 0 0; color: var(--text-2); line-height: 1.45; }
 .tl-oc { font-size: 11px; font-weight: 600; background: var(--muted-bg); border-radius: 6px; padding: 1px 6px; margin-left: 4px; }
-.tl-stage b::after { content: ' ⇢'; color: var(--brand); }
+/* Bosqich o'qi — SVG maska: rang currentColor kabi var(--brand) dan olinadi, shrift glifiga bog'liq emas */
+.tl-stage b::after {
+  content: ''; display: inline-block; width: 13px; height: 13px; margin-left: 5px; vertical-align: -2px; background: var(--brand);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M13 6l6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M13 6l6 6-6 6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 .lost-box { background: var(--red-bg); color: var(--red); border-radius: 12px; padding: 12px 14px; font-size: 13px; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .guide-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .guide-list p { margin: 3px 0; color: var(--text-2); line-height: 1.5; }
@@ -1327,7 +1332,17 @@ dialog.xcard[open] { animation: xc-in .18s ease-out; }
 .bulk-bar .btn:not(.primary) { background: transparent; color: #fff; border-color: rgba(255,255,255,.25); }
 
 /* ===================== SVG ikonkalar ===================== */
-.ic { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: -3px; }
+/* ---- Ikonlar (icons.js sprite). .ic — matn ichidagi ikon, .icon — o'lchami kontekstdan */
+.ic { width: 16px; height: 16px; flex: none; display: inline-block; vertical-align: -3px; overflow: visible; }
+.icon { flex: none; display: inline-block; vertical-align: middle; overflow: visible; }
+.ic, .icon { shape-rendering: geometricPrecision; transition: color .15s, opacity .15s; }
+.ic use, .icon use { pointer-events: none; }
+.pill-ic { display: inline-flex; align-items: center; gap: 4px; vertical-align: 1px; }
+.pill-ic .ic { width: 12px; height: 12px; stroke-width: 2.2; }
+.h-ic { display: flex; align-items: center; gap: 8px; }
+.h-ic .ic { width: 20px; height: 20px; color: var(--brand); }
+.ic-crown { color: #D9A520; }
+@media (prefers-reduced-motion: reduce) { .ic, .icon { transition: none; } }
 .btn, .fchip, .seg button, .comp-tabs button, .oc, .xc-meta a, .xc-meta span, .lc-chip, .lc-task, .wait-pill, .ch-pill, .text-green, .gate-warn, .ib-banner, .ib-camp, .lead-phone { display: inline-flex; align-items: center; gap: 6px; }
 .btn .ic { width: 17px; height: 17px; }
 .btn.sm .ic { width: 15px; height: 15px; }

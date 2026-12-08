@@ -99,7 +99,7 @@ export async function renderSettings(root, ctx) {
           ${boss.configured && boss.source === 'admin' ? '<button class="btn danger" type="button" id="boss-delete">Uzish</button>' : ''}
         </div>
       </form>
-      ${boss.link ? `<p class="muted" style="font-size:12px;margin-top:8px">Rahbar va super adminlar botga kirib <b>/login</b> bosadi va tizim login-parolini kiritadi (Telegram allaqachon bog‘langan bo‘lsa, /start yetarli).</p>` : ''}
+      ${boss.link ? `<p class="muted" style="font-size:12px;margin-top:8px">Botga kirish login-parolsiz: kishi <b>/start</b> bosadi, so‘rov «Xodimlar» bo‘limiga va rahbar botiga keladi — rahbar uni xodimga bog‘laydi yoki yangi super admin qiladi.</p>` : ''}
     </section>
 
     <aside class="side">

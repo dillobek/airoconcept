@@ -1,5 +1,6 @@
 import { api, token } from './api.js';
 import { esc, icons, toast, openModal, ic } from './ui.js';
+import { iconSvg } from './icons.js';
 import { renderCrm, crmMeta } from './views/crm.js';
 import { renderErp, erpMeta } from './views/erp.js';
 import { renderCoord, coordMeta } from './views/koordinator.js';
@@ -17,7 +18,7 @@ const root = document.getElementById('root');
 
 // hash -> bo'lim
 const ROUTES = {
-  dashboard: { section: 'dashboard', render: renderDashboard, meta: dashboardMeta, icon: icons.chart },
+  dashboard: { section: 'dashboard', render: renderDashboard, meta: dashboardMeta, icon: iconSvg('dashboard', 24) },
   crm: { section: 'crm', render: renderCrm, meta: crmMeta, icon: icons.crm },
   erp: { section: 'erp', render: renderErp, meta: erpMeta, icon: icons.erp },
   koordinator: { section: 'coord', render: renderCoord, meta: coordMeta, icon: icons.coord },
@@ -86,15 +87,15 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* */ } },
 };
 const SHORT = { dashboard: 'Asosiy', yozishmalar: 'Chat', reklama: 'Reklama', ai: 'AI agent', crm: 'CRM', erp: 'ERP', koordinator: 'Nazorat', vazifalarim: 'Vazifalar', xodimlar: 'Xodimlar', sozlamalar: 'Sozlamalar' };
-const svgI = (d, w = 18) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+// Ilova qobig'i ikonlari — sprite'dan; o'lchamni kontekst CSS'i boshqaradi
 const I = {
-  chevron: svgI('<path d="M6 9l6 6 6-6"/>', 16),
-  collapse: svgI('<path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/>'),
-  moon: svgI('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'),
-  sun: svgI('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
-  more: svgI('<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>', 22),
-  logout: svgI('<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/>'),
-  key: svgI('<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>'),
+  chevron: iconSvg('chevronDown', 16),
+  collapse: iconSvg('chevronsLeft'),
+  moon: iconSvg('moon'),
+  sun: iconSvg('sun'),
+  more: iconSvg('more', 22),
+  logout: iconSvg('logout'),
+  key: iconSvg('key'),
 };
 
 let collapsed = store.get('airo-collapsed') === '1';

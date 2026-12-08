@@ -154,7 +154,7 @@ botRouter.post('/start', async (req, res) => {
   }
   if (u && !u.active) return res.json({ status: 'inactive' });
 
-  const last = await get(`SELECT * FROM access_requests WHERE telegram_id = ? ORDER BY id DESC LIMIT 1`, tg);
+  const last = await get(`SELECT * FROM access_requests WHERE telegram_id = ? AND kind = 'staff' ORDER BY id DESC LIMIT 1`, tg);
   if (last?.status === 'pending') return res.json({ status: 'pending', isNew: false });
 
   // Oddiy /start — mijoz
@@ -211,7 +211,7 @@ botRouter.post('/contact', async (req, res) => {
   const tg = String(req.body?.telegramId || '');
   const phone = String(req.body?.phone || '').replace(/[^\d+]/g, '').slice(0, 20);
   const normalized = phone.startsWith('+') ? phone : `+${phone}`;
-  const r = await get(`SELECT id FROM access_requests WHERE telegram_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1`, tg);
+  const r = await get(`SELECT id FROM access_requests WHERE telegram_id = ? AND status = 'pending' AND kind = 'staff' ORDER BY id DESC LIMIT 1`, tg);
   if (!r) {
     // mijoz raqamini yubordi — profiliga yoziladi (buyurtmalari raqam orqali topiladi)
     const c = await get('SELECT id FROM clients WHERE telegram_id = ?', tg);

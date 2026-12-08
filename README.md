@@ -86,7 +86,7 @@ Ikkita **alohida** bot ishlaydi:
 | Xodimlar va mijozlar boti | Mijozlar (buyurtma ilovasi), xodimlar (vazifalar, panel, login/parol) | Sozlamalar → Telegram bot |
 | **Rahbar boti** | Faqat rahbar va super adminlar | Sozlamalar → Rahbar boti (yoki `.env` dagi `BOSS_BOT_TOKEN`) |
 
-Rahbar boti uchun @BotFather'da **yangi** bot oching. Rahbar/super admin botga kirib `/login` bosadi va tizim login-parolini kiritadi (parol yozilgan xabar darhol o'chiriladi); Telegram hisobi xodimlar botida allaqachon bog'langan bo'lsa, `/start` yetarli. Har bir bosishda huquq qayta tekshiriladi: super admin huquqi olib qo'yilsa yoki xodim faolsizlantirilsa, bot darhol ishlamay qoladi.
+Rahbar boti uchun @BotFather'da **yangi** bot oching. Kirish login-parolsiz, Telegram ID bo'yicha: kishi botda `/start` bosadi → so'rov rahbarga boradi (rahbar botida «👑 Rahbar botiga kirish so'rovi» kartochkasi va adminkada **Xodimlar → kirish so'rovlari** blokida «👑 Rahbar boti» belgisi bilan). Faqat rahbar (owner) hal qiladi: **mavjud xodimga bog'lash** (o'zini ham) yoki **yangi super admin** — ikkalasida ham super admin huquqi beriladi va kishiga botda xabar keladi. Rad etilsa, 24 soatdan keyin qayta so'rash mumkin. Telegram hisobi allaqachon super admin xodimga bog'langan bo'lsa, `/start` darhol menyuni ochadi. Rahbarning o'zi birinchi marta adminkadan tasdiqlaydi. Har bir bosishda huquq qayta tekshiriladi: super admin huquqi olib qo'yilsa yoki xodim faolsizlantirilsa, bot darhol ishlamay qoladi.
 
 **Boshqaruv (o'zgartirishlar bot orqali):**
 

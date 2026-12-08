@@ -37,7 +37,7 @@ export async function renderAds(root, ctx) {
     <div><h1>Reklama</h1><p>${st.tab === 'meta' ? `Facebook va Instagram kampaniyalari${d.lastSync ? ` · yangilangan: ${new Date(d.lastSync).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}` : 'Telegram kanallaridagi reklamalar — bot havolasi orqali kuzatiladi'}</p></div>
     <div class="ads-head-actions">
       ${adsTabs()}
-      ${st.tab === 'meta' && d.metaConnected ? '<button class="btn primary sm" id="ads-sync" type="button">↻ Meta’dan yangilash</button>' : ''}
+      ${st.tab === 'meta' && d.metaConnected ? `<button class="btn primary sm" id="ads-sync" type="button">${ic('refresh')} Meta’dan yangilash</button>` : ''}
       ${st.tab === 'telegram' ? '<button class="btn primary sm" id="tg-add" type="button">+ Kampaniya</button>' : ''}
     </div>
   </div>

@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { esc, icons, toast, act, tone, ic } from '../ui.js';
+import { iconSvg } from '../icons.js';
 
 export const aiMeta = { label: 'AI agent', sub: ['Suhbat', 'Faoliyat'], current: () => SUB.indexOf(tab) };
 
@@ -212,13 +213,9 @@ function bindActivity(root, ctx) {
 }
 
 // ------------------------------------------------------------------ Sozlamalar
-const LOGOS = {
-  codex_sub: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg>',
-  claude_sub: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2.5l1.6 6.1 6.1-2.3-4.2 4.9 5.3 3.6-6.4.4.9 6.3L12 16.4 8.7 21.5l.9-6.3-6.4-.4 5.3-3.6-4.2-4.9 6.1 2.3z"/></svg>',
-  claude: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2.5l1.6 6.1 6.1-2.3-4.2 4.9 5.3 3.6-6.4.4.9 6.3L12 16.4 8.7 21.5l.9-6.3-6.4-.4 5.3-3.6-4.2-4.9 6.1 2.3z"/></svg>',
-  codex: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg>',
-  custom: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
-};
+// Provayder belgilari — umumiy sprite'dan (icons.js)
+const LOGO = (name) => iconSvg(name, 22, { 'stroke-width': '2' });
+const LOGOS = { codex_sub: LOGO('code'), claude_sub: LOGO('claude'), claude: LOGO('claude'), codex: LOGO('code'), custom: LOGO('link') };
 const fmtN = (n) => Number(n || 0).toLocaleString('ru-RU').replace(/ /g, ' ');
 const ago = (iso) => { if (!iso) return ''; const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 60 ? `${Math.max(1, m)} daq oldin` : m < 1440 ? `${Math.round(m / 60)} soat oldin` : `${Math.round(m / 1440)} kun oldin`; };
 
@@ -241,7 +238,7 @@ function subBlock(c) {
     <button class="btn primary block" type="button" data-sub-login>${LOGOS.claude_sub} Claude akkaunti bilan ulash</button>
     <div class="sub-flow" hidden>
       <div class="sub-step"><span>1</span><div>Claude sahifasini oching va akkauntingizga kiring (Google orqali ham bo‘ladi):
-        <a class="btn sm" data-sub-url target="_blank" rel="noopener">claude.ai’da kirish ↗</a></div></div>
+        <a class="btn sm" data-sub-url target="_blank" rel="noopener">${ic('external')} claude.ai’da kirish</a></div></div>
       <div class="sub-step"><span>2</span><div><b>Authorize</b> bosing — sahifada kod chiqadi, uni nusxalang.</div></div>
       <div class="sub-step"><span>3</span><div>Kodni shu yerga qo‘ying:
         <div class="sub-code"><input name="sub_code" placeholder="Kodni qo‘ying" autocomplete="off" spellcheck="false">
@@ -262,7 +259,7 @@ function codexBlock(c) {
     <button class="btn primary block cx" type="button" data-cx-login>${LOGOS.codex_sub} ChatGPT akkaunti bilan ulash</button>
     <div class="sub-flow" data-cx-flow hidden>
       <div class="sub-step"><span>1</span><div>Sahifani oching va ChatGPT akkauntingizga kiring:
-        <a class="btn sm" data-cx-url target="_blank" rel="noopener">auth.openai.com ↗</a></div></div>
+        <a class="btn sm" data-cx-url target="_blank" rel="noopener">${ic('external')} auth.openai.com</a></div></div>
       <div class="sub-step"><span>2</span><div>Shu bir martalik kodni kiriting:
         <div class="cx-code"><b data-cx-code>····-····</b><button class="btn sm" type="button" data-cx-copy>Nusxalash</button></div></div></div>
       <div class="sub-step"><span>3</span><div class="cx-wait"><i class="spin"></i> Tasdiqlashingizni kutyapman… (15 daqiqa amal qiladi)</div></div>
@@ -292,7 +289,7 @@ function connCard(c, isPrimary, isFallback, u) {
     <div class="conn-foot">
       <span class="muted">${u ? `Bugun ${u.today} so‘rov · 30 kun ${fmtN(u.calls)} · ${fmtN(u.input + u.output)} token${u.ms ? ` · ~${(u.ms / 1000).toFixed(1)} s` : ''}` : 'Hali ishlatilmagan'}</span>
       <span class="conn-btns">
-        ${c.keyUrl ? `<a class="btn sm" href="${c.keyUrl}" target="_blank" rel="noopener">Kalit olish ↗</a>` : ''}
+        ${c.keyUrl ? `<a class="btn sm" href="${c.keyUrl}" target="_blank" rel="noopener">${ic('external')} Kalit olish</a>` : ''}
         <button class="btn sm" type="button" data-test="${c.id}">Tekshirish</button>
         ${c.hasKey && c.api !== 'agentsdk' && c.api !== 'codexsub' ? `<button class="btn sm danger" type="button" data-rm="${c.id}" aria-label="${esc(c.label)} kalitini o‘chirish">${ic('x')}</button>` : ''}
       </span>
