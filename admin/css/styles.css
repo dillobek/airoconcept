@@ -205,10 +205,11 @@ td small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px
 
 /* ---------- Login ---------- */
 .login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(1200px 600px at 10% -10%, var(--mint) 0%, transparent 60%), var(--bg); }
-.login-card { width: min(420px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 24px; padding: 32px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 24px 64px rgba(12,42,39,.08); }
-.login-card .brand { padding: 0; }
-.login-card .brand-text b { color: var(--text); }
-.login-card .brand-text small { color: var(--muted); }
+.login-card { width: min(420px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 24px; padding: clamp(20px, 6vw, 32px); display: flex; flex-direction: column; gap: 16px; box-shadow: 0 24px 64px rgba(12,42,39,.08); }
+.login-brand { display: flex; align-items: center; gap: 12px; }
+.login-brand img { display: block; width: 48px; height: 48px; flex: 0 0 48px; object-fit: contain; border-radius: 12px; }
+.login-brand b { font-size: 18px; letter-spacing: .04em; }
+.login-brand small { color: var(--muted); font-size: 14px; }
 .login-card h1 { font-size: 24px; margin-top: 8px; }
 .login-card p { margin: 0; color: var(--muted); font-size: 14px; }
 .login-error { color: var(--red); background: var(--red-bg); border-radius: 10px; padding: 10px 12px; font-size: 13px; }

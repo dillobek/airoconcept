@@ -52,7 +52,7 @@ function renderLogin(error = '') {
   root.innerHTML = `
   <div class="login">
     <form class="login-card" id="login-form">
-      <div class="brand"><img src="assets/logo.png" alt="Airoconcept logotipi"><span class="brand-text"><b>AIRO</b><small>concept</small></span></div>
+      <div class="login-brand"><img src="assets/logo.png" width="48" height="48" alt=""><span><b>AIRO</b><small>concept</small></span></div>
       <h1>Tizimga kirish</h1>
       <p>CRM, ERP va Koordinator — AI agent boshqaruvida</p>
       ${error ? `<div class="login-error">${esc(error)}</div>` : ''}
