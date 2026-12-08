@@ -25,9 +25,18 @@ function view(u) {
 
 const initialsOf = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
-function cleanPerms(role, perms) {
+/**
+ * actor: o'zgartirayotgan xodim, prev: xodimning avvalgi ruxsatlari.
+ * "superadmin" ruxsatini faqat rahbar (owner) bera oladi yoki olib qo'ya oladi —
+ * boshqalar uchun u avvalgi holatida qoladi.
+ */
+function cleanPerms(role, perms, actor = null, prev = []) {
   if (role === 'owner') return null; // rahbarda hammasi
-  const list = Array.isArray(perms) ? perms.filter((p) => ALL_PERMS.includes(p)) : DEFAULT_PERMS[role];
+  let list = Array.isArray(perms) ? perms.filter((p) => ALL_PERMS.includes(p)) : [...(DEFAULT_PERMS[role] || [])];
+  if (actor?.role !== 'owner') {
+    list = list.filter((p) => p !== 'superadmin');
+    if (prev.includes('superadmin')) list.push('superadmin');
+  }
   return JSON.stringify([...new Set(list)]);
 }
 
@@ -58,12 +67,13 @@ r.get('/', async (req, res) => {
   res.json({ users, roles: ROLES, permissions: PERMISSIONS, defaults: DEFAULT_PERMS, positions: POSITIONS, meId: req.user.id });
 });
 
-async function insertUser(b, actorId, telegramId = null) {
+async function insertUser(b, actor, telegramId = null) {
+  const actorId = actor?.id ?? null;
   const { id } = await run(
     `INSERT INTO users (name, title, role, email, phone, password_hash, initials, permissions, telegram_id, active, created_by, position) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)`,
     b.name.trim(), (b.title || POSITIONS[b.position] || ROLES[b.role]).trim(), b.role, b.login ? b.login.trim().toLowerCase() : null,
     b.phone ? b.phone.trim() : null, b.password ? hashPassword(b.password) : null, initialsOf(b.name),
-    cleanPerms(b.role, b.permissions), telegramId, actorId, POSITIONS[b.position] ? b.position : null,
+    cleanPerms(b.role, b.permissions, actor), telegramId, actorId, POSITIONS[b.position] ? b.position : null,
   );
   return id;
 }
@@ -137,7 +147,7 @@ r.post('/requests/:id/approve', async (req, res) => {
     const err = await validate(b);
     if (err) return res.status(400).json({ error: err });
     await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ?', reqRow.telegram_id);
-    userId = await insertUser({ ...b, phone: b.phone || reqRow.phone }, req.user.id, reqRow.telegram_id);
+    userId = await insertUser({ ...b, phone: b.phone || reqRow.phone }, req.user, reqRow.telegram_id);
   }
 
   await run(`UPDATE access_requests SET status = 'approved', user_id = ?, decided_by = ?, decided_at = ? WHERE id = ?`, userId, req.user.id, nowIso(), reqRow.id);
@@ -168,7 +178,7 @@ r.post('/', async (req, res) => {
   if (b.login && !b.password) return res.status(400).json({ error: 'Login berilsa, parol ham kerak' });
   if (!b.login && b.password) return res.status(400).json({ error: 'Parol uchun login kiriting' });
 
-  const id = await insertUser(b, req.user.id);
+  const id = await insertUser(b, req.user);
   emit('user.created', { actor: req.user, entity: 'user', entityId: id, details: `${b.name} (${b.role})`, scope: 'users' });
   res.status(201).json(view(await get('SELECT * FROM users WHERE id = ?', id)));
 });
@@ -200,7 +210,7 @@ r.patch('/:id', async (req, res) => {
     b.login !== undefined ? (b.login ? b.login.trim().toLowerCase() : null) : u.email,
     b.phone !== undefined ? (b.phone ? b.phone.trim() : null) : u.phone,
     b.name ? initialsOf(b.name) : u.initials,
-    permsChanged ? cleanPerms(role, b.permissions ?? (role === u.role ? userPerms(u) : undefined)) : u.permissions,
+    permsChanged ? cleanPerms(role, b.permissions ?? (role === u.role ? userPerms(u) : undefined), req.user, u.role === 'owner' ? [] : userPerms(u)) : u.permissions,
     active ? 1 : 0,
     deactivated || (b.unlinkTelegram && u.telegram_id) ? 1 : 0, // kirish uzilsa, ochiq sessiyalar ham yopiladi
     u.id);

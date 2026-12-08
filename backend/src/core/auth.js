@@ -19,6 +19,7 @@ export const PERMISSIONS = {
   ai: 'AI agent bo‘limi (suhbat, sozlamalar)',
   inbox: 'Yozishmalar — Instagram, Facebook, Telegram',
   ads: 'Reklama — Meta Ads va Telegram Ads',
+  superadmin: 'Super admin — Telegram botda AI agentni boshqarish (faqat rahbar beradi)',
 };
 export const ALL_PERMS = Object.keys(PERMISSIONS);
 
@@ -49,6 +50,9 @@ export function userPerms(u) {
   return [...(DEFAULT_PERMS[u.role] || [])];
 }
 export const hasPerm = (u, perm) => userPerms(u).includes(perm);
+
+/** Botdagi AI boshqaruv menyusi: rahbar va u super admin qilgan xodimlar */
+export const isBoss = (u) => !!u && !!u.active && hasPerm(u, 'superadmin');
 
 /** Agent tavsiyalari qaysi bo'limga tegishli bo'lsa, o'sha ruxsat kerak */
 export const SCOPES = ['crm', 'erp', 'coord', 'ads'];

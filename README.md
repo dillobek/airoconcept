@@ -77,6 +77,34 @@ Sozlamalar bo'limi faqat "Tizim sozlamalari" ruxsati borlarga (rahbar) ko'rinadi
 
 Botni alohida jarayon sifatida ishlatish ham mumkin (`npm run bot`, `bot/.env`) — bunda backend'da `BOT_IN_BACKEND=0` qo'ying, aks holda bitta token bilan ikki bot ishlab, Telegram 409 xato beradi.
 
+### Rahbar menyusi: botda AI agentni boshqarish
+
+Rahbar va u tayinlagan **super adminlar** botda /start bosganda qo'shimcha tugmalarni ko'radi (boshqa xodimlar va mijozlar ko'rmaydi):
+
+| Tugma | Nima qiladi |
+|---|---|
+| 🎬 Ssenariy | Mavzu yozasiz, **Claude Opus 5.5** Reels/TikTok uchun 30–60 soniyalik ssenariy yozadi (hook, sahnalar, post matni, xeshteglar) |
+| 🎥 Video yasash | Kliplarni yuborasiz (10 tagacha, har biri 20 MB gacha) → **Claude Opus 5.5** kadrlarni ko'rib montaj rejasini tuzadi (eng yaxshi bo'laklar, tartib, ekrandagi yozuvlar) → ffmpeg vertikal 9:16 video yig'adi → tayyor video va post matni botga keladi |
+| 💡 G‘oyalar | Claude Opus 5.5: lidlar va reklama ma'lumotlari asosida marketing va sotuv g'oyalari (mavzu ixtiyoriy) |
+| 📊 Umumiy hisobot | Kunlik AI hisobot (kassa, qarz, lidlar, xavflar, ertangi ishlar) |
+| 📈 Meta hisobot | Claude Opus 5.5: Meta Ads kampaniyalarini yangilab, xarajat, lid narxi va tavsiyalar bilan tahlil |
+| 🤖 AI bilan suhbat | Agent bilan erkin suhbat; agent taklif qilgan harakatlar tugma bilan tasdiqlanadi (/bekor — yakunlash) |
+| 👑 Super adminlar | Ro'yxat; rahbar xodimni bosib super admin qiladi yoki huquqni olib tashlaydi |
+
+`superadmin` ruxsatini faqat **rahbar** (owner roli) beradi yoki olib tashlaydi: botda yoki adminkada (Xodimlar → ruxsatlar). Boshqa xodimlar ruxsatlarni tahrirlasa ham bu ruxsat o'zgarmaydi. AI javoblari fonda tayyorlanadi, shuning uchun bot boshqa foydalanuvchilar uchun to'xtab qolmaydi. AI ulanmagan bo'lsa, faqat «Umumiy hisobot» oddiy (qoidalar asosidagi) ko'rinishda ishlaydi.
+
+**Claude Opus 5.5 ulanishi.** Ssenariy, video montaj, g'oyalar va Meta hisobot asosiy provayder qaysi bo'lishidan qat'i nazar doim `claude-opus-5-5` modelida ishlaydi:
+- Adminka → Sozlamalar → AI ulanishlari → **Claude API** kaliti (tavsiya): rasmiy `@anthropic-ai/sdk` orqali, Claude video kadrlarini ko'radi;
+- faqat **Claude obuna** (Pro/Max) ulangan bo'lsa ham ishlaydi, lekin obuna orqali Claude rasmlarni ko'rmaydi — montaj kliplar davomiyligiga qarab tuziladi.
+
+**Video montaj uchun serverda** (bir marta):
+
+```bash
+sudo apt install -y ffmpeg fonts-dejavu-core
+```
+
+Ixtiyoriy `.env`: `FFMPEG_PATH`, `FFPROBE_PATH`, `VIDEO_FONT` (yozuvlar shrifti), `VIDEO_WORK_DIR` (standart: `/var/lib/airoconcept/video`). Montajlar navbat bilan, bittadan bajariladi; tayyor video 50 MB dan oshmasligi kerak (Telegram cheklovi).
+
 Lokal kompyuterda Telegram WebApp ishlamaydi (Telegram faqat HTTPS manzilni ochadi) — WebApp'ni serverda sinang.
 
 ## Xodimlar va ruxsatlar

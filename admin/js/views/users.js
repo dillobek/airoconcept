@@ -10,7 +10,7 @@ let me = null;
 const ctxPerms = () => me?.permissions || []; // { users, roles, permissions, defaults, meId }
 
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
-const SHORT = { crm: 'CRM', erp: 'ERP', coord: 'Koordinator', tasks: 'Vazifalar', 'purchases.approve': 'Xarid tasdig‘i', users: 'Xodimlar', settings: 'Sozlamalar', dashboard: 'Dashboard', ai: 'AI agent', inbox: 'Yozishmalar', ads: 'Reklama' };
+const SHORT = { crm: 'CRM', erp: 'ERP', coord: 'Koordinator', tasks: 'Vazifalar', 'purchases.approve': 'Xarid tasdig‘i', users: 'Xodimlar', settings: 'Sozlamalar', dashboard: 'Dashboard', ai: 'AI agent', inbox: 'Yozishmalar', ads: 'Reklama', superadmin: 'Super admin' };
 const UTABS = [['all', 'Barcha xodimlar'], ['roles', 'Rollar va ruxsatlar'], ['audit', 'Faoliyat tarixi']];
 let utab = 'all';
 const utabsHtml = () => `<div class="seg" role="tablist">${UTABS.map(([k, l]) => `<button type="button" role="tab" class="${utab === k ? 'on' : ''}" aria-selected="${utab === k}" data-utab="${k}">${l}</button>`).join('')}</div>`;

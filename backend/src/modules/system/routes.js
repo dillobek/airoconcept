@@ -1,12 +1,14 @@
 // Auth, agent tavsiyalari, sayt formasi, Telegram bot uchun endpointlar
 import { Router } from 'express';
 import { all, get, run, nowIso } from '../../db/index.js';
-import { login, loginByTelegram, requireAuth, requireBot, publicUser, hasPerm, SCOPES } from '../../core/auth.js';
+import { login, loginByTelegram, requireAuth, requireBot, publicUser, hasPerm, isBoss, userPerms, SCOPES } from '../../core/auth.js';
+import { bossGenerate, chat as aiChat, opusMode } from '../ai/ai.js';
+import { enqueueMontage, ffmpegReady, VIDEO_LIMITS } from '../ai/video.js';
 import { sendMessage, webAppKeyboard, setMenuButton, escHtml, verifyInitData, telegramEnabled, getWebappUrl, getClientUrl } from '../../core/telegram.js';
 import { upsertClient } from '../crm/clients.js';
 import { hashPassword } from '../../core/auth.js';
 import { config } from '../../core/config.js';
-import { emit, sseHandler } from '../../core/events.js';
+import { emit, audit, sseHandler } from '../../core/events.js';
 import { execute, dismiss, summary } from '../ai/brain.js';
 import { SOURCES, taskView, mln } from '../../rules/domain.js';
 import { approvePurchase, rejectPurchase } from '../production/purchases.js';
@@ -148,7 +150,7 @@ botRouter.post('/start', async (req, res) => {
   const u = await get('SELECT * FROM users WHERE telegram_id = ?', tg);
   if (u && u.active) {
     await setMenuButton(tg);
-    return res.json({ status: 'linked', webappUrl: getWebappUrl(), user: { name: u.name, title: u.title, canApprove: hasPerm(u, 'purchases.approve'), hasTasks: hasPerm(u, 'tasks') } });
+    return res.json({ status: 'linked', webappUrl: getWebappUrl(), user: { name: u.name, title: u.title, canApprove: hasPerm(u, 'purchases.approve'), hasTasks: hasPerm(u, 'tasks'), isBoss: isBoss(u), isOwner: u.role === 'owner' } });
   }
   if (u && !u.active) return res.json({ status: 'inactive' });
 
@@ -285,6 +287,89 @@ botRouter.get('/:tg/owner', async (req, res) => {
     report: `📊 Bugun: ${leads} ta yangi lid, kirim ${mln(income)}, chiqim ${mln(expense)} so‘m.\n🧭 ${(await summary()).text}`,
     purchases: (await all(`SELECT id, title, text, sum FROM purchase_requests WHERE status = 'pending'`)),
   });
+});
+
+// ---------- Rahbar / super admin: AI agentni bot orqali boshqarish ----------
+const byBoss = async (req, res) => {
+  const u = await byTg(req, res); if (!u) return null;
+  if (!isBoss(u)) { res.status(403).json({ error: 'Bu bo‘lim faqat rahbar va super adminlar uchun' }); return null; }
+  return u;
+};
+
+botRouter.get('/:tg/boss', async (req, res) => {
+  const u = await byBoss(req, res); if (!u) return;
+  res.json({ name: u.name, isOwner: u.role === 'owner' });
+});
+
+// kind: scenario | video | ideas | report | meta
+botRouter.post('/:tg/boss/ai/:kind', async (req, res) => {
+  const u = await byBoss(req, res); if (!u) return;
+  const kind = req.params.kind;
+  const text = await bossGenerate(kind, req.body?.topic);
+  audit(u, 'ai.bot', 'ai', null, `${kind} (Telegram)`); // faqat o'qish — agentni uyg'otish shart emas
+  res.json({ text });
+});
+
+// Video montaj: kliplar (Telegram file_id) → Claude Opus 5.5 reja tuzadi → ffmpeg yig'adi → video chatga keladi
+botRouter.post('/:tg/boss/video', async (req, res) => {
+  const u = await byBoss(req, res); if (!u) return;
+  const clips = (Array.isArray(req.body?.clips) ? req.body.clips : [])
+    .filter((c) => typeof c?.fileId === 'string' && /^[\w-]{10,200}$/.test(c.fileId))
+    .slice(0, VIDEO_LIMITS.maxClips);
+  if (!clips.length) return res.status(400).json({ error: 'Avval kamida bitta video klip yuboring' });
+  if (!(await opusMode())) return res.status(400).json({ error: 'Claude ulanmagan: Adminka → Sozlamalar → AI ulanishlarida Claude API kaliti (yoki Claude obunasi) kerak' });
+  if (!(await ffmpegReady())) return res.status(503).json({ error: 'Serverda ffmpeg o‘rnatilmagan. Administrator: apt install ffmpeg fonts-dejavu-core' });
+  const { position } = enqueueMontage({ chatId: u.telegram_id, clips, topic: String(req.body?.topic || '').slice(0, 500) });
+  audit(u, 'ai.video', 'ai', null, `${clips.length} ta klip (Telegram)`);
+  res.json({ ok: true, position });
+});
+
+// Erkin suhbat: AI agent bilan (vositalar va takliflar bilan, xuddi adminkadagidek)
+botRouter.post('/:tg/boss/chat', async (req, res) => {
+  const u = await byBoss(req, res); if (!u) return;
+  const text = String(req.body?.text || '').trim();
+  if (!text) return res.status(400).json({ error: 'Xabar bo‘sh' });
+  const r = await aiChat(u, text);
+  res.json({ reply: r.reply, proposals: r.proposals.filter((p) => p.status === 'pending').map((p) => ({ id: p.id, text: p.text, label: p.action_label })) });
+});
+
+botRouter.post('/:tg/boss/proposals/:id/:decision', async (req, res) => {
+  const u = await byBoss(req, res); if (!u) return;
+  const id = Number(req.params.id);
+  if (req.params.decision === 'approve') {
+    const r = await execute(id, u);
+    return res.json({ ok: true, message: r?.message || 'Bajarildi' });
+  }
+  await dismiss(id, u);
+  res.json({ ok: true, message: 'Bekor qilindi' });
+});
+
+// Super adminlar ro'yxati: faqat rahbar qo'sha oladi va olib tashlay oladi
+const staffView = (x) => ({ id: x.id, name: x.name, title: x.title, isOwner: x.role === 'owner', isSuper: x.role === 'owner' || userPerms(x).includes('superadmin'), telegram: !!x.telegram_id });
+
+botRouter.get('/:tg/superadmins', async (req, res) => {
+  const u = await byBoss(req, res); if (!u) return;
+  const staff = (await all(`SELECT * FROM users WHERE active = 1 AND role != 'agent' ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, name`)).map(staffView);
+  res.json({ canManage: u.role === 'owner', staff });
+});
+
+botRouter.post('/:tg/superadmins/:id', async (req, res) => {
+  const u = await byBoss(req, res); if (!u) return;
+  if (u.role !== 'owner') return res.status(403).json({ error: 'Super adminni faqat rahbar qo‘sha oladi' });
+  const x = await get(`SELECT * FROM users WHERE id = ? AND active = 1 AND role != 'agent'`, req.params.id);
+  if (!x) return res.status(404).json({ error: 'Xodim topilmadi' });
+  if (x.role === 'owner') return res.status(400).json({ error: 'Rahbar doim super admin' });
+  const on = !!req.body?.on;
+  const perms = new Set(userPerms(x));
+  if (on) perms.add('superadmin'); else perms.delete('superadmin');
+  await run('UPDATE users SET permissions = ? WHERE id = ?', JSON.stringify([...perms]), x.id);
+  emit('user.updated', { actor: u, entity: 'user', entityId: x.id, details: `${x.name}: super admin ${on ? 'qo‘shildi' : 'olib tashlandi'} (Telegram)`, scope: 'users' });
+  if (x.telegram_id) {
+    await sendMessage(x.telegram_id, on
+      ? '👑 Sizga <b>super admin</b> huquqi berildi. Botda /start bosing — AI boshqaruv menyusi ochiladi.'
+      : 'ℹ️ Super admin huquqingiz olib tashlandi.');
+  }
+  res.json({ ok: true, staff: staffView(await get('SELECT * FROM users WHERE id = ?', x.id)) });
 });
 
 botRouter.post('/:tg/purchases/:id/:decision', async (req, res) => {

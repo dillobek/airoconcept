@@ -561,6 +561,154 @@ export async function testConnection(providerId = null, override = {}) {
 
 export { ORDER_STAGES };
 
+// ---------------------------------------------------------------- Claude Opus 5.5 (ssenariy, g'oyalar, video montaj)
+// Rahbar bo'limlari doim Claude Opus 5.5 da ishlaydi:
+//  * Claude API kaliti bo'lsa — rasmiy Anthropic SDK orqali (rasmlar/kadrlarni ham ko'radi);
+//  * faqat Claude obunasi (Pro/Max) ulangan bo'lsa — Agent SDK orqali, faqat matn.
+export const OPUS_MODEL = 'claude-opus-5-5';
+let anthropicMod = null;
+
+export async function opusMode() {
+  const cfg = await getAiConfig();
+  if (cfg.providers.claude?.apiKey) return 'api';
+  if (cfg.providers.claude_sub?.apiKey) return 'sub';
+  return null;
+}
+
+/**
+ * content: Anthropic content bloklari ([{type:'text'}, {type:'image'}...]) yoki matn.
+ * schema: JSON Schema berilsa — javob shu sxemadagi JSON bo'ladi (structured outputs) va obyekt qaytariladi.
+ */
+export async function opusCall({ system, content, maxTokens = 16000, effort = 'high', schema = null, purpose = null }) {
+  const cfg = await getAiConfig();
+  const mode = await opusMode();
+  if (!mode) throw httpErr('Claude ulanmagan: Adminka → Sozlamalar → AI ulanishlarida Claude API kaliti yoki Claude obunasini ulang', 400, false);
+  const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
+
+  if (mode === 'sub') {
+    // Obuna (Agent SDK) faqat matn qabul qiladi — rasmlar tushib qoladi
+    const text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n\n');
+    const sys = schema ? `${system}\n\nJavobni FAQAT quyidagi JSON Schema'ga mos JSON obyekt sifatida qaytar, boshqa matnsiz:\n${JSON.stringify(schema)}` : system;
+    const r = await callProvider({ ...cfg.providers.claude_sub, model: OPUS_MODEL }, { system: sys, messages: [{ role: 'user', content: text }], maxTokens }, purpose);
+    return schema ? parseJsonLoose(r.text) : r.text;
+  }
+
+  if (!anthropicMod) {
+    try { anthropicMod = (await import('@anthropic-ai/sdk')).default; } catch (e) { throw httpErr(`Anthropic SDK o‘rnatilmagan (serverda npm ci kerak): ${e.message}`, 500, false); }
+  }
+  const p = cfg.providers.claude;
+  const client = new anthropicMod({ apiKey: p.apiKey, baseURL: p.baseUrl || undefined, timeout: 10 * 60_000 });
+  const t0 = Date.now();
+  let msg;
+  try {
+    // Uzun javoblar uchun streaming; xavfsizlik filtri rad etsa — server o'zi zaxira modelga o'tadi (fallbacks)
+    const stream = client.beta.messages.stream({
+      model: OPUS_MODEL,
+      max_tokens: maxTokens,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      thinking: { type: 'adaptive' },
+      output_config: { effort, ...(schema ? { format: { type: 'json_schema', schema } } : {}) },
+      system,
+      messages: [{ role: 'user', content: blocks }],
+    });
+    msg = await stream.finalMessage();
+  } catch (e) {
+    void logUsage({ provider: 'claude', model: OPUS_MODEL, ok: false, ms: Date.now() - t0, purpose, error: e.message });
+    const status = e instanceof anthropicMod.AuthenticationError ? 'kalit noto‘g‘ri'
+      : e instanceof anthropicMod.RateLimitError ? 'limit tugadi, birozdan keyin urinib ko‘ring'
+        : e instanceof anthropicMod.APIError ? `xato ${e.status ?? ''}` : 'aloqa yo‘q';
+    throw httpErr(`Claude Opus 5.5: ${status} (${String(e.message).slice(0, 200)})`);
+  }
+  void logUsage({ provider: 'claude', model: msg.model || OPUS_MODEL, ok: true, input: msg.usage?.input_tokens, output: msg.usage?.output_tokens, ms: Date.now() - t0, purpose });
+  if (msg.stop_reason === 'refusal') throw httpErr('Claude bu so‘rovni bajarishdan bosh tortdi — mavzuni boshqacha yozib ko‘ring', 400, false);
+  if (msg.stop_reason === 'max_tokens') throw httpErr('Claude javobi juda uzun bo‘lib ketdi — so‘rovni qisqartiring', 502, false);
+  const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+  return schema ? parseJsonLoose(text) : text;
+}
+
+function parseJsonLoose(text) {
+  const s = String(text || '');
+  const a = s.indexOf('{'); const b = s.lastIndexOf('}');
+  if (a < 0 || b < a) throw httpErr('Claude JSON qaytarmadi', 502, false);
+  try { return JSON.parse(s.slice(a, b + 1)); } catch { throw httpErr('Claude javobidagi JSON buzuq', 502, false); }
+}
+
+// ---------------------------------------------------------------- Rahbar (super admin) uchun: Telegram bot bo'limlari
+const toolRun = (name, args = {}) => TOOLS.find((t) => t.name === name).run(args);
+
+async function brandContext() {
+  // AI kontent yozishda tayanadigan haqiqiy ma'lumotlar: nimaga talab bor, qaysi reklama ishlayapti
+  const items = await all(`SELECT item, COUNT(*) c FROM leads WHERE created_at >= ? GROUP BY item ORDER BY c DESC LIMIT 8`,
+    new Date(Date.now() - 90 * 86400_000).toISOString());
+  const sources = await all(`SELECT source, COUNT(*) c FROM leads WHERE created_at >= ? GROUP BY source ORDER BY c DESC LIMIT 6`,
+    new Date(Date.now() - 90 * 86400_000).toISOString());
+  return { talabYuqoriMahsulotlar: items.map((r) => ({ mahsulot: r.item, lidlar: Number(r.c) })), lidManbalari: sources.map((r) => ({ manba: r.source, lidlar: Number(r.c) })) };
+}
+
+async function metaData() {
+  let sync = null;
+  try {
+    const { syncCampaigns } = await import('../inbox/graph.js');
+    const r = await syncCampaigns();
+    sync = `Meta’dan yangilandi: ${r.synced} ta kampaniya`;
+  } catch (e) { sync = `Meta’dan yangilab bo‘lmadi (${e.message}) — bazadagi oxirgi ma’lumotlar ishlatildi`; }
+  const kampaniyalar = await toolRun('ads_performance', { platform: 'meta' });
+  let yozishmalar = null;
+  try { yozishmalar = await toolRun('inbox_overview'); } catch { /* */ }
+  return { sync, kampaniyalar, yozishmalar };
+}
+
+const BOSS_TASKS = {
+  scenario: {
+    title: '🎬 Ssenariy',
+    needsTopic: true,
+    prompt: 'Sen mebel brendi uchun Instagram Reels / TikTok / YouTube Shorts ssenariynavisisan. Berilgan mavzu bo‘yicha 30–60 soniyalik video ssenariy yoz: '
+      + '1) Hook (birinchi 3 soniya), 2) sahnalar ro‘yxati — har birida vaqt, kadrda nima ko‘rinadi, ovoz/matn, 3) ekrandagi yozuvlar, 4) yakuniy chaqiriq (bepul o‘lchovga yozilish), 5) post matni va 5–8 xeshteg. '
+      + 'Talab yuqori mahsulotlar ma’lumotidan foydalan.',
+  },
+  ideas: {
+    title: '💡 G‘oyalar',
+    needsTopic: false,
+    prompt: 'Sen mebel biznesi uchun marketing va o‘sish bo‘yicha maslahatchisan. Biznes ma’lumotlari asosida 7–10 ta aniq, amalga oshirsa bo‘ladigan g‘oya ber: '
+      + 'kontent (reels mavzulari), reklama, sotuvni oshirish, mijozlarni qaytarish. Har bir g‘oya: nomi, nima qilish kerak (1–2 gap), kutilayotgan natija. '
+      + 'Mavzu berilgan bo‘lsa — shu mavzuga yo‘naltir.',
+  },
+  meta: {
+    title: '📈 Meta hisobot',
+    needsTopic: false,
+    prompt: 'Sen Meta (Facebook/Instagram) reklama tahlilchisisan. Kampaniyalar ma’lumotlari asosida rahbar uchun hisobot yoz: '
+      + 'jami xarajat, lidlar, o‘rtacha 1 lid narxi, eng yaxshi va eng yomon kampaniyalar, yozishmalarda javobsiz qolganlar, '
+      + 'keyin 3–5 ta aniq tavsiya (qaysi kampaniyani to‘xtatish/byudjetni oshirish). Ma’lumot bo‘lmasa — buni ochiq ayt.',
+  },
+};
+
+/**
+ * Botdagi rahbar bo'limlari: ssenariy, video, g'oyalar, umumiy hisobot, Meta hisobot.
+ * Faqat matn qaytaradi — hech narsani o'zgartirmaydi.
+ */
+export async function bossGenerate(kind, topic = '') {
+  if (kind === 'report') return dailyReport();
+  const t = BOSS_TASKS[kind];
+  if (!t) throw Object.assign(new Error('Noma’lum bo‘lim'), { status: 400 });
+  topic = String(topic || '').trim().slice(0, 1000);
+  if (t.needsTopic && !topic) throw Object.assign(new Error('Mavzuni yozing'), { status: 400 });
+  const data = kind === 'meta' ? await metaData() : { biznes: await brandContext() };
+  // Ssenariy, g'oyalar va Meta tahlili — Claude Opus 5.5
+  const text = await opusCall({
+    system: [
+      (await systemPrompt({ name: 'Rahbar', role: 'owner' })),
+      t.prompt,
+      'Javob Telegram’da o‘qiladi: HTML yoki Markdown teglarsiz, oddiy matn, emoji bilan bo‘limlarga ajrat.',
+    ].join('\n'),
+    content: `${topic ? `Mavzu / so‘rov: ${topic}\n\n` : ''}Ma’lumotlar (JSON): ${JSON.stringify(data)}`,
+    maxTokens: 16000,
+    purpose: `bot:${kind}`,
+  });
+  if (!text) throw new Error('AI javob bermadi, qayta urinib ko‘ring');
+  return `${t.title}${topic ? ` — ${topic.slice(0, 80)}` : ''}\n\n${text}`;
+}
+
 // ---------------------------------------------------------------- Yozishmalar: mijozga javob
 /** Instagram/Facebook/Telegram yozishmasi uchun AI javobi. history: [{direction, text}] */
 export async function inboxReply(history, { channel, name } = {}) {
