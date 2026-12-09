@@ -18,7 +18,7 @@ import { demoPresence } from '../../rules/metrics.js';
 // ---------- Auth ----------
 export const authRouter = Router();
 authRouter.post('/login', async (req, res) => {
-  const r = await login(req.body?.login ?? req.body?.email, req.body?.password, req.hostname);
+  const r = await login(req.body?.login ?? req.body?.email, req.body?.password, req.get('host'));
   if (r.error) return res.status(401).json({ error: r.error });
   emit('auth.login', { actor: r.user, entity: 'user', entityId: r.user.id, scope: 'none' });
   res.json(r);
@@ -28,7 +28,7 @@ authRouter.post('/telegram', async (req, res) => {
   if (!telegramEnabled()) return res.status(503).json({ error: 'Telegram orqali kirish sozlanmagan: rahbar Sozlamalar bo‘limida bot tokenini kiritishi kerak' });
   const tgUser = verifyInitData(String(req.body?.initData || ''));
   if (!tgUser?.id) return res.status(401).json({ error: 'Telegram ma’lumoti tasdiqlanmadi. Botni qayta oching.' });
-  const r = await loginByTelegram(String(tgUser.id), req.hostname);
+  const r = await loginByTelegram(String(tgUser.id), req.get('host'));
   if (r.error) return res.status(403).json({ error: r.error });
   emit('auth.login', { actor: r.user, entity: 'user', entityId: r.user.id, details: 'telegram', scope: 'none' });
   res.json(r);

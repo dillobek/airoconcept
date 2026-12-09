@@ -67,10 +67,10 @@ export function publicUser(u) {
 const digits = (s) => String(s || '').replace(/\D/g, '');
 
 /** Login: email/login yoki telefon raqami orqali */
-const panelLoginError = (hostname, user) =>
-  hostname === 'sir.airoconcept.uz' && !isBoss(user) ? 'Rahbar paneliga kirish uchun ruxsat kerak' : null;
+const panelLoginError = (host, user) =>
+  /^sir\.airoconcept\.uz(?::\d+)?$/i.test(host || '') && !isBoss(user) ? 'Rahbar paneliga kirish uchun ruxsat kerak' : null;
 
-export async function login(identifier, password, hostname) {
+export async function login(identifier, password, host) {
   const id = String(identifier || '').trim().toLowerCase();
   if (!id) return { error: 'Login va parolni kiriting' };
   let u = await get('SELECT * FROM users WHERE lower(email) = ?', id);
@@ -81,7 +81,7 @@ export async function login(identifier, password, hostname) {
   const ok = await bcrypt.compare(String(password || ''), u.password_hash);
   if (!ok) return { error: 'Login yoki parol noto‘g‘ri' };
   if (!u.active) return { error: 'Hisobingiz faolsizlantirilgan. Rahbarga murojaat qiling.' };
-  const panelError = panelLoginError(hostname, u);
+  const panelError = panelLoginError(host, u);
   if (panelError) return { error: panelError };
   await run('UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), u.id);
   // token_version: parol almashtirilsa yoki faolsizlantirilsa, eski sessiyalar bekor bo'ladi
@@ -90,11 +90,11 @@ export async function login(identifier, password, hostname) {
 }
 
 /** Telegram WebApp orqali kirish (initData oldindan tekshirilgan) */
-export async function loginByTelegram(telegramId, hostname) {
+export async function loginByTelegram(telegramId, host) {
   const u = await get('SELECT * FROM users WHERE telegram_id = ?', telegramId);
   if (!u) return { error: 'Sizga hali ruxsat berilmagan. Botda /start bosing va rahbar tasdiqlashini kuting.' };
   if (!u.active) return { error: 'Hisobingiz faolsizlantirilgan. Rahbarga murojaat qiling.' };
-  const panelError = panelLoginError(hostname, u);
+  const panelError = panelLoginError(host, u);
   if (panelError) return { error: panelError };
   await run('UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), u.id);
   const token = jwt.sign({ sub: u.id, v: u.token_version || 0 }, config.jwtSecret, { expiresIn: config.jwtExpires });
@@ -116,7 +116,7 @@ export async function requireAuth(req, res, next) {
   if (!u) return res.status(401).json({ error: 'Foydalanuvchi topilmadi' });
   if (!u.active) return res.status(401).json({ error: 'Hisobingiz faolsizlantirilgan' });
   if ((u.token_version || 0) !== (p.v || 0)) return res.status(401).json({ error: 'Sessiya tugagan, qayta kiring' });
-  const panelError = panelLoginError(req.hostname, u);
+  const panelError = panelLoginError(req.get('host'), u);
   if (panelError) return res.status(403).json({ error: panelError });
   req.user = u;
   next();
