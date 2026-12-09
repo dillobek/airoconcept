@@ -36,17 +36,36 @@ authRouter.post('/telegram', async (req, res) => {
 authRouter.get('/me', requireAuth, async (req, res) => res.json(publicUser(req.user)));
 // O'z parolini o'zgartirish (joriy parol bilan). Boshqa qurilmalardagi sessiyalar yopiladi.
 authRouter.post('/password', requireAuth, async (req, res) => {
-  const { current, next } = req.body || {};
+  const { current, next, login: requestedLogin } = req.body || {};
   const u = await get('SELECT * FROM users WHERE id = ?', req.user.id);
   if (!u.password_hash) return res.status(400).json({ error: 'Sizda parol yo‘q — Telegram orqali kirasiz. Parolni rahbar beradi.' });
   const bcrypt = (await import('bcryptjs')).default;
   if (!(await bcrypt.compare(String(current || ''), u.password_hash))) return res.status(400).json({ error: 'Joriy parol noto‘g‘ri' });
-  if (String(next || '').length < 8) return res.status(400).json({ error: 'Yangi parol kamida 8 belgi bo‘lsin' });
-  await run('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?', await hashPassword(String(next)), u.id);
-  emit('auth.password_changed', { actor: req.user, entity: 'user', entityId: u.id, scope: 'none' });
+  const loginName = requestedLogin === undefined ? u.email : String(requestedLogin || '').trim().toLowerCase();
+  if (requestedLogin !== undefined) {
+    if (!/^[a-z0-9.@_-]{3,60}$/.test(loginName)) return res.status(400).json({ error: 'Login 3–60 ta belgi: lotin harflari, raqam, nuqta, @, -, _' });
+    if (await get('SELECT id FROM users WHERE lower(email) = ? AND id != ?', loginName, u.id)) return res.status(409).json({ error: 'Bu login band' });
+  }
+  const password = String(next || '');
+  if (!password && loginName === u.email) return res.status(400).json({ error: 'O‘zgartirish yo‘q' });
+  if (password && (password.length < 8 || Buffer.byteLength(password, 'utf8') > 72)) {
+    return res.status(400).json({ error: 'Yangi parol kamida 8 belgi va ko‘pi bilan 72 bayt bo‘lsin' });
+  }
+  let updated;
+  try {
+    updated = await run('UPDATE users SET email = ?, password_hash = ?, token_version = token_version + 1 WHERE id = ? AND token_version = ?',
+      loginName, password ? hashPassword(password) : u.password_hash, u.id, u.token_version);
+  } catch (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'Bu login band' });
+    throw error;
+  }
+  if (!updated.changes) return res.status(409).json({ error: 'Hisob ma’lumotlari yangilangan, qayta kiring' });
+  emit(password && loginName === u.email ? 'auth.password_changed' : 'user.credentials_self', {
+    actor: req.user, entity: 'user', entityId: u.id, details: 'Admin panel', scope: 'users',
+  });
   const fresh = await get('SELECT * FROM users WHERE id = ?', u.id);
   const jwt = (await import('jsonwebtoken')).default;
-  res.json({ ok: true, token: jwt.sign({ sub: fresh.id, v: fresh.token_version }, config.jwtSecret, { expiresIn: config.jwtExpires }) });
+  res.json({ ok: true, user: publicUser(fresh), token: jwt.sign({ sub: fresh.id, v: fresh.token_version }, config.jwtSecret, { expiresIn: config.jwtExpires }) });
 });
 
 // ---------- AI agent ----------

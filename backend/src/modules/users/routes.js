@@ -34,8 +34,10 @@ export function cleanPerms(role, perms, actor = null, prev = []) {
   if (role === 'owner') return null; // rahbarda hammasi
   let list = Array.isArray(perms) ? perms.filter((p) => ALL_PERMS.includes(p)) : [...(DEFAULT_PERMS[role] || [])];
   if (actor?.role !== 'owner') {
-    list = list.filter((p) => p !== 'superadmin');
-    if (prev.includes('superadmin')) list.push('superadmin');
+    for (const permission of ['superadmin', 'boss.credentials']) {
+      list = list.filter((p) => p !== permission);
+      if (prev.includes(permission)) list.push(permission);
+    }
   }
   return JSON.stringify([...new Set(list)]);
 }
@@ -153,6 +155,7 @@ r.post('/requests/:id/approve', async (req, res) => {
   } else {
     if (!b.name?.trim()) return res.status(400).json({ error: 'Ism majburiy' });
     if (!ROLES[b.role]) return res.status(400).json({ error: 'Rolni tanlang' });
+  if (b.role === 'owner' && req.user.role !== 'owner') return res.status(403).json({ error: 'Rahbar rolini faqat rahbar beradi' });
     if (!b.login || !password) return res.status(400).json({ error: 'Login va parol majburiy' });
     const err = await validate(b);
     if (err) return res.status(400).json({ error: err });
@@ -188,6 +191,7 @@ r.post('/', async (req, res) => {
   const b = req.body || {};
   if (!b.name?.trim()) return res.status(400).json({ error: 'Ism majburiy' });
   if (!ROLES[b.role]) return res.status(400).json({ error: 'Rolni tanlang' });
+  if (b.role === 'owner' && req.user.role !== 'owner') return res.status(403).json({ error: 'Rahbar rolini faqat rahbar beradi' });
   const err = await validate(b);
   if (err) return res.status(400).json({ error: err });
   if (b.login && !b.password) return res.status(400).json({ error: 'Login berilsa, parol ham kerak' });
@@ -207,6 +211,9 @@ r.patch('/:id', async (req, res) => {
   if (err) return res.status(400).json({ error: err });
 
   const role = b.role ?? u.role;
+  if (req.user.role !== 'owner' && (role === 'owner' || u.role === 'owner' || (u.id !== req.user.id && userPerms(u).includes('superadmin')))) {
+    return res.status(403).json({ error: 'Bu hisobni faqat rahbar tahrirlay oladi' });
+  }
   const active = b.active === undefined ? !!u.active : !!b.active;
   const isSelf = u.id === req.user.id;
 
@@ -257,6 +264,9 @@ r.patch('/:id', async (req, res) => {
 r.post('/:id/password', async (req, res) => {
   const u = await get(`SELECT * FROM users WHERE id = ? AND role != 'agent'`, req.params.id);
   if (!u) return res.status(404).json({ error: 'Xodim topilmadi' });
+  if (req.user.role !== 'owner' && req.user.id !== u.id && (u.role === 'owner' || userPerms(u).includes('superadmin'))) {
+    return res.status(403).json({ error: 'Bu hisobning parolini faqat rahbar boshqaradi' });
+  }
   const password = String(req.body?.password || '');
   if (password.length < 6) return res.status(400).json({ error: 'Parol kamida 6 ta belgi bo‘lsin' });
   let login = u.email;

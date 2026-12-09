@@ -49,7 +49,7 @@ export async function listConnections(actor) {
     const r = reqByTg.get(u.telegram_id);
     connected.push({
       id: u.id, name: u.name, role: u.role, roleName: ROLES[u.role] || u.role, title: u.title || '', phone: u.phone || '',
-      active: !!u.active, isOwner: u.role === 'owner', isSelf: u.id === actor.id,
+      botCredentials: userPerms(u).includes('boss.credentials'), active: !!u.active, isOwner: u.role === 'owner', isSelf: u.id === actor.id,
       telegramId: u.telegram_id, username: r?.username || null, lastLoginAt: u.last_login_at || null,
       connectedAt: r?.status === 'approved' ? r.decided_at : null,
       block: await blockInfo(u.telegram_id),
@@ -136,6 +136,10 @@ export async function editConnection(actor, id, b = {}) {
   }
   if (b.role && b.role !== u.role) await S.setRole(actor, u.id, b.role);
   if (b.active !== undefined && !!b.active !== !!u.active) await S.setActive(actor, u.id, !!b.active);
+  if (!['owner', 'agent'].includes(u.role) && typeof b.botCredentials === 'boolean') {
+    const fresh = await S.staffById(u.id);
+    if (userPerms(fresh).includes('boss.credentials') !== b.botCredentials) await S.togglePerm(actor, u.id, 'boss.credentials');
+  }
   broadcast('account', { userId: u.id });
   broadcast('boss-connections', {});
   return S.staffById(u.id);
@@ -167,6 +171,7 @@ bossConnectionsRouter.post('/users/:id/disconnect', h((req) => disconnect(req.us
 bossConnectionsRouter.post('/requests/:id/approve', h(async (req) => {
   const b = req.body || {};
   const target = b.userId ? { userId: Number(b.userId) } : { name: b.name, role: b.role };
+  target.botCredentials = b.botCredentials === true;
   const r = await S.decideBossRequest(req.user, Number(req.params.id), target);
   broadcast('boss-connections', {});
   return { text: r.text };

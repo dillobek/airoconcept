@@ -63,12 +63,14 @@ export async function decideBossRequest(actor, id, target) {
   if (target.userId) {
     const u = await staffById(Number(target.userId));
     if (!u.active) throw err('Bu xodim faolsizlantirilgan — avval faollashtiring');
+    if (u.role === 'owner') throw err('Rahbar hisobini boshqa Telegram hisobiga bog‘lab bo‘lmaydi', 403);
     await tx(async () => {
       await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ? AND id != ?', r.telegram_id, u.id);
       await run('UPDATE users SET telegram_id = ? WHERE id = ?', r.telegram_id, u.id);
-      if (u.role !== 'owner' && !userPerms(u).includes('superadmin')) {
-        await run('UPDATE users SET permissions = ? WHERE id = ?', JSON.stringify([...userPerms(u), 'superadmin']), u.id);
-      }
+      const perms = new Set([...userPerms(u), 'superadmin']);
+      perms.delete('boss.credentials');
+      if (target.botCredentials === true) perms.add('boss.credentials');
+      await run('UPDATE users SET permissions = ? WHERE id = ?', JSON.stringify([...perms]), u.id);
     });
     userId = u.id;
   } else {
@@ -76,7 +78,7 @@ export async function decideBossRequest(actor, id, target) {
     const name = String(target.name || [r.first_name, r.last_name].filter(Boolean).join(' ') || 'Super admin').trim().slice(0, 80);
     await run('UPDATE users SET telegram_id = NULL WHERE telegram_id = ?', r.telegram_id);
     // login-parolsiz: kirish faqat Telegram ID orqali (keyin kerak bo'lsa «Yangi parol» bilan beriladi)
-    userId = await insertUser({ name, role, permissions: [...(DEFAULT_PERMS[role] || []), 'superadmin'] }, actor, r.telegram_id);
+    userId = await insertUser({ name, role, permissions: [...(DEFAULT_PERMS[role] || []), 'superadmin', ...(target.botCredentials === true ? ['boss.credentials'] : [])] }, actor, r.telegram_id);
   }
   await run(`UPDATE access_requests SET status = 'approved', user_id = ?, decided_by = ?, decided_at = ? WHERE telegram_id = ? AND kind = 'boss' AND status = 'pending'`, userId, actor.id, nowIso(), r.telegram_id);
   const u = await staffById(userId);
@@ -150,10 +152,11 @@ export async function togglePerm(actor, id, perm) {
   const u = await staffById(id);
   if (!PERMISSIONS[perm]) throw err('Ruxsat noto‘g‘ri');
   if (u.role === 'owner') throw err('Rahbarda barcha ruxsatlar doim yoqilgan');
-  if (perm === 'superadmin' && actor.role !== 'owner') throw err('Super adminni faqat rahbar beradi', 403);
+  if (['superadmin', 'boss.credentials'].includes(perm) && actor.role !== 'owner') throw err('Bu ruxsatni faqat rahbar boshqaradi', 403);
   const set = new Set(userPerms(u));
   const on = !set.has(perm);
   if (on) set.add(perm); else set.delete(perm);
+  if (perm === 'superadmin' && !on) set.delete('boss.credentials');
   await run('UPDATE users SET permissions = ?, token_version = token_version + 1 WHERE id = ?', cleanPerms(u.role, [...set], actor, userPerms(u)), u.id);
   emit('user.updated', { actor, entity: 'user', entityId: u.id, details: `${u.name}: ${PERM_SHORT[perm] || perm} ${on ? 'yoqildi' : 'o‘chirildi'} (rahbar boti)`, scope: 'users' });
   broadcast('account', { userId: u.id });
@@ -166,19 +169,36 @@ export async function togglePerm(actor, id, perm) {
 }
 
 /** Yangi parol yaratadi, xodimga xodimlar boti orqali yuboradi va rahbarga ham qaytaradi */
-export async function resetPassword(actor, id) {
+export function canManageCredentials(actor, target) {
+  if (!isBoss(actor)) return false;
+  if (actor.role === 'owner') return true;
+  if (!userPerms(actor).includes('boss.credentials') || target.role === 'owner') return false;
+  return actor.id === target.id || !isBoss(target);
+}
+
+export async function resetPassword(actor, id, requestedLogin) {
+  const currentActor = await staffById(actor.id);
   const u = await staffById(id);
-  if (u.role === 'owner' && u.id !== actor.id && actor.role !== 'owner') throw err('Rahbar parolini faqat rahbar o‘zgartira oladi', 403);
-  let loginName = u.email;
+  if (currentActor.telegram_id !== actor.telegram_id || !canManageCredentials(currentActor, u)) throw err('Login va parolni o‘zgartirishga ruxsat yo‘q', 403);
+  let loginName = requestedLogin === undefined ? u.email : String(requestedLogin).trim().toLowerCase();
+  if (requestedLogin !== undefined) {
+    if (!/^[a-z0-9.@_-]{3,60}$/.test(loginName)) throw err('Login 3–60 ta belgi: lotin harflari, raqam, nuqta, @, -, _');
+    if (await get('SELECT id FROM users WHERE lower(email) = ? AND id != ?', loginName, u.id)) throw err('Bu login band', 409);
+  }
   if (!loginName) {
     loginName = await freeLogin(u.name);
   }
   const password = genPassword();
-  await run('UPDATE users SET email = ?, password_hash = ?, token_version = token_version + 1 WHERE id = ?', loginName, hashPassword(password), u.id);
+  try {
+    await run('UPDATE users SET email = ?, password_hash = ?, token_version = token_version + 1 WHERE id = ?', loginName, hashPassword(password), u.id);
+  } catch (error) {
+    if (error.code === '23505') throw err('Bu login band', 409);
+    throw error;
+  }
   emit('user.password_set', { actor, entity: 'user', entityId: u.id, details: `${u.name} (rahbar boti)`, scope: 'users' });
   broadcast('account', { userId: u.id });
   const fresh = await staffById(u.id);
-  const sent = fresh.active ? await sendCredentials(fresh, password, '🔑 <b>Kirish ma’lumotlaringiz yangilandi</b>') : false;
+  const sent = fresh.active && fresh.role !== 'owner' ? await sendCredentials(fresh, password, '🔑 <b>Kirish ma’lumotlaringiz yangilandi</b>').catch(() => false) : false;
   return { login: loginName, password, sent };
 }
 

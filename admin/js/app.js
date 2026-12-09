@@ -283,7 +283,7 @@ function togglePopup(kind) {
   } else {
     html = `<div class="dd-me"><span class="avatar">${esc(me.initials || '?')}</span><div><b>${esc(me.name)}</b><small>${esc(me.title || me.roleName || '')}${me.login ? ` · ${esc(me.login)}` : ''}</small></div></div>
       <button class="dd-item" id="dd-theme">${currentTheme() === 'dark' ? I.sun : I.moon}<span>${currentTheme() === 'dark' ? 'Kunduzgi rejim' : 'Tungi rejim'}</span></button>
-      ${me.login || me.email ? `<button class="dd-item" id="dd-pass">${I.key}<span>Parolni o‘zgartirish</span></button>` : ''}
+      ${me.login || me.email ? `<button class="dd-item" id="dd-pass">${I.key}<span>zgartirish Login‘zgartirish</span></button>` : ''}
       <button class="dd-item danger" data-logout>${I.logout}<span>Chiqish</span></button>`;
   }
   document.querySelector('.appbar').insertAdjacentHTML('beforeend', `<div class="dropdown" data-kind="${kind}" role="menu">${html}</div>`);
@@ -293,18 +293,22 @@ function togglePopup(kind) {
   dd.querySelector('#dd-pass')?.addEventListener('click', () => {
     closePopups();
     openModal({
-      title: 'Parolni o‘zgartirish',
+      title: 'zgartirish Login‘zgartirish',
       fields: [
         { name: 'current', label: 'Joriy parol', type: 'password', required: true },
-        { name: 'next', label: 'Yangi parol (kamida 8 belgi)', type: 'password', required: true },
-        { name: 'again', label: 'Yangi parolni takrorlang', type: 'password', required: true },
+        { name: 'login', label: 'Login', value: me.login || '', required: true },
+        { name: 'next', label: 'Yangi parol (ixtiyoriy, kamida 8 belgi)', type: 'password' },
+        { name: 'again', label: 'Yangi parolni takrorlang', type: 'password' },
       ],
       submitText: 'O‘zgartirish',
       onSubmit: async (v) => {
         if (v.next !== v.again) throw new Error('Yangi parollar mos emas');
-        const r = await api.post('/auth/password', { current: v.current, next: v.next });
+        const r = await api.post('/auth/password', { current: v.current, login: v.login, next: v.next });
         token.set(r.token);
-        toast('Parol o‘zgartirildi. Boshqa qurilmalardagi sessiyalar yopildi');
+        me = r.user;
+        renderShell();
+        renderRoute();
+        toast('Kirish ma’lumotlari saqlandi. Boshqa qurilmalardagi sessiyalar yopildi');
       },
     });
   });

@@ -327,24 +327,30 @@ export function createBossBot({ token, apiRoot }) {
     }
     return { text: `👥 Xodimlar (${list.filter((u) => u.active).length} faol / ${list.length})\nXodimni tanlang:`, kb: k };
   }
-  function staffKb(u) {
+  function staffKb(u, actor) {
     const k = new InlineKeyboard()
       .text(u.active ? '⛔ Faolsizlantirish' : '✅ Faollashtirish', `st:act:${u.id}:${u.active ? 0 : 1}`).row()
       .text('🎭 Rol', `st:roles:${u.id}`).text('🔑 Ruxsatlar', `st:perms:${u.id}`).row()
-      .text('🔐 Yangi parol', `st:pw:${u.id}`).row()
-      .text('⬅️ Ro‘yxat', 'st:list:0');
-    return k;
+    if (S.canManageCredentials(actor, u)) k.text('🔐 Login va parol', `st:pw:${u.id}`).row();
+    return k.text('⬅️ Ro‘yxat', 'st:list:0');
   }
   const showStaff = safe(async (ctx) => { dialogs.delete(ctx.chat.id); const v = await staffListView(0); await ctx.reply(v.text, { reply_markup: v.kb }); });
   bot.hears(B.staff, showStaff);
   bot.command('xodimlar', showStaff);
+  bot.command('loginparol', safe(async (ctx) => {
+    if (ctx.boss.role !== 'owner') return ctx.reply('Bu buyruq faqat rahbar hisobi uchun.');
+    dialogs.delete(ctx.chat.id);
+    await ctx.reply(`Rahbar logini: ${ctx.boss.email || 'hali belgilanmagan'}\nYangi parol yaratilganda eski parol va sessiyalar bekor bo‘ladi.`, {
+      reply_markup: new InlineKeyboard().text('Yangi parol yaratish', `st:pwok:${ctx.boss.id}`),
+    });
+  }));
   bot.callbackQuery('st:noop', (ctx) => answer(ctx));
   bot.callbackQuery(/^st:list:(\d+)$/, safe(async (ctx) => { await answer(ctx); const v = await staffListView(Number(ctx.match[1])); await edit(ctx, v.text, v.kb); }));
-  bot.callbackQuery(/^st:open:(\d+)$/, safe(async (ctx) => { await answer(ctx); const u = await S.staffById(Number(ctx.match[1])); await edit(ctx, S.staffCard(u), staffKb(u)); }));
+  bot.callbackQuery(/^st:open:(\d+)$/, safe(async (ctx) => { await answer(ctx); const u = await S.staffById(Number(ctx.match[1])); await edit(ctx, S.staffCard(u), staffKb(u, ctx.boss)); }));
   bot.callbackQuery(/^st:act:(\d+):([01])$/, safe(async (ctx) => {
     const u = await S.setActive(ctx.boss, Number(ctx.match[1]), ctx.match[2] === '1');
     await answer(ctx, u.active ? 'Faollashtirildi' : 'Faolsizlantirildi');
-    await edit(ctx, S.staffCard(u), staffKb(u));
+    await edit(ctx, S.staffCard(u), staffKb(u, ctx.boss));
   }));
   bot.callbackQuery(/^st:roles:(\d+)$/, safe(async (ctx) => {
     await answer(ctx);
@@ -357,7 +363,7 @@ export function createBossBot({ token, apiRoot }) {
   bot.callbackQuery(/^st:role:(\d+):(\w+)$/, safe(async (ctx) => {
     const u = await S.setRole(ctx.boss, Number(ctx.match[1]), ctx.match[2]);
     await answer(ctx, `Rol: ${ROLES[u.role]}`);
-    await edit(ctx, S.staffCard(u), staffKb(u));
+    await edit(ctx, S.staffCard(u), staffKb(u, ctx.boss));
   }));
   const permsKb = (u) => {
     const k = new InlineKeyboard();
@@ -368,7 +374,7 @@ export function createBossBot({ token, apiRoot }) {
   bot.callbackQuery(/^st:perms:(\d+)$/, safe(async (ctx) => {
     await answer(ctx);
     const u = await S.staffById(Number(ctx.match[1]));
-    if (u.role === 'owner') return edit(ctx, `${S.staffCard(u)}\n\nRahbarda barcha ruxsatlar doim yoqilgan.`, staffKb(u));
+    if (u.role === 'owner') return edit(ctx, `${S.staffCard(u)}\n\nRahbarda barcha ruxsatlar doim yoqilgan.`, staffKb(u, ctx.boss));
     await edit(ctx, `${S.staffCard(u)}\n\n🔑 Ruxsatni bosib yoqing/o‘chiring:`, permsKb(u));
   }));
   bot.callbackQuery(/^st:perm:(\d+):([\w.]+)$/, safe(async (ctx) => {
@@ -379,16 +385,28 @@ export function createBossBot({ token, apiRoot }) {
   bot.callbackQuery(/^st:pw:(\d+)$/, safe(async (ctx) => {
     await answer(ctx);
     const u = await S.staffById(Number(ctx.match[1]));
-    await edit(ctx, `${S.staffCard(u)}\n\n🔐 ${u.name} uchun yangi parol yaratilsinmi? Eski parol va barcha ochiq sessiyalar bekor bo‘ladi.`,
-      new InlineKeyboard().text('✅ Ha, yangi parol', `st:pwok:${u.id}`).text('⬅️ Orqaga', `st:open:${u.id}`));
+    if (!S.canManageCredentials(ctx.boss, u)) return ctx.reply('Bu hisob uchun ruxsat yo‘q');
+    await edit(ctx, `${S.staffCard(u)}\n\nYangi parol yaratilganda oldingi sessiyalar yopiladi.`,
+      new InlineKeyboard().text('Loginni ham almashtirish', `st:pwlogin:${u.id}`).row()
+        .text('Faqat yangi parol', `st:pwok:${u.id}`).row().text('⬅️ Orqaga', `st:open:${u.id}`));
   }));
   bot.callbackQuery(/^st:pwok:(\d+)$/, safe(async (ctx) => {
     const r = await S.resetPassword(ctx.boss, Number(ctx.match[1]));
     await answer(ctx, 'Yangi parol yaratildi');
     const u = await S.staffById(Number(ctx.match[1]));
-    await edit(ctx, S.staffCard(u), staffKb(u));
-    const msg = await ctx.reply(`🔐 ${u.name}\nLogin: ${r.login}\nParol: ${r.password}\n${r.sent ? '📨 Xodimga Telegram’da yuborildi.' : '⚠️ Xodimga yuborilmadi (Telegram ulanmagan) — o‘zingiz yetkazing.'}\n\nBu xabar 2 daqiqadan keyin o‘chiriladi.`);
+    await edit(ctx, S.staffCard(u), staffKb(u, ctx.boss));
+    await replyCredentials(ctx, r);
+  }));
+  async function replyCredentials(ctx, result) {
+    const msg = await ctx.reply(`🔐 Login: ${result.login}\nParol: ${result.password}\n${result.sent ? 'Xodimga Telegram’da yuborildi.\n' : ''}\nBu xabar 2 daqiqadan keyin o‘chiriladi.`, { protect_content: true });
     setTimeout(() => ctx.api.deleteMessage(ctx.chat.id, msg.message_id).catch(() => {}), 120_000);
+  }
+  bot.callbackQuery(/^st:pwlogin:(\d+)$/, safe(async (ctx) => {
+    const u = await S.staffById(Number(ctx.match[1]));
+    if (!S.canManageCredentials(ctx.boss, u)) return answer(ctx, 'Bu hisob uchun ruxsat yo‘q');
+    await answer(ctx);
+    setDialog(ctx.chat.id, { step: 'credentials', userId: u.id });
+    await ctx.reply(`${u.name} uchun yangi loginni yozing. Bot yangi parol yaratadi. Bekor qilish: /bekor`);
   }));
 
   // ================================================================ Super adminlar
@@ -465,6 +483,11 @@ export function createBossBot({ token, apiRoot }) {
     d.ts = Date.now();
 
     switch (d.step) {
+      case 'credentials': {
+        const result = await S.resetPassword(ctx.boss, d.userId, text);
+        dialogs.delete(ctx.chat.id);
+        return replyCredentials(ctx, result);
+      }
       case 'topic':
         dialogs.delete(ctx.chat.id);
         return runAi(ctx, d.kind, text);

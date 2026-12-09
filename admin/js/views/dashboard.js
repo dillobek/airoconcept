@@ -13,6 +13,8 @@ const ACTION_LABELS = {
   'purchase.requested': 'xarid so‘rovi yaratdi', 'purchase.approved': 'xaridni tasdiqladi', 'purchase.rejected': 'xaridni rad etdi',
   'task.created': 'vazifa berdi', 'task.done': 'vazifani bajardi', 'task.reopened': 'vazifani qayta ochdi',
   'agent.executed': 'agent tavsiyasini bajardi', 'agent.auto': 'avtomatik bajardi', 'agent.dismissed': 'tavsiyani keyinga qoldirdi',
+  'user.password_set': 'kirish ma’lumotlarini yangiladi', 'user.credentials_self': 'login yoki parolini o‘zgartirdi',
+  'auth.password_changed': 'o‘z parolini o‘zgartirdi',
   'user.created': 'xodim qo‘shdi', 'user.activated': 'xodimni faollashtirdi', 'user.deactivated': 'xodimni faolsizlantirdi',
   'access.requested': 'kirish so‘rovi yubordi', 'access.approved': 'kirishga ruxsat berdi', 'settings.telegram': 'Telegram sozlamalarini o‘zgartirdi',
   'ai.config': 'AI sozlamalarini o‘zgartirdi', 'demo.filled': 'demo ma’lumotlarni qo‘shdi',
@@ -157,7 +159,7 @@ async function loadBossConn(el) {
       <thead><tr><th>Ism</th><th>Rol</th><th>Telegram</th><th>Holat</th><th>Oxirgi kirish</th>${m ? '<th class="num">Amal</th>' : ''}</tr></thead>
       <tbody>${d.connected.map((u) => `<tr class="${u.active ? '' : 'muted'}">
         <td><b>${esc(u.name)}</b>${u.isSelf ? ' <small class="muted">(siz)</small>' : ''}${u.title ? `<small class="muted" style="display:block">${esc(u.title)}</small>` : ''}</td>
-        <td>${esc(u.roleName)}${u.isOwner ? '' : ' · super admin'}</td>
+        <td>${esc(u.roleName)}${u.isOwner ? '' : ' · super admin'}${u.botCredentials ? '<small class="muted" style="display:block">Botda login va parol boshqaruvi</small>' : ''}</td>
         <td>${tgLabel(u)}</td>
         <td>${u.block?.blocked ? blockBadge(u.block) : u.active ? '<span class="pill p-ok">Faol</span>' : '<span class="pill">Faolsiz</span>'}</td>
         <td>${u.lastLoginAt ? fmtDT(u.lastLoginAt) : '—'}</td>
@@ -211,10 +213,11 @@ async function loadBossConn(el) {
       { name: 'userId', label: 'Mavjud xodimga bog‘lash (yoki yangi yaratish)', type: 'select', value: '', options: [{ value: '', label: '— Yangi super admin yaratish —' }, ...d.staff.map((s) => ({ value: s.id, label: `${s.name} (${s.roleName})` }))] },
       { name: 'name', label: 'Yangi bo‘lsa — ismi', value: b.dataset.name, half: true },
       { name: 'role', label: 'Yangi bo‘lsa — roli', type: 'select', value: 'coordinator', half: true, options: Object.entries(d.roles).filter(([k]) => k !== 'owner').map(([value, label]) => ({ value, label })) },
+      { name: 'botCredentials', label: 'Login va parolni bot orqali o‘zgartirish', type: 'select', value: '0', options: [{ value: '0', label: 'Ruxsat yo‘q' }, { value: '1', label: 'Ruxsat berish' }] },
     ],
     submitText: 'Ruxsat berish',
     onSubmit: async (v) => {
-      await api.post(`/boss-connections/requests/${b.dataset.bcApprove}/approve`, v.userId ? { userId: Number(v.userId) } : { name: v.name, role: v.role });
+      await api.post(`/boss-connections/requests/${b.dataset.bcApprove}/approve`, (v.userId ? { userId: Number(v.userId), botCredentials: v.botCredentials === '1' } : { name: v.name, role: v.role, botCredentials: v.botCredentials === '1' }));
       toast('Ruxsat berildi'); reload();
     },
   })));
@@ -227,6 +230,7 @@ async function loadBossConn(el) {
         { name: 'title', label: 'Lavozim', value: u.title, half: true },
         { name: 'phone', label: 'Telefon', value: u.phone, half: true },
         ...(u.isOwner || u.isSelf ? [] : [
+          { name: 'botCredentials', label: 'Login va parolni bot orqali o‘zgartirish', type: 'select', value: u.botCredentials ? '1' : '0', options: [{ value: '0', label: 'Ruxsat yo‘q' }, { value: '1', label: 'Ruxsat berish' }] },
           { name: 'role', label: 'Rol', type: 'select', value: u.role, half: true, options: Object.entries(d.roles).map(([value, label]) => ({ value, label })) },
           { name: 'active', label: 'Holat', type: 'select', value: u.active ? '1' : '0', half: true, options: [{ value: '1', label: 'Faol' }, { value: '0', label: 'Faolsiz' }] },
         ]),
@@ -235,6 +239,7 @@ async function loadBossConn(el) {
         const body = { name: v.name, title: v.title, phone: v.phone };
         if (v.role) body.role = v.role;
         if (v.active !== undefined) body.active = v.active === '1';
+        if (v.botCredentials !== undefined) body.botCredentials = v.botCredentials === '1';
         await api.put(`/boss-connections/users/${u.id}`, body);
         toast('Saqlandi'); reload();
       },
