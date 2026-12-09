@@ -69,6 +69,10 @@ app.get('/r/:code', safe(redirectHandler));
 app.get('/t.js', safe(trackerScript));
 
 // ---------- Statik: admin panel va sayt ----------
+app.get('/', (req, res, next) => {
+  if (!['sir.airoconcept.uz', 'my.airoconcept.uz'].includes(req.hostname)) return next();
+  res.sendFile('index.html', { root: config.adminDir });
+});
 app.use('/admin', express.static(config.adminDir, { extensions: ['html'] }));
 app.use('/', express.static(config.frontendDir, { extensions: ['html'] }));
 

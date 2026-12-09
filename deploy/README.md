@@ -8,7 +8,7 @@ The Telegram bot runs inside the backend process (`backend/src/bot-runner.js`). 
 
 The live virtual host is `/etc/nginx/sites-available/sir.airoconcept.uz`; Certbot manages its HTTPS certificate and renewal. DNS for `sir.airoconcept.uz` points to the server before certificate issuance.
 
-Employees use `https://my.airoconcept.uz/`, which redirects to the admin login. Its Nginx virtual host is in `my.airoconcept.uz.nginx` and uses the existing `airoconcept.uz` certificate covering the `my` subdomain.
+The root URLs serve the admin login directly. Employees use `https://my.airoconcept.uz/` and the owner and superadmins sign in at `https://sir.airoconcept.uz/`. Its Nginx virtual host is in `my.airoconcept.uz.nginx` and uses the existing `airoconcept.uz` certificate covering the `my` subdomain.
 
 ## Meta (Instagram, Facebook, Ads) and Telegram Ads
 

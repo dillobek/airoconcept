@@ -52,8 +52,8 @@ function renderLogin(error = '') {
   root.innerHTML = `
   <div class="login">
     <form class="login-card" id="login-form">
-      <div class="login-brand"><img src="assets/logo.png" width="48" height="48" alt=""><span><b>AIRO</b><small>concept</small></span></div>
-      <h1>Tizimga kirish</h1>
+      <div class="login-brand"><img src="/admin/assets/logo.png" width="48" height="48" alt=""><span><b>AIRO</b><small>concept</small></span></div>
+      <h1>${({ 'sir.airoconcept.uz': 'Rahbar paneliga kirish', 'my.airoconcept.uz': 'Xodimlar paneliga kirish' })[location.hostname] || 'Tizimga kirish'}</h1>
       <p>CRM, ERP va Koordinator — AI agent boshqaruvida</p>
       ${error ? `<div class="login-error">${esc(error)}</div>` : ''}
       <label class="field" for="login">Login, email yoki telefon<input id="login" name="login" required autocomplete="username" placeholder="ism@airoconcept.uz"></label>
@@ -152,7 +152,7 @@ function renderShell() {
   <div class="app ${collapsed ? 'collapsed' : 'expanded'}" id="shell">
     <aside class="snav" aria-label="Asosiy menyu">
       <div class="snav-head">
-        <a href="#/" class="snav-brand" title="Airoconcept"><img src="assets/logo.png" alt=""><b>Airoconcept</b><small>Mebel · Boshqaruv</small></a>
+        <a href="#/" class="snav-brand" title="Airoconcept"><img src="/admin/assets/logo.png" alt=""><b>Airoconcept</b><small>Mebel · Boshqaruv</small></a>
         <button class="collapse-btn" id="collapse-btn" type="button" aria-label="Menyuni yig‘ish" title="Menyuni yig‘ish">${I.collapse}</button>
       </div>
       <nav class="snav-list" id="snav-list"></nav>
