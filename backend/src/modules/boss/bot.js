@@ -7,7 +7,7 @@ import * as S from './service.js';
 import { ROLES, PERMISSIONS, userPerms } from '../../core/auth.js';
 import { audit } from '../../core/events.js';
 import { bossGenerate, chat as aiChat, opusMode } from '../ai/ai.js';
-import { enqueueMontage, enqueueMotion, enqueueAiVideo, ffmpegReady } from '../ai/video.js';
+import { enqueueMontage, enqueueMotion, enqueueAiVideo, ffmpegReady, musicAction, awaitingOwnMusic, musicOwnFile } from '../ai/video.js';
 import { videoGenReady } from '../ai/video-gen.js';
 import { blockInfo, untilText } from './connections.js';
 import { mln } from '../../rules/domain.js';
@@ -164,9 +164,9 @@ export function createBossBot({ token, apiRoot }) {
   const MAX_PHOTOS = 12;
   const vidKb = (mode = 'clips') => new InlineKeyboard().text(mode === 'clips' ? '✅ Montaj qilish' : '✅ Video yasash', 'vid:go').text('✖️ Bekor', 'vid:cancel');
   const MODE_INFO = {
-    clips: `✂️ Kliplardan montaj (Claude Opus 5.5)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ 🎵 Fon musiqasi uchun audio fayl (mp3) — ixtiyoriy.\n3️⃣ Ko‘rsatmalarni yozing («Ishlab chiqarish tarixi kabi obzor») — bir necha xabar bo‘lsa ham hammasi saqlanadi.\n4️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude kadrlarni ko‘rib eng yaxshilarini tanlaydi, jarayon tartibida joylaydi, yozuv qo‘yadi; silliq o‘tishlar va musiqa bilan yig‘iladi.`,
-    motion: `✨ Motion video — rasmlardan (Claude Opus 5.5)\n\n1️⃣ Mebel/interyer rasmlarini yuboring — ${MAX_PHOTOS} tagacha.\n2️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy.\n3️⃣ Ko‘rsatma yozing («Oq oshxona, premium uslub, Instagram uchun»).\n4️⃣ «✅ Video yasash» ni bosing.\n\nClaude har bir rasmga kamera harakatini (zoom, panorama) tanlaydi, intro sarlavha, yozuvlar va chaqiriq kartochkasini qo‘yadi.`,
-    ai: `🤖 AI video generatsiya (Claude Opus 5.5 + Gemini Omni)\n\n1️⃣ Nima kerakligini yozing («Oq zamonaviy oshxona, ertalabki quyosh nuri, kamera sekin yaqinlashadi»).\n2️⃣ Xohlasangiz mahsulot rasmlarini yuboring — AI aynan shu mebelni jonlantiradi.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy.\n4️⃣ «✅ Video yasash» ni bosing.\n\nClaude ssenariy va promptlarni yozadi, Gemini Omni ${3} tagacha kadrni yaratadi (har kadr pullik, bir necha daqiqa oladi).`,
+    clips: `✂️ Kliplardan montaj (Claude Opus 5.5)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ 🎵 Fon musiqasi uchun audio fayl (mp3) — ixtiyoriy: yubormasangiz, video tayyorlangach mos musiqa namunalarini yuboraman — eshitib tanlaysiz.\n3️⃣ Ko‘rsatmalarni yozing («Ishlab chiqarish tarixi kabi obzor») — bir necha xabar bo‘lsa ham hammasi saqlanadi.\n4️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude kadrlarni ko‘rib eng yaxshilarini tanlaydi, jarayon tartibida joylaydi, yozuv qo‘yadi; silliq o‘tishlar va musiqa bilan yig‘iladi.`,
+    motion: `✨ Motion video — rasmlardan (Claude Opus 5.5)\n\n1️⃣ Mebel/interyer rasmlarini yuboring — ${MAX_PHOTOS} tagacha.\n2️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, video tayyorlangach mos musiqa namunalarini yuboraman — eshitib tanlaysiz.\n3️⃣ Ko‘rsatma yozing («Oq oshxona, premium uslub, Instagram uchun»).\n4️⃣ «✅ Video yasash» ni bosing.\n\nClaude har bir rasmga kamera harakatini (zoom, panorama) tanlaydi, intro sarlavha, yozuvlar va chaqiriq kartochkasini qo‘yadi.`,
+    ai: `🤖 AI video generatsiya (Claude Opus 5.5 + Gemini Omni)\n\n1️⃣ Nima kerakligini yozing («Oq zamonaviy oshxona, ertalabki quyosh nuri, kamera sekin yaqinlashadi»).\n2️⃣ Xohlasangiz mahsulot rasmlarini yuboring — AI aynan shu mebelni jonlantiradi.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, video tayyorlangach mos musiqa namunalarini yuboraman — eshitib tanlaysiz.\n4️⃣ «✅ Video yasash» ni bosing.\n\nClaude ssenariy va promptlarni yozadi, Gemini Omni ${3} tagacha kadrni yaratadi (har kadr pullik, bir necha daqiqa oladi).`,
   };
   bot.hears(B.video, async (ctx) => {
     dialogs.delete(ctx.chat.id);
@@ -187,6 +187,20 @@ export function createBossBot({ token, apiRoot }) {
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
     await ctx.reply(MODE_INFO[mode], { reply_markup: vidKb(mode) });
   }));
+  // Musiqa tanlovi: tayyor videoga namunalardan birini tanlash / boshqa variantlar / o'z musiqasi / musiqasiz
+  bot.callbackQuery(/^mus:([0-9a-f]{8}):(pick|more|own|none|change|done)(?::(\d+))?$/, safe(async (ctx) => {
+    const text = await musicAction(ctx.chat.id, ctx.match[1], ctx.match[2], ctx.match[3]);
+    await answer(ctx, text);
+  }));
+  bot.on(['message:audio', 'message:voice', 'message:document'], async (ctx, next) => {
+    const m = ctx.message;
+    const a = m.audio || m.voice || (m.document?.mime_type?.startsWith('audio/') ? m.document : null);
+    if (!a || getDialog(ctx.chat.id)?.step === 'video' || !awaitingOwnMusic(ctx.chat.id)) return next();
+    if (a.file_size && a.file_size > MAX_CLIP_MB * 1024 * 1024) return ctx.reply(`❗ Audio ${MAX_CLIP_MB} MB dan katta.`);
+    try {
+      await ctx.reply(`🎵 ${await musicOwnFile(ctx.chat.id, a.file_id, a.title || a.file_name || '')}`);
+    } catch (e) { await ctx.reply(`❗ ${e.message}`); }
+  });
   bot.on(['message:video', 'message:document', 'message:animation', 'message:audio', 'message:voice', 'message:photo'], async (ctx, next) => {
     const d = getDialog(ctx.chat.id);
     if (d?.step !== 'video') return next();

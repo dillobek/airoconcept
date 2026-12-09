@@ -320,6 +320,28 @@ function videoGenCard(v) {
   </section>`;
 }
 
+/** Fon musiqasi manbasi — bot video uchun namunalar shu yerdan oladi */
+function musicCard(m) {
+  if (!m) return '';
+  const ready = m.hasKey || m.library;
+  return `<section class="card" data-mus>
+    <div class="card-head"><div><h2 class="sm">Fon musiqasi (video uchun)</h2>
+      <p class="muted" style="margin:4px 0 0;font-size:13px">Video tayyorlangach bot mos musiqadan 3 ta namuna yuboradi — eshitib tanlaysiz, video shu musiqa bilan yig‘iladi. Manba: Jamendo (tijoratda ishlatish mumkin bo‘lgan CC BY treklar) va serverdagi kutubxona.</p></div>
+      <span class="conn-status ${ready ? 'on' : 'off'}">${ready ? 'Ulangan' : 'Ulanmagan'}</span></div>
+    <div class="grid-2">
+      <label class="field">Jamendo Client ID ${m.hasKey ? `<span class="muted" style="font-weight:400"><code>${esc(m.keyMasked)}</code></span>` : ''}
+        <input name="mus_key" type="password" placeholder="${m.hasKey ? 'Almashtirish uchun yangi ID' : 'masalan, 1a2b3c4d'}" autocomplete="off" spellcheck="false"></label>
+      <div class="field muted" style="font-weight:400;font-size:12px;justify-content:flex-end">Kutubxona: <b>${m.library}</b> ta trek · papka <code>${esc(m.libraryDir)}</code><br>Fayl nomi kayfiyatni bildirsin: <code>modern-upbeat-corporate.mp3</code></div>
+    </div>
+    <div class="conn-foot"><span class="muted">Client ID: devportal.jamendo.com → ro‘yxatdan o‘ting → «My Applications» (bepul)</span>
+      <span class="conn-btns">
+        <a class="btn sm" href="https://devportal.jamendo.com/" target="_blank" rel="noopener">${ic('external')} ID olish</a>
+        <button class="btn sm primary" type="button" data-mus-save>Saqlash</button>
+        ${m.hasKey ? `<button class="btn sm danger" type="button" data-mus-rm aria-label="Jamendo ID ni o‘chirish">${ic('x')}</button>` : ''}
+      </span></div>
+  </section>`;
+}
+
 /** Sozlamalar → AI ulanishlari (Claude, Codex, zaxira, yo'riqnoma, mustaqillik) */
 export async function renderAiSettings(el, ctx) {
   try { state = await api.get('/ai'); } catch (e) { el.innerHTML = `<section class="card"><p class="muted" style="margin:0">${esc(e.message)} — AI ulanishlari uchun «AI agent» ruxsati kerak.</p></section>`; return; }
@@ -347,6 +369,7 @@ function settingsView() {
     </section>
 
     ${videoGenCard(c.videoGen)}
+    ${musicCard(c.music)}
 
     <section class="card">
       <h2 class="sm">Biznes haqida yo‘riqnoma</h2>
@@ -463,6 +486,18 @@ function bindSettings(root, ctx) {
     if (!window.confirm('ChatGPT akkauntini uzasizmi? Agent zaxira provayderga o‘tadi.')) return;
     act(e.currentTarget, async () => { await api.post('/ai/codex-login/logout', {}); toast('ChatGPT akkaunti uzildi'); ctx.refresh(); });
   });
+  // Fon musiqasi (Jamendo)
+  root.querySelector('[data-mus-save]')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
+    const k = form.mus_key.value.trim();
+    if (!k) throw new Error('Jamendo Client ID ni kiriting');
+    await api.put('/ai/music-config', { jamendoId: k });
+    toast('Musiqa manbasi saqlandi'); ctx.refresh();
+  }));
+  root.querySelector('[data-mus-rm]')?.addEventListener('click', (e) => {
+    if (!window.confirm('Jamendo ID ni o‘chirasizmi?')) return;
+    act(e.currentTarget, async () => { await api.put('/ai/music-config', { removeKey: true }); toast('O‘chirildi'); ctx.refresh(); });
+  });
+  form.mus_key?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); root.querySelector('[data-mus-save]').click(); } });
   // AI video (Gemini Omni)
   root.querySelector('[data-vg-save]')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
     const body = { model: form.vg_model.value.trim(), resolution: form.vg_res.value };

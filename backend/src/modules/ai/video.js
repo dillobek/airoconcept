@@ -12,6 +12,8 @@ import { config } from '../../core/config.js';
 // Kliplar rahbar botiga yuboriladi — file_id faqat o'sha botda ishlaydi, natija ham o'sha botdan qaytadi
 import { bossState as telegramState, escHtml } from '../../core/telegram.js';
 import { opusCall } from './ai.js';
+import crypto from 'node:crypto';
+import { findCandidates, previewFile, trackFile, attribution, musicSources } from './music.js';
 
 const run = promisify(execFile);
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -159,7 +161,7 @@ async function assemble(parts, dir, music) {
   f.push(`[${vl}]fade=t=in:st=0:d=0.4,fade=t=out:st=${outFade}:d=0.6[vout]`);
   if (music) {
     const mEnd = Math.max(0, total - 1.8).toFixed(2);
-    f.push(`[${n}:a]aformat=sample_rates=44100:channel_layouts=stereo,atrim=0:${total.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=in:d=0.8,afade=t=out:st=${mEnd}:d=1.8[m]`);
+    f.push(`[${n}:a]aformat=sample_rates=44100:channel_layouts=stereo,silenceremove=start_periods=1:start_threshold=-45dB,atrim=0:${total.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=in:d=0.8,afade=t=out:st=${mEnd}:d=1.8[m]`);
     f.push(`[${al}]volume=0.12[o]`); // dastgohlar shovqini fon sifatida juda past
     f.push('[m][o]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]');
   } else {
@@ -177,20 +179,24 @@ async function assemble(parts, dir, music) {
 // Musiqa manbalari: (1) rahbar botga yuborgan audio fayl; (2) serverdagi kutubxona papkasi
 // (VIDEO_MUSIC_DIR yoki /var/lib/airoconcept/music) — fayl nomi kayfiyatni bildirsin,
 // masalan «modern-upbeat-corporate.mp3», «calm-piano-luxury.mp3». Faqat litsenziyasi bor musiqa qo'ying.
-const musicDir = () => process.env.VIDEO_MUSIC_DIR || (existsSync('/var/lib/airoconcept') ? '/var/lib/airoconcept/music' : join(tmpdir(), 'airo-music'));
-async function musicLibrary() {
-  try {
-    return (await readdir(musicDir())).filter((f) => /\.(mp3|m4a|aac|wav|ogg|opus)$/i.test(f)).slice(0, 60);
-  } catch { return []; }
-}
+// Musiqa endi avtomatik qo'yilmaydi: Claude kayfiyat va teglarni beradi (music_brief) → bot namunalar yuboradi →
+// rahbar eshitib tanlaydi → video shu musiqa bilan yig'iladi (music.js).
+const MUSIC_BRIEF = {
+  type: 'object', additionalProperties: false, required: ['mood', 'tags'],
+  properties: {
+    mood: { type: 'string', description: 'Fon musiqasi kayfiyati, o‘zbekcha 3–8 so‘z (masalan «zamonaviy, ritmli, ilhomlantiruvchi»)' },
+    tags: { type: 'array', items: { type: 'string' }, description: '3–5 ta INGLIZCHA janr/kayfiyat tegi: corporate, upbeat, inspiring, modern, cinematic, lofi, house, piano, ambient, electronic, motivational' },
+  },
+};
+const MUSIC_RULE = 'MUSIQA: music_brief da shu videoga eng mos fon musiqasi kayfiyati va inglizcha teglarni ber (trendga mos, zamonaviy, mebel brendiga munosib; ishlab chiqarish videosiga — ritmli, energik; interyer/mahsulotga — premium, yumshoq).';
 
 // ---------------------------------------------------------------- Claude Opus 5.5: montaj rejasi
 const planSchema = (tracks) => ({
   type: 'object',
   additionalProperties: false,
-  required: ['title', 'segments', 'post', ...(tracks.length ? ['music'] : [])],
+  required: ['title', 'segments', 'post', 'music_brief'],
   properties: {
-    ...(tracks.length ? { music: { type: 'string', enum: ['', ...tracks], description: 'Mavzuga eng mos fon musiqasi (fayl nomi)' } } : {}),
+    music_brief: MUSIC_BRIEF,
     title: { type: 'string', description: 'Video nomi (qisqa)' },
     segments: {
       type: 'array',
@@ -242,7 +248,7 @@ async function makePlan(clips, topic, tracks) {
       'YOZUVLAR (subtitr): har 2–3 bo‘lakda bitta, 1–4 so‘z, o‘zbek lotin, EMOJI va maxsus belgilarsiz.',
       'Jarayon nomini yoz: «Plitalarni bichish», «Kromkalash», «Aniq o‘lchov», «Yig‘ish», «Sifat nazorati».',
       'Chaqiriqni (CTA) boshida qo‘yma — faqat OXIRGI bo‘lakda: masalan «Bepul o‘lchov — Directga yozing».',
-      tracks.length ? 'MUSIQA: kutubxonadan mavzu kayfiyatiga mos trekni tanla (zamonaviy, ritmli, premium).' : '',
+      MUSIC_RULE,
     ].filter((s) => s !== '').join('\n'),
     content,
     schema: planSchema(tracks),
@@ -275,8 +281,7 @@ function cleanPlan(plan, clips, tracks = []) {
       segs.push({ clipIndex: i, start, end: start + len, caption: '' });
     }
   }
-  const music = tracks.includes(plan.music) ? plan.music : '';
-  return { title: String(plan.title || 'Montaj').slice(0, 100), post: String(plan.post || ''), segments: segs, total, music };
+  return { title: String(plan.title || 'Montaj').slice(0, 100), post: String(plan.post || ''), segments: segs, total, musicBrief: plan.music_brief || null };
 }
 
 // ---------------------------------------------------------------- Asosiy jarayon (navbat bilan, bittadan)
@@ -294,7 +299,7 @@ function enqueue(job) {
  * clips: [{ fileId }]
  */
 export function enqueueMontage({ chatId, clips, topic, music = null }) {
-  return enqueue(() => montage({ chatId, clips, topic, music }));
+  return enqueue(() => withJob(chatId, (dir) => montageJob({ chatId, clips, topic, music, dir })));
 }
 /** Rasmlardan motion grafika video (Ken Burns harakati, animatsiyali sarlavhalar, intro/outro) */
 export function enqueueMotion({ chatId, photos, topic, music = null }) {
@@ -305,46 +310,58 @@ export function enqueueAiVideo({ chatId, photos, topic, music = null }) {
   return enqueue(() => withJob(chatId, (dir) => aiVideoJob({ chatId, photos, topic, music, dir })));
 }
 
-/** Umumiy: vaqtinchalik papka, xatoni chatga yozish, tozalash */
+/** Umumiy: vaqtinchalik papka, xatoni chatga yozish, tozalash (fn 'keep' qaytarsa — musiqa tanlovigacha saqlanadi) */
 async function withJob(chatId, fn) {
   await mkdir(workRoot(), { recursive: true, mode: 0o700 });
   const dir = await mkdtemp(join(workRoot(), 'job-'));
+  let keep = false;
   try {
     if (!(await ffmpegReady())) throw new Error('Serverda ffmpeg o‘rnatilmagan (apt install ffmpeg fonts-dejavu-core)');
-    await fn(dir);
+    keep = (await fn(dir)) === 'keep';
   } catch (e) {
     console.error('[video]', e.message);
     await say(chatId, `❌ Video bo‘lmadi: ${escHtml(e.message)}`);
   } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (!keep) await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
-/** Rahbar yuborgan musiqa yoki kutubxona */
+/** Rahbar oldindan yuborgan musiqa (bo'lsa — namuna taklif qilinmaydi) */
 async function resolveMusic(music, dir) {
   if (music?.fileId) {
     const f = join(dir, 'music');
     await download(music.fileId, f);
     if ((await probe(f)).hasAudio) return { file: f, tracks: [] };
   }
-  return { file: null, tracks: await musicLibrary() };
+  return { file: null, tracks: [] };
 }
 
-/** Tayyor videoni yuborish (+ post matni) */
-async function sendResult(chatId, out, plan, musicFile) {
+/**
+ * Tayyor videoni yuborish. music — tanlangan trek (null = musiqasiz).
+ * sessionId bo'lsa — video ostida «Musiqani almashtirish» / «Tayyor» tugmalari.
+ */
+async function sendResult(chatId, out, plan, music, sessionId = null, withPost = true) {
   const size = (await stat(out)).size;
   if (size > 49 * 1024 * 1024) throw new Error('Tayyor video 50 MB dan katta — kamroq material yuboring');
   const form = new FormData();
   form.append('chat_id', String(chatId));
-  form.append('caption', `🎬 ${plan.title || 'Video'}`.slice(0, 1000));
+  const musicLine = music?.title ? `\n🎵 ${music.title}${music.artist ? ` — ${music.artist}` : ''}` : music === null ? '\n🔇 Musiqasiz' : '';
+  form.append('caption', `🎬 ${plan.title || 'Video'}${musicLine}`.slice(0, 1000));
   form.append('supports_streaming', 'true');
   form.append('width', String(W));
   form.append('height', String(H));
+  if (sessionId) {
+    form.append('reply_markup', JSON.stringify({ inline_keyboard: [[
+      { text: '🎵 Musiqani almashtirish', callback_data: `mus:${sessionId}:change` },
+      { text: '✅ Tayyor', callback_data: `mus:${sessionId}:done` },
+    ]] }));
+  }
   form.append('video', new Blob([await readFile(out)], { type: 'video/mp4' }), 'video.mp4');
   await tg('sendVideo', form);
-  if (plan.post) await say(chatId, `📝 <b>Post matni</b>\n\n${escHtml(plan.post).slice(0, 3900)}`);
+  const credit = attribution(music);
+  if (withPost && plan.post) await say(chatId, `📝 <b>Post matni</b>\n\n${escHtml(plan.post).slice(0, 3700)}${credit ? `\n\n${escHtml(credit)}` : ''}`);
+  else if (credit) await say(chatId, `ℹ️ Postga qo‘shing (litsenziya talabi): ${escHtml(credit)}`);
   if (!FONT) await say(chatId, 'ℹ️ Serverda shrift topilmadi — ekrandagi yozuvlar qo‘yilmadi (apt install fonts-dejavu-core).');
-  if (!musicFile) await say(chatId, 'ℹ️ Fon musiqasi qo‘yilmadi: keyingi safar musiqa faylini (mp3) ham yuboring.');
 }
 
 /** Telegram rasmlarini yuklab, JPEG ga keltirish (+ Claude uchun kichik nusxa) */
@@ -428,9 +445,9 @@ async function renderStill({ file, dur, move, caption, card }, dir, i) {
 const motionSchema = (n, tracks) => ({
   type: 'object',
   additionalProperties: false,
-  required: ['title', 'intro', 'slides', 'outro', 'post', ...(tracks.length ? ['music'] : [])],
+  required: ['title', 'intro', 'slides', 'outro', 'post', 'music_brief'],
   properties: {
-    ...(tracks.length ? { music: { type: 'string', enum: ['', ...tracks] } } : {}),
+    music_brief: MUSIC_BRIEF,
     title: { type: 'string', description: 'Video nomi' },
     intro: {
       type: 'object', additionalProperties: false, required: ['photo', 'title', 'sub'],
@@ -486,7 +503,7 @@ async function motionJob({ chatId, photos, topic, music, dir }) {
       'Slaydlar: har bir rasm 2–4.5 s; eng chiroylisi birinchi; mantiqiy hikoya (umumiy ko‘rinish → detallar → natija yoki jarayon tartibida).',
       'Kamera harakatini kadrga mosla: keng interyer — pan_left/pan_right; detal (tutqich, faktura) — zoom_in; baland shkaf — pan_up; ketma-ket slaydlarda harakatni almashtirib tur.',
       'Bir rasmni ikki marta ishlatish mumkin (boshqa harakat bilan). Yozuvlar: 1–4 so‘z, o‘zbek lotin, emoji va belgilarsiz, har slaydga shart emas.',
-      tracks.length ? 'Musiqa: kutubxonadan mos trekni tanla.' : '',
+      MUSIC_RULE,
     ].filter(Boolean).join('\n'),
     content,
     schema: motionSchema(pics.length, tracks),
@@ -508,12 +525,10 @@ async function motionJob({ chatId, photos, topic, music, dir }) {
   if (items.length === 1) pics.forEach((p, i) => items.push({ file: p.file, dur: 3, move: MOVES[i % MOVES.length], caption: '' }));
   items.push({ file: pic(plan.outro?.photo || pics.length), dur: 3, move: 'zoom_out', card: { title: plan.outro?.title || 'Bepul o‘lchov', sub: plan.outro?.sub || 'Directga yozing' } });
 
-  const musicFile = userMusic || (tracks.includes(plan.music) ? join(musicDir(), plan.music) : null);
-  await say(chatId, `✨ Motion video yig‘ilmoqda: ${items.length} ta sahna${musicFile ? ', fon musiqasi bilan' : ''}…`);
+  await say(chatId, `✨ Motion video sahnalari tayyorlanmoqda: ${items.length} ta…`);
   const parts = [];
   for (const [i, it] of items.entries()) parts.push(await renderStill(it, dir, i));
-  const { out } = await assemble(parts, dir, musicFile);
-  await sendResult(chatId, out, plan, musicFile);
+  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief }, userMusic);
 }
 
 // ---------------------------------------------------------------- AI video generatsiya
@@ -521,9 +536,9 @@ const AI_MAX_SHOTS = 3;
 const aiSchema = (n, tracks) => ({
   type: 'object',
   additionalProperties: false,
-  required: ['title', 'shots', 'post', ...(tracks.length ? ['music'] : [])],
+  required: ['title', 'shots', 'post', 'music_brief'],
   properties: {
-    ...(tracks.length ? { music: { type: 'string', enum: ['', ...tracks] } } : {}),
+    music_brief: MUSIC_BRIEF,
     title: { type: 'string' },
     shots: {
       type: 'array',
@@ -567,6 +582,7 @@ async function aiVideoJob({ chatId, photos, topic, music, dir }) {
       'Rasm berilgan bo‘lsa — promptda «keep the furniture exactly as in the reference image» kabi aniq yoz va mos rasm raqamlarini photos ga qo‘y.',
       'Ekranda matn, logotip, suv belgisi yaratma (promptga «no text, no logos» qo‘sh); odam yuzlarini yirik planda ko‘rsatma.',
       'Ovoz: promptda faqat yumshoq atmosfera tovushi so‘ra (musiqa keyin alohida qo‘yiladi).',
+      MUSIC_RULE,
     ].join('\n'),
     content,
     schema: aiSchema(pics.length, tracks),
@@ -591,67 +607,166 @@ async function aiVideoJob({ chatId, photos, topic, music, dir }) {
     clips.push({ file, ...p, caption: s.caption });
   }
 
-  const musicFile = userMusic || (tracks.includes(plan.music) ? join(musicDir(), plan.music) : null);
-  await say(chatId, `✂️ Kadrlar birlashtirilmoqda${musicFile ? ', fon musiqasi bilan' : ''}…`);
+  await say(chatId, '✂️ Kadrlar tayyorlanmoqda…');
   const parts = [];
   for (const [i, c] of clips.entries()) {
     parts.push(await renderSegment({ start: 0, end: Math.max(MIN_SEG, c.duration - 0.05), caption: c.caption }, c, dir, i));
   }
-  const { out } = await assemble(parts, dir, musicFile);
-  await sendResult(chatId, out, plan, musicFile);
+  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief }, userMusic);
 }
 
-/** music: { fileId } — rahbar yuborgan audio fayl (ixtiyoriy) */
-async function montage({ chatId, clips, topic, music }) {
-  await mkdir(workRoot(), { recursive: true, mode: 0o700 });
-  const dir = await mkdtemp(join(workRoot(), 'job-'));
-  try {
-    if (!(await ffmpegReady())) throw new Error('Serverda ffmpeg o‘rnatilmagan (apt install ffmpeg fonts-dejavu-core)');
-    await say(chatId, `📥 ${clips.length} ta klip yuklanmoqda…`);
-    const info = [];
-    for (const [i, c] of clips.entries()) {
-      const file = join(dir, `clip${i}`);
-      await download(c.fileId, file);
-      const p = await probe(file);
-      if (!p.hasVideo || p.duration < 0.5) throw new Error(`${i + 1}-klip video emas yoki juda qisqa`);
-      info.push({ file, ...p, frames: await frames(file, p.duration, dir, i) });
-    }
-
-    // Fon musiqasi: rahbar yuborgan fayl > serverdagi kutubxona
-    let musicFile = null;
-    if (music?.fileId) {
-      musicFile = join(dir, 'music');
-      await download(music.fileId, musicFile);
-      if (!(await probe(musicFile)).hasAudio) musicFile = null;
-    }
-    const tracks = musicFile ? [] : await musicLibrary();
-
-    await say(chatId, '🧠 Claude Opus 5.5 kadrlarni ko‘rib, montaj rejasini tuzmoqda…');
-    const plan = cleanPlan(await makePlan(info, topic, tracks), info, tracks);
-    if (!musicFile && plan.music) musicFile = join(musicDir(), plan.music);
-
-    await say(chatId, `✂️ Montaj qilinmoqda: ${plan.segments.length} ta bo‘lak, ~${Math.round(plan.segments.reduce((a, s) => a + s.end - s.start, 0))} soniya${musicFile ? ', fon musiqasi bilan' : ''}…`);
-    const parts = [];
-    for (const [i, s] of plan.segments.entries()) parts.push(await renderSegment(s, info[s.clipIndex], dir, i));
-    const { out } = await assemble(parts, dir, musicFile);
-
-    const size = (await stat(out)).size;
-    if (size > 49 * 1024 * 1024) throw new Error('Tayyor video 50 MB dan katta — kamroq yoki qisqaroq klip yuboring');
-    const form = new FormData();
-    form.append('chat_id', String(chatId));
-    form.append('caption', `🎬 ${plan.title}`.slice(0, 1000));
-    form.append('supports_streaming', 'true');
-    form.append('width', String(W));
-    form.append('height', String(H));
-    form.append('video', new Blob([await readFile(out)], { type: 'video/mp4' }), 'montaj.mp4');
-    await tg('sendVideo', form);
-    if (plan.post) await say(chatId, `📝 <b>Post matni</b>\n\n${escHtml(plan.post).slice(0, 3900)}`);
-    if (!FONT) await say(chatId, 'ℹ️ Serverda shrift topilmadi — ekrandagi yozuvlar qo‘yilmadi (apt install fonts-dejavu-core).');
-    if (!musicFile) await say(chatId, 'ℹ️ Fon musiqasi qo‘yilmadi: keyingi safar kliplar bilan birga musiqa faylini (mp3) ham yuboring.');
-  } catch (e) {
-    console.error('[video]', e.message);
-    await say(chatId, `❌ Montaj bo‘lmadi: ${escHtml(e.message)}`);
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+/** Kliplardan montaj. music: { fileId } — rahbar yuborgan audio fayl (ixtiyoriy) */
+async function montageJob({ chatId, clips, topic, music, dir }) {
+  await say(chatId, `📥 ${clips.length} ta klip yuklanmoqda…`);
+  const info = [];
+  for (const [i, c] of clips.entries()) {
+    const file = join(dir, `clip${i}`);
+    await download(c.fileId, file);
+    const p = await probe(file);
+    if (!p.hasVideo || p.duration < 0.5) throw new Error(`${i + 1}-klip video emas yoki juda qisqa`);
+    info.push({ file, ...p, frames: await frames(file, p.duration, dir, i) });
   }
+  const { file: userMusic } = await resolveMusic(music, dir);
+
+  await say(chatId, '🧠 Claude Opus 5.5 kadrlarni ko‘rib, montaj rejasini tuzmoqda…');
+  const plan = cleanPlan(await makePlan(info, topic, []), info);
+
+  await say(chatId, `✂️ Montaj qilinmoqda: ${plan.segments.length} ta bo‘lak, ~${Math.round(plan.segments.reduce((a, s) => a + s.end - s.start, 0))} soniya…`);
+  const parts = [];
+  for (const [i, s] of plan.segments.entries()) parts.push(await renderSegment(s, info[s.clipIndex], dir, i));
+  return finish(chatId, dir, parts, plan, userMusic);
+}
+
+// ---------------------------------------------------------------- Fon musiqasi: namunalar → tanlov → yakuniy video
+// Video bo'laklari tayyor bo'lgach, bot mos musiqadan 3 ta namuna (30 s) yuboradi. Rahbar eshitib tanlaydi
+// (yoki «Boshqa variantlar», «O‘zim yuboraman», «Musiqasiz») → video shu musiqa bilan yig'iladi.
+// Tayyor video ostida «Musiqani almashtirish» — boshqa trek bilan qayta yig'ish (bo'laklar qayta ishlanmaydi).
+const sessions = new Map(); // id → { chatId, dir, parts, plan, candidates, page, chosen, busy, awaitOwn, timer }
+const SESSION_TTL = 3 * 3600 * 1000;
+const PAGE = 3;
+const NUM = ['1️⃣', '2️⃣', '3️⃣'];
+const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+
+/** Bo'laklar tayyor: rahbar musiqa bergan bo'lsa — darhol yig'iladi, aks holda namunalar taklif qilinadi */
+async function finish(chatId, dir, parts, plan, userMusic) {
+  if (userMusic) {
+    const { out } = await assemble(parts, dir, userMusic);
+    await sendResult(chatId, out, plan, { src: 'own' }, null, true);
+    return;
+  }
+  await say(chatId, '🎧 Videoga mos fon musiqasi qidirilmoqda…');
+  const candidates = await findCandidates(plan.musicBrief || {}).catch((e) => { console.error('[music]', e.message); return []; });
+  const id = crypto.randomBytes(4).toString('hex');
+  const s = { id, chatId, dir, parts, plan, candidates, page: 0, chosen: undefined, busy: false, awaitOwn: false, postSent: false };
+  sessions.set(id, s);
+  s.timer = setTimeout(() => closeSession(id, true), SESSION_TTL);
+  await offerPage(s);
+  return 'keep'; // papka saqlanadi — tanlovdan keyin yig'iladi
+}
+
+async function offerPage(s) {
+  const from = s.page * PAGE;
+  const list = s.candidates.slice(from, from + PAGE);
+  const mood = s.plan.musicBrief?.mood ? `\nKayfiyat: <i>${escHtml(s.plan.musicBrief.mood)}</i>` : '';
+  if (!list.length) {
+    const src = await musicSources();
+    await say(s.chatId, `🎵 <b>Fon musiqasi</b>${mood}\n\nMos namuna topilmadi${!src.library && !src.jamendo ? ' — musiqa manbasi ulanmagan (Adminka → Sozlamalar → AI ulanishlari → «Fon musiqasi»)' : ''}.\nO‘zingiz mp3 yuboring yoki musiqasiz davom eting.`);
+  } else {
+    await say(s.chatId, `🎵 <b>Fon musiqasini tanlang</b>${mood}\n\nQuyidagi ${list.length} ta namunani eshitib ko‘ring (har biri 30 soniya):`);
+    for (const [k, c] of list.entries()) {
+      const n = from + k;
+      try {
+        const f = await previewFile(c, s.dir, n);
+        const form = new FormData();
+        form.append('chat_id', String(s.chatId));
+        form.append('title', `${n + 1}. ${c.title}`.slice(0, 64));
+        form.append('performer', String(c.artist || '').slice(0, 64));
+        form.append('caption', `${NUM[k]} ${c.title}${c.artist ? ` — ${c.artist}` : ''}${c.duration ? ` · ${fmtDur(c.duration)}` : ''}${c.tags?.length ? `\n🏷 ${c.tags.join(', ')}` : ''}`.slice(0, 1000));
+        form.append('reply_markup', JSON.stringify({ inline_keyboard: [[{ text: `✅ ${n + 1}-musiqani tanlash`, callback_data: `mus:${s.id}:pick:${n}` }]] }));
+        form.append('audio', new Blob([await readFile(f)], { type: 'audio/mpeg' }), `namuna_${n + 1}.mp3`);
+        await tg('sendAudio', form);
+      } catch (e) { console.error('[music preview]', e.message); }
+    }
+  }
+  const rows = [];
+  if (list.length) rows.push(list.map((_, k) => ({ text: `${NUM[k]} tanlash`, callback_data: `mus:${s.id}:pick:${from + k}` })));
+  if (s.candidates.length > PAGE) rows.push([{ text: '🔁 Boshqa variantlar', callback_data: `mus:${s.id}:more` }]);
+  rows.push([{ text: '🎵 O‘zim yuboraman', callback_data: `mus:${s.id}:own` }, { text: '🔇 Musiqasiz', callback_data: `mus:${s.id}:none` }]);
+  await tg('sendMessage', { chat_id: s.chatId, text: 'Qaysi musiqa videoga mos? Tanlang — video shu musiqa bilan yig‘iladi.', reply_markup: { inline_keyboard: rows } }).catch(() => {});
+}
+
+/** Tanlangan musiqa bilan yig'ish (navbat orqali) */
+function renderWith(s, c) {
+  s.busy = true;
+  const { position } = enqueue(async () => {
+    try {
+      await say(s.chatId, c ? `🎬 Video «${escHtml(c.title)}» musiqasi bilan yig‘ilmoqda…` : '🎬 Video musiqasiz yig‘ilmoqda…');
+      const file = c ? await trackFile(c, s.dir) : null;
+      const { out } = await assemble(s.parts, s.dir, file);
+      await sendResult(s.chatId, out, s.plan, c, s.id, !s.postSent);
+      s.postSent = true;
+      s.chosen = c;
+    } catch (e) {
+      console.error('[video]', e.message);
+      await say(s.chatId, `❌ Video bo‘lmadi: ${escHtml(e.message)}`);
+    } finally { s.busy = false; }
+  });
+  return position > 1 ? `Navbatda ${position}-o‘rin` : 'Qabul qilindi — video yig‘ilmoqda';
+}
+
+async function closeSession(id, expired = false) {
+  const s = sessions.get(id);
+  if (!s) return;
+  clearTimeout(s.timer);
+  sessions.delete(id);
+  await rm(s.dir, { recursive: true, force: true }).catch(() => {});
+  if (expired && s.chosen === undefined) await say(s.chatId, '⌛ Musiqa tanlanmadi — tayyorlangan fayllar o‘chirildi. Kerak bo‘lsa videoni qayta yasang.');
+}
+
+/**
+ * Bot tugmalari: action — pick | more | own | none | change | done
+ * @returns matn (callback javobi uchun)
+ */
+export async function musicAction(chatId, id, action, arg) {
+  const s = sessions.get(id);
+  if (!s || s.chatId !== chatId) return 'Bu tanlov muddati o‘tgan — videoni qayta yasang';
+  if (s.busy && action !== 'done') return 'Video yig‘ilmoqda, biroz kuting…';
+  switch (action) {
+    case 'more':
+      s.page = (s.page + 1) % Math.max(1, Math.ceil(s.candidates.length / PAGE));
+      await offerPage(s);
+      return 'Yangi variantlar';
+    case 'change':
+      await offerPage(s);
+      return 'Musiqani tanlang';
+    case 'own':
+      for (const o of sessions.values()) if (o.chatId === chatId) o.awaitOwn = false;
+      s.awaitOwn = true;
+      await say(chatId, '🎵 Musiqa faylini (mp3) shu chatga yuboring — video o‘sha musiqa bilan yig‘iladi.');
+      return 'Faylni yuboring';
+    case 'none':
+      return renderWith(s, null);
+    case 'pick': {
+      const c = s.candidates[Number(arg)];
+      if (!c) return 'Trek topilmadi';
+      return renderWith(s, c);
+    }
+    case 'done':
+      await closeSession(id);
+      return 'Tayyor ✅';
+    default:
+      return '';
+  }
+}
+
+/** Rahbar «O‘zim yuboraman» dan keyin audio yubordimi */
+export const awaitingOwnMusic = (chatId) => [...sessions.values()].some((s) => s.chatId === chatId && s.awaitOwn);
+export async function musicOwnFile(chatId, fileId, title = '') {
+  const s = [...sessions.values()].find((x) => x.chatId === chatId && x.awaitOwn);
+  if (!s) return 'Musiqa kutilmayapti';
+  s.awaitOwn = false;
+  const file = join(s.dir, `own_${Date.now()}`);
+  await download(fileId, file);
+  if (!(await probe(file)).hasAudio) throw new Error('Bu faylda ovoz topilmadi — mp3 yuboring');
+  return renderWith(s, { src: 'own', id: `own${Date.now()}`, title: title || 'Sizning musiqangiz', file });
 }
