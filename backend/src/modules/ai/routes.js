@@ -8,6 +8,7 @@ import { startLogin, finishLogin, cancelLogin, loginPending } from './claude-log
 import { codexLoginStart, codexLoginStatus, codexLoginCancel, codexLogout, codexLoggedIn, onCodexLoggedIn } from './codex-sub.js';
 import { getSettingValue } from './ai-config.js';
 import { chat, testConnection, sendDailyReport, dailyReport, lastReport } from './ai.js';
+import { videoGenConfig, saveVideoGenConfig, VIDEO_GEN_DEFAULT_MODEL } from './video-gen.js';
 
 const r = Router();
 r.use(requirePerm('ai'));
@@ -41,6 +42,7 @@ async function configView() {
     usage: await usageStats(),
     claudeSub: { since: await getSettingValue('ai_claude_sub_since'), pending: loginPending() },
     codexSub: { since: await getSettingValue('ai_codex_sub_since'), login: codexLoginStatus() },
+    videoGen: await (async () => { const v = await videoGenConfig(); return { hasKey: !!v.key, keyMasked: mask(v.key), model: v.model, resolution: v.resolution, defaultModel: VIDEO_GEN_DEFAULT_MODEL }; })(),
     actions: ACTIONS,
   };
 }
@@ -104,6 +106,15 @@ r.put('/config', requirePerm('settings'), async (req, res) => {
   }
   const changedKeys = Object.entries(update.connections || {}).filter(([, c]) => c?.apiKey || c?.removeKey).map(([id]) => `${id}.key`);
   emit('ai.config', { actor: req.user, entity: 'settings', details: Object.keys(update).filter((k) => k !== 'connections').concat(changedKeys).join(','), scope: 'none' });
+  res.json(await configView());
+});
+
+// AI video generatsiya (Gemini Omni) kaliti: { apiKey?, removeKey?, model?, resolution? }
+r.put('/video-config', requirePerm('settings'), async (req, res) => {
+  const b = req.body || {};
+  if (b.apiKey && !/^[\w\-.]{20,200}$/.test(String(b.apiKey).trim())) return res.status(400).json({ error: 'Kalit noto‘g‘ri ko‘rinishda' });
+  await saveVideoGenConfig({ apiKey: b.apiKey, removeKey: !!b.removeKey, model: b.model, resolution: b.resolution });
+  emit('ai.config', { actor: req.user, entity: 'settings', details: `video_gen${b.apiKey ? '.key' : ''}${b.removeKey ? '.remove' : ''}`, scope: 'none' });
   res.json(await configView());
 });
 

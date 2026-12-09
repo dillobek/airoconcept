@@ -446,7 +446,7 @@ export async function clearDemo() {
     for (const [t, c] of [['leads', 'manager_id'], ['leads', 'measurer_id'], ['leads', 'designer_id'], ['orders', 'stage_owner_id'], ['orders', 'qc_by'],
       ['order_stage_log', 'owner_id'], ['order_stage_log', 'done_by'], ['tasks', 'assignee_id'], ['tasks', 'created_by'], ['transactions', 'created_by'],
       ['purchase_requests', 'created_by'], ['purchase_requests', 'decided_by'], ['suggestions', 'resolved_by'], ['access_requests', 'user_id'],
-      ['access_requests', 'decided_by'], ['messages', 'user_id'], ['lead_activities', 'user_id'], ['users', 'created_by']]) {
+      ['access_requests', 'decided_by'], ['tg_blocks', 'created_by'], ['messages', 'user_id'], ['lead_activities', 'user_id'], ['users', 'created_by']]) {
       await run(`UPDATE ${t} SET ${c} = NULL WHERE ${c} IN (${du})`);
     }
     await run(`DELETE FROM ai_messages WHERE user_id IN (${du})`);

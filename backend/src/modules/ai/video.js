@@ -282,16 +282,323 @@ function cleanPlan(plan, clips, tracks = []) {
 // ---------------------------------------------------------------- Asosiy jarayon (navbat bilan, bittadan)
 let queue = Promise.resolve();
 let waiting = 0;
+function enqueue(job) {
+  waiting++;
+  const position = waiting;
+  queue = queue.then(job).catch(() => {}).finally(() => { waiting--; });
+  return { position };
+}
 
 /**
  * Montajni navbatga qo'yadi va darhol qaytadi. Natija (yoki xato) to'g'ridan-to'g'ri Telegram chatiga yuboriladi.
  * clips: [{ fileId }]
  */
 export function enqueueMontage({ chatId, clips, topic, music = null }) {
-  waiting++;
-  const position = waiting;
-  queue = queue.then(() => montage({ chatId, clips, topic, music })).catch(() => {}).finally(() => { waiting--; });
-  return { position };
+  return enqueue(() => montage({ chatId, clips, topic, music }));
+}
+/** Rasmlardan motion grafika video (Ken Burns harakati, animatsiyali sarlavhalar, intro/outro) */
+export function enqueueMotion({ chatId, photos, topic, music = null }) {
+  return enqueue(() => withJob(chatId, (dir) => motionJob({ chatId, photos, topic, music, dir })));
+}
+/** AI video generatsiya (Gemini Omni) — matn va/yoki rasmlardan */
+export function enqueueAiVideo({ chatId, photos, topic, music = null }) {
+  return enqueue(() => withJob(chatId, (dir) => aiVideoJob({ chatId, photos, topic, music, dir })));
+}
+
+/** Umumiy: vaqtinchalik papka, xatoni chatga yozish, tozalash */
+async function withJob(chatId, fn) {
+  await mkdir(workRoot(), { recursive: true, mode: 0o700 });
+  const dir = await mkdtemp(join(workRoot(), 'job-'));
+  try {
+    if (!(await ffmpegReady())) throw new Error('Serverda ffmpeg o‘rnatilmagan (apt install ffmpeg fonts-dejavu-core)');
+    await fn(dir);
+  } catch (e) {
+    console.error('[video]', e.message);
+    await say(chatId, `❌ Video bo‘lmadi: ${escHtml(e.message)}`);
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** Rahbar yuborgan musiqa yoki kutubxona */
+async function resolveMusic(music, dir) {
+  if (music?.fileId) {
+    const f = join(dir, 'music');
+    await download(music.fileId, f);
+    if ((await probe(f)).hasAudio) return { file: f, tracks: [] };
+  }
+  return { file: null, tracks: await musicLibrary() };
+}
+
+/** Tayyor videoni yuborish (+ post matni) */
+async function sendResult(chatId, out, plan, musicFile) {
+  const size = (await stat(out)).size;
+  if (size > 49 * 1024 * 1024) throw new Error('Tayyor video 50 MB dan katta — kamroq material yuboring');
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  form.append('caption', `🎬 ${plan.title || 'Video'}`.slice(0, 1000));
+  form.append('supports_streaming', 'true');
+  form.append('width', String(W));
+  form.append('height', String(H));
+  form.append('video', new Blob([await readFile(out)], { type: 'video/mp4' }), 'video.mp4');
+  await tg('sendVideo', form);
+  if (plan.post) await say(chatId, `📝 <b>Post matni</b>\n\n${escHtml(plan.post).slice(0, 3900)}`);
+  if (!FONT) await say(chatId, 'ℹ️ Serverda shrift topilmadi — ekrandagi yozuvlar qo‘yilmadi (apt install fonts-dejavu-core).');
+  if (!musicFile) await say(chatId, 'ℹ️ Fon musiqasi qo‘yilmadi: keyingi safar musiqa faylini (mp3) ham yuboring.');
+}
+
+/** Telegram rasmlarini yuklab, JPEG ga keltirish (+ Claude uchun kichik nusxa) */
+async function loadPhotos(photos, dir) {
+  const out = [];
+  for (const [i, p] of photos.entries()) {
+    const raw = join(dir, `photo${i}`);
+    await download(p.fileId, raw);
+    const jpg = join(dir, `photo${i}.jpg`);
+    const small = join(dir, `photo${i}_s.jpg`);
+    await run(FFMPEG, ['-y', '-v', 'error', '-i', raw, '-frames:v', '1', '-vf', "scale='min(2160,iw)':-2", '-q:v', '2', jpg], { timeout: 60_000 });
+    await run(FFMPEG, ['-y', '-v', 'error', '-i', jpg, '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '5', small], { timeout: 60_000 });
+    if (!existsSync(jpg)) throw new Error(`${i + 1}-rasmni o‘qib bo‘lmadi`);
+    out.push({ file: jpg, preview: (await readFile(small)).toString('base64') });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- Motion grafika
+const MOVES = ['zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'pan_up', 'pan_down'];
+
+/** Ken Burns harakati: zoompan ifodalari (on — kadr raqami, N — jami kadrlar) */
+function moveExpr(move, N) {
+  const p = `(on/${N})`;
+  const cx = "iw/2-(iw/zoom/2)", cy = "ih/2-(ih/zoom/2)";
+  switch (move) {
+    case 'zoom_out': return { z: `1.18-0.18*${p}`, x: cx, y: cy };
+    case 'pan_left': return { z: '1.15', x: `(iw-iw/zoom)*(1-${p})`, y: cy };
+    case 'pan_right': return { z: '1.15', x: `(iw-iw/zoom)*${p}`, y: cy };
+    case 'pan_up': return { z: '1.15', x: cx, y: `(ih-ih/zoom)*(1-${p})` };
+    case 'pan_down': return { z: '1.15', x: cx, y: `(ih-ih/zoom)*${p}` };
+    default: return { z: `1+0.18*${p}`, x: cx, y: cy };
+  }
+}
+
+/** drawtext (silliq paydo bo'ladigan, kontur + soya) */
+async function textLayer(dir, name, text, { size, y, dur, delay = 0.15 }) {
+  const t = cleanCaption(text);
+  if (!t || !FONT) return '';
+  const f = join(dir, `${name}.txt`);
+  await writeFile(f, wrap(t.toUpperCase(), size > 80 ? 14 : 18));
+  const end = Math.max(delay + 0.4, dur - XFADE).toFixed(2);
+  return `,drawtext=fontfile='${FONT}':textfile='${f}':fontcolor=white:fontsize=${size}:line_spacing=${Math.round(size / 5)}`
+    + `:borderw=${Math.max(3, Math.round(size / 13))}:bordercolor=black@0.55:shadowx=0:shadowy=5:shadowcolor=black@0.45`
+    + `:x=(w-text_w)/2:y=${y}`
+    + `:alpha='max(0,min(1,min((t-${delay})/0.35,(${end}-t)/0.25)))'`;
+}
+
+/**
+ * Bitta rasmdan harakatli bo'lak: orqa fon — xiralashtirilgan rasm, oldinda — rasm to'liq ko'rinadi
+ * (gorizontal rasmlar ham kesilmaydi), ustidan Ken Burns harakati va yozuv.
+ * card: { title, sub } — intro/outro uchun katta sarlavha, fon qoraytiriladi.
+ */
+async function renderStill({ file, dur, move, caption, card }, dir, i) {
+  const out = join(dir, `still${i}.mp4`);
+  const N = Math.round(dur * 30);
+  const m = moveExpr(move, N);
+  const BW = W * 2, BH = H * 2; // katta o'lchamda harakat silliq bo'ladi
+  let fc = '[0:v]format=yuv420p,split=2[s1][s2];'
+    + `[s1]scale=${BW}:${BH}:force_original_aspect_ratio=increase,crop=${BW}:${BH},boxblur=40:4,eq=brightness=-0.10[bg];`
+    + `[s2]scale=${BW}:${BH}:force_original_aspect_ratio=decrease[fg];`
+    + `[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p,`
+    + `zoompan=z='${m.z}':x='${m.x}':y='${m.y}':d=${N}:s=${W}x${H}:fps=30,`
+    + 'eq=contrast=1.05:saturation=1.10';
+  if (card) {
+    fc += ',drawbox=x=0:y=0:w=iw:h=ih:color=black@0.45:t=fill';
+    fc += await textLayer(dir, `card${i}a`, card.title, { size: 96, y: 'h*0.42-text_h/2', dur, delay: 0.2 });
+    fc += await textLayer(dir, `card${i}b`, card.sub, { size: 50, y: 'h*0.55', dur, delay: 0.55 });
+  } else {
+    fc += await textLayer(dir, `cap${i}`, caption, { size: 66, y: 'h*0.73-text_h/2', dur });
+  }
+  fc += '[v]';
+  await run(FFMPEG, ['-y', '-v', 'error', '-i', file,
+    '-f', 'lavfi', '-t', dur.toFixed(2), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+    '-filter_complex', fc, '-map', '[v]', '-map', '1:a:0',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', '30',
+    '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-t', dur.toFixed(2), out], { timeout: 5 * 60_000 });
+  return out;
+}
+
+const motionSchema = (n, tracks) => ({
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'intro', 'slides', 'outro', 'post', ...(tracks.length ? ['music'] : [])],
+  properties: {
+    ...(tracks.length ? { music: { type: 'string', enum: ['', ...tracks] } } : {}),
+    title: { type: 'string', description: 'Video nomi' },
+    intro: {
+      type: 'object', additionalProperties: false, required: ['photo', 'title', 'sub'],
+      properties: {
+        photo: { type: 'integer', description: `Intro foni uchun rasm (1–${n})` },
+        title: { type: 'string', description: 'Katta sarlavha, 2–4 so‘z' },
+        sub: { type: 'string', description: 'Kichik izoh, 2–5 so‘z yoki bo‘sh' },
+      },
+    },
+    slides: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false, required: ['photo', 'duration', 'move', 'caption'],
+        properties: {
+          photo: { type: 'integer', description: `Rasm raqami (1–${n})` },
+          duration: { type: 'number', description: '2–4.5 soniya' },
+          move: { type: 'string', enum: MOVES, description: 'Kamera harakati' },
+          caption: { type: 'string', description: '1–4 so‘z yoki bo‘sh; emoji yo‘q' },
+        },
+      },
+    },
+    outro: {
+      type: 'object', additionalProperties: false, required: ['photo', 'title', 'sub'],
+      properties: {
+        photo: { type: 'integer' },
+        title: { type: 'string', description: 'Chaqiriq, masalan «Bepul o‘lchov»' },
+        sub: { type: 'string', description: 'Masalan «Directga yozing» yoki telefon' },
+      },
+    },
+    post: { type: 'string', description: 'Instagram/Telegram post matni va 5–8 xeshteg' },
+  },
+});
+
+async function motionJob({ chatId, photos, topic, music, dir }) {
+  await say(chatId, `📥 ${photos.length} ta rasm yuklanmoqda…`);
+  const pics = await loadPhotos(photos, dir);
+  const { file: userMusic, tracks } = await resolveMusic(music, dir);
+
+  await say(chatId, '🧠 Claude Opus 5.5 rasmlarni ko‘rib, motion video rejasini tuzmoqda…');
+  const content = [{
+    type: 'text',
+    text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun Instagram Reels'}\n\n${pics.length} ta rasm berilgan.`
+      + (tracks.length ? `\n\nFon musiqasi kutubxonasi:\n${tracks.join('\n')}` : ''),
+  }];
+  pics.forEach((p, i) => {
+    content.push({ type: 'text', text: `Rasm ${i + 1}:` });
+    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.preview } });
+  });
+  const plan = await opusCall({
+    system: [
+      'Sen Airo Concept (buyurtma mebel) brendi uchun motion-dizayner va video montajchisan.',
+      'Rasmlardan vertikal 9:16 Reels uchun 15–35 soniyalik motion video rejasini tuz: intro kartochka → slaydlar → outro (chaqiriq).',
+      'Slaydlar: har bir rasm 2–4.5 s; eng chiroylisi birinchi; mantiqiy hikoya (umumiy ko‘rinish → detallar → natija yoki jarayon tartibida).',
+      'Kamera harakatini kadrga mosla: keng interyer — pan_left/pan_right; detal (tutqich, faktura) — zoom_in; baland shkaf — pan_up; ketma-ket slaydlarda harakatni almashtirib tur.',
+      'Bir rasmni ikki marta ishlatish mumkin (boshqa harakat bilan). Yozuvlar: 1–4 so‘z, o‘zbek lotin, emoji va belgilarsiz, har slaydga shart emas.',
+      tracks.length ? 'Musiqa: kutubxonadan mos trekni tanla.' : '',
+    ].filter(Boolean).join('\n'),
+    content,
+    schema: motionSchema(pics.length, tracks),
+    effort: 'high',
+    maxTokens: 8000,
+    purpose: 'bot:motion',
+  });
+
+  const pic = (k) => pics[Math.min(pics.length, Math.max(1, Number(k) || 1)) - 1].file;
+  const items = [];
+  items.push({ file: pic(plan.intro?.photo), dur: 2.6, move: 'zoom_in', card: { title: plan.intro?.title || plan.title || 'Airo Concept', sub: plan.intro?.sub || '' } });
+  let total = 2.6;
+  for (const s of plan.slides || []) {
+    const dur = Math.max(2, Math.min(4.5, Number(s.duration) || 3));
+    if (total + dur > 55) break;
+    items.push({ file: pic(s.photo), dur, move: MOVES.includes(s.move) ? s.move : 'zoom_in', caption: s.caption });
+    total += dur;
+  }
+  if (items.length === 1) pics.forEach((p, i) => items.push({ file: p.file, dur: 3, move: MOVES[i % MOVES.length], caption: '' }));
+  items.push({ file: pic(plan.outro?.photo || pics.length), dur: 3, move: 'zoom_out', card: { title: plan.outro?.title || 'Bepul o‘lchov', sub: plan.outro?.sub || 'Directga yozing' } });
+
+  const musicFile = userMusic || (tracks.includes(plan.music) ? join(musicDir(), plan.music) : null);
+  await say(chatId, `✨ Motion video yig‘ilmoqda: ${items.length} ta sahna${musicFile ? ', fon musiqasi bilan' : ''}…`);
+  const parts = [];
+  for (const [i, it] of items.entries()) parts.push(await renderStill(it, dir, i));
+  const { out } = await assemble(parts, dir, musicFile);
+  await sendResult(chatId, out, plan, musicFile);
+}
+
+// ---------------------------------------------------------------- AI video generatsiya
+const AI_MAX_SHOTS = 3;
+const aiSchema = (n, tracks) => ({
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'shots', 'post', ...(tracks.length ? ['music'] : [])],
+  properties: {
+    ...(tracks.length ? { music: { type: 'string', enum: ['', ...tracks] } } : {}),
+    title: { type: 'string' },
+    shots: {
+      type: 'array',
+      description: `1–${AI_MAX_SHOTS} ta kadr (har biri alohida generatsiya qilinadi — har biri pullik)`,
+      items: {
+        type: 'object', additionalProperties: false, required: ['prompt', 'photos', 'seconds', 'caption'],
+        properties: {
+          prompt: { type: 'string', description: 'Video generator uchun INGLIZCHA batafsil kinematografik prompt' },
+          photos: { type: 'array', items: { type: 'integer' }, description: n ? `Mos rasm raqamlari (1–${n}), 0–3 ta` : 'Bo‘sh massiv' },
+          seconds: { type: 'integer', description: '4–10 soniya' },
+          caption: { type: 'string', description: 'Ekrandagi yozuv: 1–4 so‘z, o‘zbek lotin, yoki bo‘sh' },
+        },
+      },
+    },
+    post: { type: 'string', description: 'Instagram/Telegram post matni va 5–8 xeshteg' },
+  },
+});
+
+async function aiVideoJob({ chatId, photos, topic, music, dir }) {
+  const { generateClip } = await import('./video-gen.js');
+  const pics = photos.length ? await loadPhotos(photos, dir) : [];
+  const { file: userMusic, tracks } = await resolveMusic(music, dir);
+
+  await say(chatId, '🧠 Claude Opus 5.5 AI video ssenariysi va promptlarini yozmoqda…');
+  const content = [{
+    type: 'text',
+    text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun premium Reels'}\n\n`
+      + (pics.length ? `${pics.length} ta rasm berilgan (mahsulot yoki interyer) — videoda aynan shu mebel ko‘rinsin.` : 'Rasm berilmagan — faqat matndan video.')
+      + (tracks.length ? `\n\nFon musiqasi kutubxonasi:\n${tracks.join('\n')}` : ''),
+  }];
+  pics.forEach((p, i) => {
+    content.push({ type: 'text', text: `Rasm ${i + 1}:` });
+    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.preview } });
+  });
+  const plan = await opusCall({
+    system: [
+      'Sen Airo Concept (buyurtma mebel) uchun AI video rejissyorisan. Video generator modeli (Gemini Omni) uchun kadrlar rejasini tuz.',
+      `Ko‘pi bilan ${AI_MAX_SHOTS} ta kadr, har biri 4–10 s, jami 8–25 s, vertikal 9:16.`,
+      'Prompt INGLIZ tilida, aniq va kinematografik bo‘lsin: sahna, mebel (material, rang, faktura), yorug‘lik (soft natural daylight, warm interior light),',
+      'kamera harakati (slow dolly-in, smooth orbit, gentle push-in, crane up), kayfiyat (premium, modern, minimal), «photorealistic, 4k commercial» uslubi.',
+      'Rasm berilgan bo‘lsa — promptda «keep the furniture exactly as in the reference image» kabi aniq yoz va mos rasm raqamlarini photos ga qo‘y.',
+      'Ekranda matn, logotip, suv belgisi yaratma (promptga «no text, no logos» qo‘sh); odam yuzlarini yirik planda ko‘rsatma.',
+      'Ovoz: promptda faqat yumshoq atmosfera tovushi so‘ra (musiqa keyin alohida qo‘yiladi).',
+    ].join('\n'),
+    content,
+    schema: aiSchema(pics.length, tracks),
+    effort: 'high',
+    maxTokens: 6000,
+    purpose: 'bot:aivideo',
+  });
+
+  const shots = (plan.shots || []).slice(0, AI_MAX_SHOTS).filter((s) => s.prompt);
+  if (!shots.length) throw new Error('Claude kadrlar rejasini bermadi — ko‘rsatmani aniqroq yozib qayta urinib ko‘ring');
+  const clips = [];
+  for (const [i, s] of shots.entries()) {
+    await say(chatId, `🎞 AI video: ${i + 1}/${shots.length}-kadr yaratilmoqda (${Math.round(s.seconds) || 8} s, bir necha daqiqa)…`);
+    const refs = (s.photos || []).map((k) => pics[Number(k) - 1]).filter(Boolean).slice(0, 3);
+    const images = [];
+    for (const r of refs) images.push({ data: (await readFile(r.file)).toString('base64'), mime: 'image/jpeg' });
+    const buf = await generateClip({ prompt: s.prompt, images, seconds: Math.max(4, Math.min(10, s.seconds || 8)) });
+    const file = join(dir, `gen${i}.mp4`);
+    await writeFile(file, buf);
+    const p = await probe(file);
+    if (!p.hasVideo || p.duration < 1) throw new Error(`${i + 1}-kadr bo‘sh qaytdi`);
+    clips.push({ file, ...p, caption: s.caption });
+  }
+
+  const musicFile = userMusic || (tracks.includes(plan.music) ? join(musicDir(), plan.music) : null);
+  await say(chatId, `✂️ Kadrlar birlashtirilmoqda${musicFile ? ', fon musiqasi bilan' : ''}…`);
+  const parts = [];
+  for (const [i, c] of clips.entries()) {
+    parts.push(await renderSegment({ start: 0, end: Math.max(MIN_SEG, c.duration - 0.05), caption: c.caption }, c, dir, i));
+  }
+  const { out } = await assemble(parts, dir, musicFile);
+  await sendResult(chatId, out, plan, musicFile);
 }
 
 /** music: { fileId } — rahbar yuborgan audio fayl (ixtiyoriy) */

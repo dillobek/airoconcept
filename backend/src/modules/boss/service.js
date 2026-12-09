@@ -23,12 +23,15 @@ export async function bossByTg(tgId) {
 // Kishi rahbar botida /start bosadi → so'rov rahbarga (rahbar botida va adminkada) boradi →
 // rahbar uni mavjud xodimga bog'laydi yoki yangi super admin qiladi. Keyin kirish faqat Telegram ID bo'yicha.
 
-/** /start: { status: 'pending' | 'rejected', isNew } */
+/** /start: { status: 'pending' | 'rejected', isNew, until } */
 export async function requestBossAccess(from) {
   const tg = String(from.id);
   const last = await get(`SELECT * FROM access_requests WHERE telegram_id = ? AND kind = 'boss' ORDER BY id DESC LIMIT 1`, tg);
   if (last?.status === 'pending') return { status: 'pending', isNew: false };
-  if (last?.status === 'rejected' && Date.now() - new Date(last.decided_at).getTime() < 24 * 3600 * 1000) return { status: 'rejected' };
+  // blok: rad etilgandan keyin 24 soat yoki rahbar qo'lda bloklagan (dashboard → Rahbar boti ulanishlari)
+  const { blockInfo } = await import('./connections.js');
+  const blk = await blockInfo(tg);
+  if (blk.blocked) return { status: 'rejected', until: blk.until, manual: blk.manual };
   const clip = (v, n) => (v ? String(v).slice(0, n) : null);
   const { id } = await run(`INSERT INTO access_requests (telegram_id, first_name, last_name, username, kind) VALUES (?,?,?,?,'boss')`,
     tg, clip(from.first_name, 64), clip(from.last_name, 64), clip(from.username, 64));

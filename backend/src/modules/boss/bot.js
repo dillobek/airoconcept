@@ -7,7 +7,9 @@ import * as S from './service.js';
 import { ROLES, PERMISSIONS, userPerms } from '../../core/auth.js';
 import { audit } from '../../core/events.js';
 import { bossGenerate, chat as aiChat, opusMode } from '../ai/ai.js';
-import { enqueueMontage, ffmpegReady } from '../ai/video.js';
+import { enqueueMontage, enqueueMotion, enqueueAiVideo, ffmpegReady } from '../ai/video.js';
+import { videoGenReady } from '../ai/video-gen.js';
+import { blockInfo, untilText } from './connections.js';
 import { mln } from '../../rules/domain.js';
 import { get } from '../../db/index.js';
 import { bossRequestCard } from './notify.js';
@@ -48,6 +50,12 @@ export function createBossBot({ token, apiRoot }) {
   // Faqat shaxsiy chat; har bir yangilanishda kimligini tekshiramiz (huquq olib qo'yilsa darhol ishlamaydi)
   bot.use(async (ctx, next) => {
     if (ctx.chat?.type !== 'private' || !ctx.from) return;
+    // Rahbar qo'lda bloklagan bo'lsa — hech narsa ishlamaydi (Dashboard → Rahbar boti ulanishlari)
+    const blk = await blockInfo(ctx.from.id);
+    if (blk.blocked && blk.manual) {
+      const msg = `⛔ Rahbar botidan foydalanish bloklangan (${untilText(blk.until)}).`;
+      return ctx.callbackQuery ? ctx.answerCallbackQuery({ text: msg, show_alert: true }) : ctx.reply(msg);
+    }
     ctx.boss = await S.bossByTg(ctx.from.id);
     if (ctx.boss) return next();
     if (/^\/start\b/.test(ctx.message?.text || '')) return next();
@@ -61,7 +69,7 @@ export function createBossBot({ token, apiRoot }) {
     if (!ctx.boss) {
       const r = await S.requestBossAccess(ctx.from).catch((e) => { console.error('[boss-bot] so‘rov:', e.message); return null; });
       if (!r) return ctx.reply('⚠️ So‘rovni yuborib bo‘lmadi, birozdan keyin qayta urinib ko‘ring.');
-      if (r.status === 'rejected') return ctx.reply('❌ So‘rovingiz rad etilgan. 24 soatdan keyin qayta yuborishingiz mumkin.');
+      if (r.status === 'rejected') return ctx.reply(`❌ So‘rovingiz rad etilgan. Qayta so‘rov: ${untilText(r.until)}${r.until ? ' kuting' : ' — rahbar blokdan chiqarmaguncha'}.`);
       return ctx.reply(r.isNew
         ? '👋 Airoconcept — rahbar boti.\n\n📨 Kirish so‘rovingiz rahbarga yuborildi. Ruxsat berilgach shu yerga xabar keladi.'
         : '⏳ So‘rovingiz rahbar ko‘rib chiqishini kutmoqda. Ruxsat berilgach xabar keladi.');
@@ -153,43 +161,81 @@ export function createBossBot({ token, apiRoot }) {
 
   // ---- Video montaj ----
   const MAX_CLIPS = 10, MAX_CLIP_MB = 20;
-  const vidKb = () => new InlineKeyboard().text('✅ Montaj qilish', 'vid:go').text('✖️ Bekor', 'vid:cancel');
+  const MAX_PHOTOS = 12;
+  const vidKb = (mode = 'clips') => new InlineKeyboard().text(mode === 'clips' ? '✅ Montaj qilish' : '✅ Video yasash', 'vid:go').text('✖️ Bekor', 'vid:cancel');
+  const MODE_INFO = {
+    clips: `✂️ Kliplardan montaj (Claude Opus 5.5)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ 🎵 Fon musiqasi uchun audio fayl (mp3) — ixtiyoriy.\n3️⃣ Ko‘rsatmalarni yozing («Ishlab chiqarish tarixi kabi obzor») — bir necha xabar bo‘lsa ham hammasi saqlanadi.\n4️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude kadrlarni ko‘rib eng yaxshilarini tanlaydi, jarayon tartibida joylaydi, yozuv qo‘yadi; silliq o‘tishlar va musiqa bilan yig‘iladi.`,
+    motion: `✨ Motion video — rasmlardan (Claude Opus 5.5)\n\n1️⃣ Mebel/interyer rasmlarini yuboring — ${MAX_PHOTOS} tagacha.\n2️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy.\n3️⃣ Ko‘rsatma yozing («Oq oshxona, premium uslub, Instagram uchun»).\n4️⃣ «✅ Video yasash» ni bosing.\n\nClaude har bir rasmga kamera harakatini (zoom, panorama) tanlaydi, intro sarlavha, yozuvlar va chaqiriq kartochkasini qo‘yadi.`,
+    ai: `🤖 AI video generatsiya (Claude Opus 5.5 + Gemini Omni)\n\n1️⃣ Nima kerakligini yozing («Oq zamonaviy oshxona, ertalabki quyosh nuri, kamera sekin yaqinlashadi»).\n2️⃣ Xohlasangiz mahsulot rasmlarini yuboring — AI aynan shu mebelni jonlantiradi.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy.\n4️⃣ «✅ Video yasash» ni bosing.\n\nClaude ssenariy va promptlarni yozadi, Gemini Omni ${3} tagacha kadrni yaratadi (har kadr pullik, bir necha daqiqa oladi).`,
+  };
   bot.hears(B.video, async (ctx) => {
-    setDialog(ctx.chat.id, { step: 'video', clips: [], topic: '' });
-    await ctx.reply(`🎥 Video montaj (Claude Opus 5.5)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ 🎵 Fon musiqasi uchun audio fayl (mp3) yuboring — ixtiyoriy.\n3️⃣ Ko‘rsatmalarni yozing («Ishlab chiqarish tarixi kabi obzor, Instagram uchun») — bir necha xabar bo‘lsa ham hammasi saqlanadi.\n4️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude kadrlarni ko‘rib eng yaxshilarini tanlaydi, jarayon tartibida joylaydi, yozuv qo‘yadi; vertikal 9:16 video silliq o‘tishlar va musiqa bilan yig‘iladi.`, { reply_markup: vidKb() });
+    dialogs.delete(ctx.chat.id);
+    await ctx.reply('🎥 Qanday video kerak?', {
+      reply_markup: new InlineKeyboard()
+        .text('✂️ Kliplardan montaj', 'vmode:clips').row()
+        .text('✨ Rasmlardan motion video', 'vmode:motion').row()
+        .text('🤖 AI video generatsiya', 'vmode:ai'),
+    });
   });
-  bot.on(['message:video', 'message:document', 'message:animation', 'message:audio', 'message:voice'], async (ctx, next) => {
+  bot.callbackQuery(/^vmode:(clips|motion|ai)$/, safe(async (ctx) => {
+    await answer(ctx);
+    const mode = ctx.match[1];
+    if (mode === 'ai' && !(await videoGenReady())) {
+      return edit(ctx, '🤖 AI video generatsiya uchun kalit ulanmagan.\n\nAdminka → Sozlamalar → AI ulanishlari → «AI video (Gemini Omni)» ga Google AI Studio API kalitini kiriting (aistudio.google.com → Get API key).');
+    }
+    setDialog(ctx.chat.id, { step: 'video', mode, clips: [], photos: [], topic: '' });
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    await ctx.reply(MODE_INFO[mode], { reply_markup: vidKb(mode) });
+  }));
+  bot.on(['message:video', 'message:document', 'message:animation', 'message:audio', 'message:voice', 'message:photo'], async (ctx, next) => {
     const d = getDialog(ctx.chat.id);
     if (d?.step !== 'video') return next();
     const m = ctx.message;
+    if (m.caption) d.topic = [d.topic, m.caption].filter(Boolean).join('\n').slice(0, 3000);
+    // Rasm (motion va AI rejimlarida)
+    const photo = m.photo?.length ? m.photo[m.photo.length - 1] : (m.document?.mime_type?.startsWith('image/') ? m.document : null);
+    if (photo) {
+      if (d.mode === 'clips') return ctx.reply('❗ Bu rejimda video klip kerak. Rasmlar uchun «🎥 Video yasash» → «✨ Rasmlardan motion video» ni tanlang.');
+      if (d.photos.length >= MAX_PHOTOS) return ctx.reply(`❗ Ko‘pi bilan ${MAX_PHOTOS} ta rasm.`);
+      d.photos.push({ fileId: photo.file_id }); d.ts = Date.now();
+      return ctx.reply(`🖼 ${d.photos.length}-rasm qabul qilindi.`, { reply_markup: vidKb(d.mode) });
+    }
     // Fon musiqasi
     const a = m.audio || m.voice || (m.document?.mime_type?.startsWith('audio/') ? m.document : null);
     if (a) {
       if (a.file_size && a.file_size > MAX_CLIP_MB * 1024 * 1024) return ctx.reply(`❗ Audio ${MAX_CLIP_MB} MB dan katta.`);
       d.music = { fileId: a.file_id }; d.ts = Date.now();
-      return ctx.reply(`🎵 Fon musiqasi qabul qilindi${a.title ? `: ${a.title}` : ''}.`, { reply_markup: vidKb() });
+      return ctx.reply(`🎵 Fon musiqasi qabul qilindi${a.title ? `: ${a.title}` : ''}.`, { reply_markup: vidKb(d.mode) });
     }
     const v = m.video || m.animation || (m.document?.mime_type?.startsWith('video/') ? m.document : null);
-    if (!v) return ctx.reply('❗ Bu video emas. Video klip (yoki musiqa uchun audio) yuboring.');
+    if (!v) return ctx.reply('❗ Bu fayl turi qabul qilinmaydi. Video, rasm yoki musiqa (audio) yuboring.');
+    if (d.mode !== 'clips') return ctx.reply('❗ Bu rejimda rasm kerak. Kliplar uchun «🎥 Video yasash» → «✂️ Kliplardan montaj» ni tanlang.');
     if (v.file_size && v.file_size > MAX_CLIP_MB * 1024 * 1024) return ctx.reply(`❗ Klip ${MAX_CLIP_MB} MB dan katta — Telegram botga bunday faylni bermaydi. Qisqartirib yuboring.`);
     if (d.clips.length >= MAX_CLIPS) return ctx.reply(`❗ Ko‘pi bilan ${MAX_CLIPS} ta klip. «✅ Montaj qilish» ni bosing.`);
     d.clips.push({ fileId: v.file_id }); d.ts = Date.now();
-    if (m.caption) d.topic = [d.topic, m.caption].filter(Boolean).join('\n').slice(0, 3000);
-    await ctx.reply(`✅ ${d.clips.length}-klip qabul qilindi${v.duration ? ` (${v.duration} s)` : ''}.`, { reply_markup: vidKb() });
+    await ctx.reply(`✅ ${d.clips.length}-klip qabul qilindi${v.duration ? ` (${v.duration} s)` : ''}.`, { reply_markup: vidKb(d.mode) });
   });
   bot.callbackQuery(/^vid:(go|cancel)$/, safe(async (ctx) => {
     await answer(ctx);
     const d = getDialog(ctx.chat.id);
-    if (ctx.match[1] === 'cancel') { if (d?.step === 'video') dialogs.delete(ctx.chat.id); return edit(ctx, 'Video montaj bekor qilindi.'); }
-    if (d?.step !== 'video') return ctx.reply('Montaj oynasi yopilgan. Qaytadan «🎥 Video yasash» ni bosing.');
-    if (!d.clips.length) return ctx.reply('❗ Avval kamida bitta video klip yuboring.');
+    if (ctx.match[1] === 'cancel') { if (d?.step === 'video') dialogs.delete(ctx.chat.id); return edit(ctx, 'Video yasash bekor qilindi.'); }
+    if (d?.step !== 'video') return ctx.reply('Video oynasi yopilgan. Qaytadan «🎥 Video yasash» ni bosing.');
+    const mode = d.mode || 'clips';
+    if (mode === 'clips' && !d.clips.length) return ctx.reply('❗ Avval kamida bitta video klip yuboring.');
+    if (mode === 'motion' && !d.photos.length) return ctx.reply('❗ Avval kamida bitta rasm yuboring.');
+    if (mode === 'ai' && !d.photos.length && !d.topic) return ctx.reply('❗ Avval qanday video kerakligini yozing (yoki rasm yuboring).');
     if (!(await opusMode())) throw S.err('Claude ulanmagan: Adminka → Sozlamalar → AI ulanishlarida Claude API kaliti yoki Claude obunasini ulang');
     if (!(await ffmpegReady())) throw S.err('Serverda ffmpeg o‘rnatilmagan (apt install ffmpeg fonts-dejavu-core)');
-    const { position } = enqueueMontage({ chatId: ctx.chat.id, clips: d.clips, topic: d.topic, music: d.music || null });
-    audit(ctx.boss, 'ai.video', 'ai', null, `${d.clips.length} ta klip (rahbar boti)`);
+    if (mode === 'ai' && !(await videoGenReady())) throw S.err('AI video kaliti ulanmagan: Adminka → Sozlamalar → AI ulanishlari → «AI video»');
+    const args = { chatId: ctx.chat.id, topic: d.topic, music: d.music || null };
+    const { position } = mode === 'motion' ? enqueueMotion({ ...args, photos: d.photos })
+      : mode === 'ai' ? enqueueAiVideo({ ...args, photos: d.photos })
+        : enqueueMontage({ ...args, clips: d.clips });
+    const what = mode === 'motion' ? `motion video, ${d.photos.length} ta rasm` : mode === 'ai' ? `AI video, ${d.photos.length} ta rasm` : `${d.clips.length} ta klip`;
+    audit(ctx.boss, 'ai.video', 'ai', null, `${what} (rahbar boti)`);
     dialogs.delete(ctx.chat.id);
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
-    await ctx.reply(`🎬 Montaj boshlandi${position > 1 ? ` (navbatda ${position}-o‘rin)` : ''}. Bir necha daqiqada tayyor video shu yerga keladi.`);
+    await ctx.reply(`🎬 ${mode === 'ai' ? 'AI video yaratish' : mode === 'motion' ? 'Motion video' : 'Montaj'} boshlandi${position > 1 ? ` (navbatda ${position}-o‘rin)` : ''}. ${mode === 'ai' ? 'Bu 5–15 daqiqa olishi mumkin' : 'Bir necha daqiqada'} — tayyor video shu yerga keladi.`);
   }));
 
   // ================================================================ Tasdiqlashlar
@@ -427,7 +473,7 @@ export function createBossBot({ token, apiRoot }) {
       case 'video':
         // ko'rsatmalar bir necha xabarda kelishi mumkin — hammasi qo'shib boriladi
         d.topic = [d.topic, text].filter(Boolean).join('\n').slice(0, 3000);
-        return ctx.reply(`📝 Ko‘rsatma qo‘shildi. Kliplar: ${d.clips.length} ta${d.music ? ', musiqa bor' : ''}.`, { reply_markup: vidKb() });
+        return ctx.reply(`📝 Ko‘rsatma qo‘shildi. ${d.mode === 'clips' ? `Kliplar: ${d.clips.length} ta` : `Rasmlar: ${d.photos.length} ta`}${d.music ? ', musiqa bor' : ''}.`, { reply_markup: vidKb(d.mode) });
       case 'time': {
         const v = text.trim() === '0' ? '' : text.trim();
         await S.setReportTime(ctx.boss, v);

@@ -385,3 +385,19 @@ END $$;
 CREATE INDEX IF NOT EXISTS leads_created_at ON leads (created_at);
 CREATE INDEX IF NOT EXISTS leads_ad_link ON leads (ad_link_id) WHERE ad_link_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS transactions_date ON transactions (date);
+
+-- ===================== Telegram bloklari (rahbar boti) =====================
+-- Rahbar qo'lda bloklaydi (24 soat / 7 kun / muddatsiz). until NULL — muddatsiz.
+-- Rad etilgan so'rovdan keyingi avtomatik 24 soatlik blok access_requests orqali hisoblanadi;
+-- rahbar uni «Blokdan chiqarish» bilan erta ochsa — unblocked_at yoziladi.
+CREATE TABLE IF NOT EXISTS tg_blocks (
+  telegram_id TEXT NOT NULL,
+  bot         TEXT NOT NULL DEFAULT 'boss',
+  until       TEXT,
+  reason      TEXT,
+  name        TEXT,
+  created_by  INTEGER REFERENCES users(id),
+  created_at  TEXT NOT NULL DEFAULT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+  PRIMARY KEY (telegram_id, bot)
+);
+ALTER TABLE access_requests ADD COLUMN IF NOT EXISTS unblocked_at TEXT;

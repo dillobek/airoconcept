@@ -867,6 +867,13 @@ table.compact td, table.compact th { padding: 10px 6px; }
 .conn-err { margin: 0; font-size: 12px; color: var(--red); background: var(--red-bg); border-radius: 8px; padding: 6px 10px; }
 .conn-more { margin-top: 4px; }
 .conn-more summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
+/* Dashboard → Rahbar boti ulanishlari */
+.boss-conn .row-btns { display: inline-flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
+.boss-conn .row-btns select, .boss-conn .row-btns input { height: 32px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--text); padding: 0 8px; font-size: 13px; }
+.boss-conn .row-btns input { min-width: 220px; }
+.boss-conn .pill .ic { width: 12px; height: 12px; vertical-align: -1px; }
+.boss-conn table td { vertical-align: middle; }
+.boss-conn .mini-h { margin-top: 14px; }
 .sticky-save { position: sticky; bottom: 12px; display: flex; justify-content: flex-end; z-index: 5; }
 .sticky-save .btn { box-shadow: 0 10px 24px rgba(12,42,39,.18); }
 

@@ -298,6 +298,28 @@ function connCard(c, isPrimary, isFallback, u) {
   </div>`;
 }
 
+/** AI video generatsiya (Gemini Omni) — rahbar botidagi «🤖 AI video» uchun */
+function videoGenCard(v) {
+  if (!v) return '';
+  return `<section class="card" data-vg>
+    <div class="card-head"><div><h2 class="sm">AI video generatsiya (Gemini Omni)</h2>
+      <p class="muted" style="margin:4px 0 0;font-size:13px">Rahbar botida «🤖 AI video»: Claude ssenariy va promptlarni yozadi, videoni Google Gemini Omni yaratadi. Har bir kadr pullik (Google AI Studio balansidan).</p></div>
+      <span class="conn-status ${v.hasKey ? 'on' : 'off'}">${v.hasKey ? 'Ulangan' : 'Ulanmagan'}</span></div>
+    <div class="grid-2">
+      <label class="field">Google AI Studio API kalit ${v.hasKey ? `<span class="muted" style="font-weight:400"><code>${esc(v.keyMasked)}</code></span>` : ''}
+        <input name="vg_key" type="password" placeholder="${v.hasKey ? 'Almashtirish uchun yangi kalit' : 'AIza…'}" autocomplete="off" spellcheck="false"></label>
+      <label class="field">Model<input name="vg_model" value="${esc(v.model)}" placeholder="${esc(v.defaultModel)}"></label>
+      <label class="field">Sifat<select name="vg_res">${['720p', '1080p', '360p'].map((r) => `<option value="${r}" ${r === v.resolution ? 'selected' : ''}>${r}${r === '1080p' ? ' (tavsiya)' : r === '360p' ? ' (eng arzon, sinov uchun)' : ''}</option>`).join('')}</select></label>
+    </div>
+    <div class="conn-foot"><span class="muted">Kalit: aistudio.google.com → Get API key</span>
+      <span class="conn-btns">
+        <a class="btn sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">${ic('external')} Kalit olish</a>
+        <button class="btn sm primary" type="button" data-vg-save>Saqlash</button>
+        ${v.hasKey ? `<button class="btn sm danger" type="button" data-vg-rm aria-label="AI video kalitini o‘chirish">${ic('x')}</button>` : ''}
+      </span></div>
+  </section>`;
+}
+
 /** Sozlamalar → AI ulanishlari (Claude, Codex, zaxira, yo'riqnoma, mustaqillik) */
 export async function renderAiSettings(el, ctx) {
   try { state = await api.get('/ai'); } catch (e) { el.innerHTML = `<section class="card"><p class="muted" style="margin:0">${esc(e.message)} — AI ulanishlari uchun «AI agent» ruxsati kerak.</p></section>`; return; }
@@ -323,6 +345,8 @@ function settingsView() {
       <label class="field" style="max-width:420px">Zaxira provayder
         <select name="fallback"><option value="">— zaxirasiz —</option>${conns.map((x) => `<option value="${x.id}" ${x.id === c.fallback ? 'selected' : ''}>${esc(x.label)} (${esc(x.vendor)})</option>`).join('')}</select></label>
     </section>
+
+    ${videoGenCard(c.videoGen)}
 
     <section class="card">
       <h2 class="sm">Biznes haqida yo‘riqnoma</h2>
@@ -439,6 +463,19 @@ function bindSettings(root, ctx) {
     if (!window.confirm('ChatGPT akkauntini uzasizmi? Agent zaxira provayderga o‘tadi.')) return;
     act(e.currentTarget, async () => { await api.post('/ai/codex-login/logout', {}); toast('ChatGPT akkaunti uzildi'); ctx.refresh(); });
   });
+  // AI video (Gemini Omni)
+  root.querySelector('[data-vg-save]')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
+    const body = { model: form.vg_model.value.trim(), resolution: form.vg_res.value };
+    const k = form.vg_key.value.trim();
+    if (k) body.apiKey = k;
+    await api.put('/ai/video-config', body);
+    toast('AI video sozlamasi saqlandi'); ctx.refresh();
+  }));
+  root.querySelector('[data-vg-rm]')?.addEventListener('click', (e) => {
+    if (!window.confirm('AI video kalitini o‘chirasizmi?')) return;
+    act(e.currentTarget, async () => { await api.put('/ai/video-config', { removeKey: true }); toast('Kalit o‘chirildi'); ctx.refresh(); });
+  });
+  form.vg_key?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); root.querySelector('[data-vg-save]').click(); } });
   root.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => {
     const id = b.dataset.rm;
     if (!window.confirm(`${c.connections[id].label} kalitini o‘chirasizmi?`)) return;

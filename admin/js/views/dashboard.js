@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, money, mln, icons, ic } from '../ui.js';
+import { esc, money, mln, icons, ic, act, toast, openModal } from '../ui.js';
 
 export const dashboardMeta = { label: 'Dashboard', sub: ['Umumiy ko‘rinish'] };
 
@@ -108,6 +108,8 @@ function draw(root, ctx) {
       </table></div>
     </section>
 
+    ${ctx.me.role === 'owner' || ctx.me.permissions.includes('superadmin') ? '<section class="card span-2 boss-conn" id="boss-conn"><div class="card-head"><h2>Rahbar boti ulanishlari</h2></div><p class="muted">Yuklanmoqda…</p></section>' : ''}
+
     <section class="card span-2-md">
       <div class="card-head"><h2>So‘nggi faoliyat</h2></div>
       <ul class="feed">${data.activity.map((a) => `<li><span class="avatar sm ${/AI agent/i.test(a.actor_name || '') ? 'ai' : ''}">${/AI agent/i.test(a.actor_name || '') ? 'AI' : esc(initials(a.actor_name))}</span>
@@ -118,6 +120,130 @@ function draw(root, ctx) {
 
   drawMonthly();
   root.querySelector('#to-funnel')?.addEventListener('click', () => { sessionStorage.setItem('sub:crm', '2'); location.hash = '#/crm'; });
+  const bc = root.querySelector('#boss-conn');
+  if (bc) loadBossConn(bc);
+}
+
+// ---------------------------------------------------------------- Rahbar boti ulanishlari
+const BLOCK_OPTS = [['24h', '24 soat'], ['7d', '7 kun'], ['30d', '30 kun'], ['forever', 'Muddatsiz']];
+const fmtDT = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
+const untilTxt = (b) => (b.until ? `${fmtDT(b.until)} gacha` : 'muddatsiz');
+const tgLabel = (x) => (x.username ? `@${esc(x.username)}` : `<code>${esc(x.telegramId)}</code>`);
+
+async function loadBossConn(el) {
+  let d;
+  try { d = await api.get('/boss-connections'); } catch (e) { el.innerHTML = `<div class="card-head"><h2>Rahbar boti ulanishlari</h2></div><p class="muted">${esc(e.message)}</p>`; return; }
+  const m = d.canManage;
+  const blockSel = (tg) => `<select class="bc-dur" data-dur="${esc(tg)}" aria-label="Blok muddati">${BLOCK_OPTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>`;
+  const blockBadge = (b) => (b?.blocked ? `<span class="pill p-late" title="${esc(b.reason || '')}">${ic('lock')} Blok · ${untilTxt(b)}${b.manual ? '' : ' (rad etilgan)'}</span>` : '');
+
+  el.innerHTML = `
+    <div class="card-head"><div><h2>Rahbar boti ulanishlari</h2>
+      <p class="muted" style="margin:4px 0 0;font-size:13px">${d.connected.length} ta ulangan · ${d.pending.length} ta so‘rov · ${d.blocked.length} ta bloklangan${m ? '' : ' · boshqarish faqat rahbarda'}</p></div>
+      <button class="btn sm" type="button" data-bc-refresh>${ic('refresh')}<span>Yangilash</span></button></div>
+
+    ${d.pending.length ? `<h3 class="mini-h">Kirish so‘rovlari</h3>
+    <div class="table-wrap"><table class="compact">
+      <thead><tr><th>Ism</th><th>Telegram</th><th>Yuborilgan</th>${m ? '<th class="num">Amal</th>' : ''}</tr></thead>
+      <tbody>${d.pending.map((r) => `<tr><td>${esc(r.name)}</td><td>${tgLabel(r)}</td><td>${fmtDT(r.createdAt)}</td>
+        ${m ? `<td class="num"><span class="row-btns">
+          <button class="btn sm primary" type="button" data-bc-approve="${r.id}" data-name="${esc(r.name)}">${ic('check')} Ruxsat</button>
+          <button class="btn sm" type="button" data-bc-reject="${r.id}" title="Rad etiladi va 24 soat bloklanadi">Rad etish</button>
+          ${blockSel(r.telegramId)}<button class="btn sm danger" type="button" data-bc-block="${esc(r.telegramId)}">${ic('lock')} Bloklash</button>
+        </span></td>` : ''}</tr>`).join('')}</tbody></table></div>` : ''}
+
+    <h3 class="mini-h">Ulanganlar</h3>
+    <div class="table-wrap"><table class="compact">
+      <thead><tr><th>Ism</th><th>Rol</th><th>Telegram</th><th>Holat</th><th>Oxirgi kirish</th>${m ? '<th class="num">Amal</th>' : ''}</tr></thead>
+      <tbody>${d.connected.map((u) => `<tr class="${u.active ? '' : 'muted'}">
+        <td><b>${esc(u.name)}</b>${u.isSelf ? ' <small class="muted">(siz)</small>' : ''}${u.title ? `<small class="muted" style="display:block">${esc(u.title)}</small>` : ''}</td>
+        <td>${esc(u.roleName)}${u.isOwner ? '' : ' · super admin'}</td>
+        <td>${tgLabel(u)}</td>
+        <td>${u.block?.blocked ? blockBadge(u.block) : u.active ? '<span class="pill p-ok">Faol</span>' : '<span class="pill">Faolsiz</span>'}</td>
+        <td>${u.lastLoginAt ? fmtDT(u.lastLoginAt) : '—'}</td>
+        ${m ? `<td class="num"><span class="row-btns">
+          <button class="btn sm" type="button" data-bc-edit="${u.id}">${ic('edit')} Tahrirlash</button>
+          ${u.isOwner ? '' : u.block?.blocked
+    ? `<button class="btn sm" type="button" data-bc-unblock="${esc(u.telegramId)}">${ic('unlock')} Blokdan chiqarish</button>`
+    : `${blockSel(u.telegramId)}<button class="btn sm danger" type="button" data-bc-block="${esc(u.telegramId)}">${ic('lock')} Bloklash</button>`}
+          ${u.isOwner ? '' : `<button class="btn sm danger" type="button" data-bc-disc="${u.id}" data-name="${esc(u.name)}" title="Super admin huquqi olinadi">Uzish</button>`}
+        </span></td>` : ''}</tr>`).join('') || `<tr><td colspan="${m ? 6 : 5}" class="muted">Hali hech kim ulanmagan</td></tr>`}</tbody>
+    </table></div>
+
+    <h3 class="mini-h">Bloklanganlar</h3>
+    <div class="table-wrap"><table class="compact">
+      <thead><tr><th>Ism</th><th>Telegram</th><th>Blok</th><th>Sabab</th>${m ? '<th class="num">Amal</th>' : ''}</tr></thead>
+      <tbody>${d.blocked.map((b) => `<tr><td>${esc(b.name)}</td><td>${tgLabel(b)}</td>
+        <td>${b.manual ? 'Qo‘lda' : 'Avtomatik (rad etilgan)'} · ${untilTxt(b)}</td><td>${esc(b.reason || '—')}</td>
+        ${m ? `<td class="num"><span class="row-btns">
+          <button class="btn sm" type="button" data-bc-unblock="${esc(b.telegramId)}">${ic('unlock')} Blokdan chiqarish</button>
+          ${b.manual ? '' : `${blockSel(b.telegramId)}<button class="btn sm danger" type="button" data-bc-block="${esc(b.telegramId)}">${ic('lock')} Uzaytirish</button>`}
+        </span></td>` : ''}</tr>`).join('') || `<tr><td colspan="${m ? 5 : 4}" class="muted">Bloklangan yo‘q</td></tr>`}</tbody>
+    </table></div>
+    ${m ? `<details class="conn-more"><summary>Telegram ID bo‘yicha bloklash</summary>
+      <div class="row-btns" style="margin-top:8px"><input class="bc-manual-id" inputmode="numeric" placeholder="Telegram ID, masalan 123456789" aria-label="Telegram ID">
+        ${blockSel('manual')}<button class="btn sm danger" type="button" data-bc-block="manual">${ic('lock')} Bloklash</button></div></details>` : ''}`;
+
+  const reload = () => loadBossConn(el);
+  el.querySelector('[data-bc-refresh]').onclick = reload;
+  if (!m) return;
+  const durOf = (tg) => el.querySelector(`[data-dur="${CSS.escape(tg)}"]`)?.value || '24h';
+
+  el.querySelectorAll('[data-bc-block]').forEach((b) => (b.onclick = () => {
+    let tg = b.dataset.bcBlock;
+    const dur = durOf(tg);
+    if (tg === 'manual') tg = el.querySelector('.bc-manual-id').value.trim();
+    if (!/^\d{3,20}$/.test(tg)) return toast('Telegram ID faqat raqamlardan iborat bo‘lsin');
+    const reason = window.prompt(`Bloklash (${BLOCK_OPTS.find(([v]) => v === dur)[1]}). Sabab (ixtiyoriy):`, '');
+    if (reason === null) return;
+    act(b, async () => { await api.post('/boss-connections/block', { telegramId: tg, duration: dur, reason }); toast('Bloklandi'); reload(); });
+  }));
+  el.querySelectorAll('[data-bc-unblock]').forEach((b) => (b.onclick = () => act(b, async () => {
+    await api.post('/boss-connections/unblock', { telegramId: b.dataset.bcUnblock }); toast('Blokdan chiqarildi'); reload();
+  })));
+  el.querySelectorAll('[data-bc-reject]').forEach((b) => (b.onclick = () => {
+    if (!window.confirm('So‘rov rad etilsinmi? Bu kishi 24 soat qayta so‘rov yubora olmaydi (keyin blokdan chiqarish mumkin).')) return;
+    act(b, async () => { await api.post(`/boss-connections/requests/${b.dataset.bcReject}/reject`, {}); toast('Rad etildi'); reload(); });
+  }));
+  el.querySelectorAll('[data-bc-approve]').forEach((b) => (b.onclick = () => openModal({
+    title: 'Rahbar botiga ruxsat berish',
+    fields: [
+      { name: 'userId', label: 'Mavjud xodimga bog‘lash (yoki yangi yaratish)', type: 'select', value: '', options: [{ value: '', label: '— Yangi super admin yaratish —' }, ...d.staff.map((s) => ({ value: s.id, label: `${s.name} (${s.roleName})` }))] },
+      { name: 'name', label: 'Yangi bo‘lsa — ismi', value: b.dataset.name, half: true },
+      { name: 'role', label: 'Yangi bo‘lsa — roli', type: 'select', value: 'coordinator', half: true, options: Object.entries(d.roles).filter(([k]) => k !== 'owner').map(([value, label]) => ({ value, label })) },
+    ],
+    submitText: 'Ruxsat berish',
+    onSubmit: async (v) => {
+      await api.post(`/boss-connections/requests/${b.dataset.bcApprove}/approve`, v.userId ? { userId: Number(v.userId) } : { name: v.name, role: v.role });
+      toast('Ruxsat berildi'); reload();
+    },
+  })));
+  el.querySelectorAll('[data-bc-edit]').forEach((b) => (b.onclick = () => {
+    const u = d.connected.find((x) => String(x.id) === b.dataset.bcEdit);
+    openModal({
+      title: `Tahrirlash — ${u.name}`,
+      fields: [
+        { name: 'name', label: 'Ism', value: u.name, required: true },
+        { name: 'title', label: 'Lavozim', value: u.title, half: true },
+        { name: 'phone', label: 'Telefon', value: u.phone, half: true },
+        ...(u.isOwner || u.isSelf ? [] : [
+          { name: 'role', label: 'Rol', type: 'select', value: u.role, half: true, options: Object.entries(d.roles).map(([value, label]) => ({ value, label })) },
+          { name: 'active', label: 'Holat', type: 'select', value: u.active ? '1' : '0', half: true, options: [{ value: '1', label: 'Faol' }, { value: '0', label: 'Faolsiz' }] },
+        ]),
+      ],
+      onSubmit: async (v) => {
+        const body = { name: v.name, title: v.title, phone: v.phone };
+        if (v.role) body.role = v.role;
+        if (v.active !== undefined) body.active = v.active === '1';
+        await api.put(`/boss-connections/users/${u.id}`, body);
+        toast('Saqlandi'); reload();
+      },
+    });
+  }));
+  el.querySelectorAll('[data-bc-disc]').forEach((b) => (b.onclick = () => {
+    if (!window.confirm(`${b.dataset.name} rahbar botidan uzilsinmi? Super admin huquqi olinadi, xodim hisobi saqlanadi.`)) return;
+    act(b, async () => { await api.post(`/boss-connections/users/${b.dataset.bcDisc}/disconnect`, {}); toast('Uzildi'); reload(); });
+  }));
 }
 
 /** Gorizontal ustunlar (bitta qator — bitta rang, qiymat matn rangida) */
