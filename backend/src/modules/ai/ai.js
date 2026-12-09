@@ -185,7 +185,7 @@ async function callAgentSdk(p, { system, messages, tools, exec }) {
   if (err && !text) {
     const msg = String(err).replace(/sk-ant-[\w-]+/g, 'sk-ant-•••');
     throw httpErr(/401|auth|oauth|token|login|expired|invalid api key/i.test(msg)
-      ? `Claude obuna: token yaroqsiz yoki muddati tugagan — \`claude setup-token\` bilan yangisini oling (${msg.slice(0, 160)})`
+      ? `Claude obuna: token yaroqsiz yoki muddati tugagan — «Uzish» bosib, qayta «Ulash» orqali yangi token oling (${msg.slice(0, 160)})`
       : `Claude obuna: ${msg.slice(0, 240)}`);
   }
   return {

@@ -61,7 +61,10 @@ export async function startLogin(userId) {
     DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   };
   // `script` dasturga terminal (pty) beradi — Claude Code interaktiv rejimda ishlaydi
-  const proc = spawn('script', ['-qfec', `"${bin}" setup-token`, '/dev/null'], { env, cwd: home, stdio: ['pipe', 'pipe', 'pipe'] });
+  // MUHIM: `script` yaratgan pty kengligi standart 80 ustun — ~108 belgilik token 2 qatorga bo'linib,
+  // qirqilgan (yaroqsiz) token saqlanib qolardi → 401 "OAuth access token is invalid".
+  // Shuning uchun pty kengligini aniq kattalashtiramiz.
+  const proc = spawn('script', ['-qfec', `stty cols 1000 rows 60 2>/dev/null; exec "${bin}" setup-token`, '/dev/null'], { env, cwd: home, stdio: ['pipe', 'pipe', 'pipe'] });
   const s = { proc, raw: '', userId, startedAt: Date.now(), timer: setTimeout(stop, 10 * 60_000) };
   session = s;
   proc.stdout.on('data', (d) => { s.raw = (s.raw + d).slice(-200_000); });
@@ -93,8 +96,13 @@ export async function finishLogin(code, onToken) {
     const out = clean(s.raw.slice(from));
     const tok = out.match(/sk-ant-oat01-[A-Za-z0-9_\-]{20,}/);
     if (tok) {
+      // token to'liq chiqib bo'lguncha biroz kutamiz va qayta o'qiymiz
+      await wait(500);
+      const full = clean(s.raw.slice(from)).match(/sk-ant-oat01-[A-Za-z0-9_\-]{20,}/)?.[0] || tok[0];
       stop();
-      await onToken(tok[0]);
+      // to'liq OAuth token ~108 belgi; qisqasi — qirqilgan, uni saqlamaymiz
+      if (full.length < 90) throw Object.assign(new Error('Token to‘liq o‘qilmadi (qirqilgan) — «Ulash»ni qayta bosing'), { status: 502 });
+      await onToken(full);
       await setSettingValue('ai_claude_sub_since', new Date().toISOString());
       return { ok: true };
     }
