@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import { esc, money, mln, icons, ic, act, toast, openModal } from '../ui.js';
 
+export const canSeeBossConnections = (user) => user?.role === 'owner' || user?.permissions?.includes('superadmin');
 export const dashboardMeta = { label: 'Dashboard', sub: ['Umumiy ko‘rinish'] };
 
 const ACTION_LABELS = {
@@ -110,7 +111,7 @@ function draw(root, ctx) {
       </table></div>
     </section>
 
-    ${ctx.me.role === 'owner' || ctx.me.permissions.includes('superadmin') ? '<section class="card span-2 boss-conn" id="boss-conn"><div class="card-head"><h2>Rahbar boti ulanishlari</h2></div><p class="muted">Yuklanmoqda…</p></section>' : ''}
+    ${canSeeBossConnections(ctx.me) ? '<section class="card span-2 boss-conn" id="boss-conn"><div class="card-head"><h2>Rahbar boti ulanishlari</h2></div><p class="muted">Yuklanmoqda…</p></section>' : ''}
 
     <section class="card span-2-md">
       <div class="card-head"><h2>So‘nggi faoliyat</h2></div>
@@ -132,7 +133,7 @@ const fmtDT = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-di
 const untilTxt = (b) => (b.until ? `${fmtDT(b.until)} gacha` : 'muddatsiz');
 const tgLabel = (x) => (x.username ? `@${esc(x.username)}` : `<code>${esc(x.telegramId)}</code>`);
 
-async function loadBossConn(el) {
+export async function loadBossConn(el) {
   let d;
   try { d = await api.get('/boss-connections'); } catch (e) { el.innerHTML = `<div class="card-head"><h2>Rahbar boti ulanishlari</h2></div><p class="muted">${esc(e.message)}</p>`; return; }
   const m = d.canManage;

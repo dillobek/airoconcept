@@ -1,7 +1,8 @@
 import { api } from '../api.js';
+import { canSeeBossConnections, loadBossConn } from './dashboard.js';
 import { esc, icons, toast, act, ic } from '../ui.js';
 
-export const usersMeta = { label: 'Xodimlar', sub: ['Barcha xodimlar', 'Rollar va ruxsatlar', 'Faoliyat tarixi'], current: () => UTABS.findIndex((t) => t[0] === utab) };
+export const usersMeta = { label: 'Xodimlar', sub: (user) => userTabs(user).map(([, label]) => label), current: () => userTabs(me).findIndex(([key]) => key === utab) };
 
 let filter = 'all';
 let query = '';
@@ -10,10 +11,11 @@ let me = null;
 const ctxPerms = () => me?.permissions || []; // { users, roles, permissions, defaults, meId }
 
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
-const SHORT = { crm: 'CRM', erp: 'ERP', coord: 'Koordinator', tasks: 'Vazifalar', 'purchases.approve': 'Xarid tasdig‘i', users: 'Xodimlar', settings: 'Sozlamalar', dashboard: 'Dashboard', ai: 'AI agent', inbox: 'Yozishmalar', ads: 'Reklama', superadmin: 'Super admin' };
+const SHORT = { crm: 'CRM', erp: 'ERP', coord: 'Koordinator', tasks: 'Vazifalar', 'purchases.approve': 'Xarid tasdig‘i', users: 'Xodimlar', settings: 'Sozlamalar', dashboard: 'Dashboard', ai: 'AI agent', inbox: 'Yozishmalar', ads: 'Reklama', superadmin: 'Super admin', 'boss.credentials': 'Botda login va parol' };
 const UTABS = [['all', 'Barcha xodimlar'], ['roles', 'Rollar va ruxsatlar'], ['audit', 'Faoliyat tarixi']];
+const userTabs = (user) => canSeeBossConnections(user) ? [...UTABS, ['boss', 'Rahbar boti ulanishlari']] : UTABS;
 let utab = 'all';
-const utabsHtml = () => `<div class="seg" role="tablist">${UTABS.map(([k, l]) => `<button type="button" role="tab" class="${utab === k ? 'on' : ''}" aria-selected="${utab === k}" data-utab="${k}">${l}</button>`).join('')}</div>`;
+const utabsHtml = () => `<div class="seg" role="tablist">${userTabs(me).map(([k, l]) => `<button type="button" role="tab" class="${utab === k ? 'on' : ''}" aria-selected="${utab === k}" data-utab="${k}">${l}</button>`).join('')}</div>`;
 
 /** Xavfsiz tasodifiy parol: 10 belgi, chalkash harflarsiz */
 function genPassword() {
@@ -26,7 +28,15 @@ function genPassword() {
 export async function renderUsers(root, ctx) {
   me = ctx.me;
   const sub = sessionStorage.getItem('sub:xodimlar');
-  if (sub !== null) { utab = UTABS[Number(sub)]?.[0] || 'all'; sessionStorage.removeItem('sub:xodimlar'); }
+  if (sub !== null) { utab = userTabs(me)[Number(sub)]?.[0] || 'all'; sessionStorage.removeItem('sub:xodimlar'); }
+  if (utab === 'boss') {
+    if (canSeeBossConnections(me)) {
+      root.innerHTML = `${ctx.topbar()}${utabsHtml()}<section class="card boss-conn" id="boss-conn"><p class="muted">Yuklanmoqda…</p></section>`;
+      bindUTabs(root, ctx);
+      return loadBossConn(root.querySelector('#boss-conn'));
+    }
+    utab = 'all';
+  }
   if (utab === 'audit') return renderAudit(root, ctx);
   const [users, reqs] = await Promise.all([api.get('/users'), api.get('/users/requests')]);
   ref = { ...users, requests: reqs.requests, telegramEnabled: reqs.telegramEnabled };
