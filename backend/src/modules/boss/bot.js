@@ -156,18 +156,25 @@ export function createBossBot({ token, apiRoot }) {
   const vidKb = () => new InlineKeyboard().text('✅ Montaj qilish', 'vid:go').text('✖️ Bekor', 'vid:cancel');
   bot.hears(B.video, async (ctx) => {
     setDialog(ctx.chat.id, { step: 'video', clips: [], topic: '' });
-    await ctx.reply(`🎥 Video montaj (Claude Opus 5.5)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ Xohlasangiz mavzu/maqsadni yozing («Oq oshxona, Instagram reklamasi»).\n3️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude kliplarni ko‘rib eng yaxshi kadrlarni tanlaydi, tartiblaydi, yozuv qo‘yadi; vertikal 9:16 video yig‘iladi.`, { reply_markup: vidKb() });
+    await ctx.reply(`🎥 Video montaj (Claude Opus 5.5)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ 🎵 Fon musiqasi uchun audio fayl (mp3) yuboring — ixtiyoriy.\n3️⃣ Ko‘rsatmalarni yozing («Ishlab chiqarish tarixi kabi obzor, Instagram uchun») — bir necha xabar bo‘lsa ham hammasi saqlanadi.\n4️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude kadrlarni ko‘rib eng yaxshilarini tanlaydi, jarayon tartibida joylaydi, yozuv qo‘yadi; vertikal 9:16 video silliq o‘tishlar va musiqa bilan yig‘iladi.`, { reply_markup: vidKb() });
   });
-  bot.on(['message:video', 'message:document', 'message:animation'], async (ctx, next) => {
+  bot.on(['message:video', 'message:document', 'message:animation', 'message:audio', 'message:voice'], async (ctx, next) => {
     const d = getDialog(ctx.chat.id);
     if (d?.step !== 'video') return next();
     const m = ctx.message;
+    // Fon musiqasi
+    const a = m.audio || m.voice || (m.document?.mime_type?.startsWith('audio/') ? m.document : null);
+    if (a) {
+      if (a.file_size && a.file_size > MAX_CLIP_MB * 1024 * 1024) return ctx.reply(`❗ Audio ${MAX_CLIP_MB} MB dan katta.`);
+      d.music = { fileId: a.file_id }; d.ts = Date.now();
+      return ctx.reply(`🎵 Fon musiqasi qabul qilindi${a.title ? `: ${a.title}` : ''}.`, { reply_markup: vidKb() });
+    }
     const v = m.video || m.animation || (m.document?.mime_type?.startsWith('video/') ? m.document : null);
-    if (!v) return ctx.reply('❗ Bu video emas. Video klip yuboring.');
+    if (!v) return ctx.reply('❗ Bu video emas. Video klip (yoki musiqa uchun audio) yuboring.');
     if (v.file_size && v.file_size > MAX_CLIP_MB * 1024 * 1024) return ctx.reply(`❗ Klip ${MAX_CLIP_MB} MB dan katta — Telegram botga bunday faylni bermaydi. Qisqartirib yuboring.`);
     if (d.clips.length >= MAX_CLIPS) return ctx.reply(`❗ Ko‘pi bilan ${MAX_CLIPS} ta klip. «✅ Montaj qilish» ni bosing.`);
     d.clips.push({ fileId: v.file_id }); d.ts = Date.now();
-    if (m.caption && !d.topic) d.topic = m.caption.slice(0, 500);
+    if (m.caption) d.topic = [d.topic, m.caption].filter(Boolean).join('\n').slice(0, 3000);
     await ctx.reply(`✅ ${d.clips.length}-klip qabul qilindi${v.duration ? ` (${v.duration} s)` : ''}.`, { reply_markup: vidKb() });
   });
   bot.callbackQuery(/^vid:(go|cancel)$/, safe(async (ctx) => {
@@ -176,9 +183,9 @@ export function createBossBot({ token, apiRoot }) {
     if (ctx.match[1] === 'cancel') { if (d?.step === 'video') dialogs.delete(ctx.chat.id); return edit(ctx, 'Video montaj bekor qilindi.'); }
     if (d?.step !== 'video') return ctx.reply('Montaj oynasi yopilgan. Qaytadan «🎥 Video yasash» ni bosing.');
     if (!d.clips.length) return ctx.reply('❗ Avval kamida bitta video klip yuboring.');
-    if (!(await opusMode())) throw S.err('Claude ulanmagan: Adminka → Sozlamalar → AI ulanishlarida Claude API kaliti kerak');
+    if (!(await opusMode())) throw S.err('Claude ulanmagan: Adminka → Sozlamalar → AI ulanishlarida Claude API kaliti yoki Claude obunasini ulang');
     if (!(await ffmpegReady())) throw S.err('Serverda ffmpeg o‘rnatilmagan (apt install ffmpeg fonts-dejavu-core)');
-    const { position } = enqueueMontage({ chatId: ctx.chat.id, clips: d.clips, topic: d.topic });
+    const { position } = enqueueMontage({ chatId: ctx.chat.id, clips: d.clips, topic: d.topic, music: d.music || null });
     audit(ctx.boss, 'ai.video', 'ai', null, `${d.clips.length} ta klip (rahbar boti)`);
     dialogs.delete(ctx.chat.id);
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
@@ -418,8 +425,9 @@ export function createBossBot({ token, apiRoot }) {
       case 'aichat':
         return runChat(ctx, text);
       case 'video':
-        d.topic = text.slice(0, 500);
-        return ctx.reply(`📝 Mavzu saqlandi. Kliplar: ${d.clips.length} ta.`, { reply_markup: vidKb() });
+        // ko'rsatmalar bir necha xabarda kelishi mumkin — hammasi qo'shib boriladi
+        d.topic = [d.topic, text].filter(Boolean).join('\n').slice(0, 3000);
+        return ctx.reply(`📝 Ko‘rsatma qo‘shildi. Kliplar: ${d.clips.length} ta${d.music ? ', musiqa bor' : ''}.`, { reply_markup: vidKb() });
       case 'time': {
         const v = text.trim() === '0' ? '' : text.trim();
         await S.setReportTime(ctx.boss, v);

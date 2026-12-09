@@ -134,9 +134,18 @@ async function callAgentSdk(p, { system, messages, tools, exec }) {
   const dir = sdkDir();
   const last = messages[messages.length - 1];
   const prior = messages.slice(0, -1).filter((m) => typeof m.content === 'string' && m.content);
-  const prompt = (prior.length
+  const head = prior.length
     ? `Oldingi suhbat:\n${prior.map((m) => `${m.role === 'user' ? 'Foydalanuvchi' : 'Sen'}: ${m.content}`).join('\n')}\n\nYangi xabar:\n`
-    : '') + (typeof last?.content === 'string' ? last.content : '');
+    : '';
+  // Kontent bloklari (matn + rasm) bo'lsa — SDK'ning "streaming input" rejimi orqali rasmlar ham yuboriladi
+  const withImages = Array.isArray(last?.content) && last.content.some((b) => b?.type === 'image');
+  const prompt = withImages
+    ? (async function* userMessage() {
+      const content = last.content.filter((b) => b && (b.type === 'text' ? b.text : b.type === 'image'));
+      yield { type: 'user', message: { role: 'user', content: head ? [{ type: 'text', text: head }, ...content] : content }, parent_tool_use_id: null, session_id: '' };
+    })()
+    : head + (typeof last?.content === 'string' ? last.content
+      : Array.isArray(last?.content) ? last.content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n\n') : '');
   const runnable = exec && tools.length ? tools : [];
   const server = runnable.length ? createSdkMcpServer({
     name: 'airo', version: '1.0.0',
@@ -147,7 +156,7 @@ async function callAgentSdk(p, { system, messages, tools, exec }) {
     })),
   }) : null;
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 150_000);
+  const timer = setTimeout(() => ac.abort(), withImages ? 360_000 : 150_000); // rasmli so'rovlar uzoqroq
   let text = ''; let usage = {}; let err = null;
   try {
     for await (const m of query({
@@ -570,7 +579,7 @@ export { ORDER_STAGES };
 // ---------------------------------------------------------------- Claude Opus 5.5 (ssenariy, g'oyalar, video montaj)
 // Rahbar bo'limlari doim Claude Opus 5.5 da ishlaydi:
 //  * Claude API kaliti bo'lsa — rasmiy Anthropic SDK orqali (rasmlar/kadrlarni ham ko'radi);
-//  * faqat Claude obunasi (Pro/Max) ulangan bo'lsa — Agent SDK orqali, faqat matn.
+//  * faqat Claude obunasi (Pro/Max) ulangan bo'lsa — Agent SDK orqali (matn + rasmlar).
 export const OPUS_MODEL = 'claude-opus-5-5';
 let anthropicMod = null;
 
@@ -592,10 +601,11 @@ export async function opusCall({ system, content, maxTokens = 16000, effort = 'h
   const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
 
   if (mode === 'sub') {
-    // Obuna (Agent SDK) faqat matn qabul qiladi — rasmlar tushib qoladi
-    const text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n\n');
+    // Obuna (Agent SDK): matn va rasmlar (kadrlar) birga yuboriladi
+    const hasImages = blocks.some((b) => b.type === 'image');
+    const content = hasImages ? blocks : blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n\n');
     const sys = schema ? `${system}\n\nJavobni FAQAT quyidagi JSON Schema'ga mos JSON obyekt sifatida qaytar, boshqa matnsiz:\n${JSON.stringify(schema)}` : system;
-    const r = await callProvider({ ...cfg.providers.claude_sub, model: OPUS_MODEL }, { system: sys, messages: [{ role: 'user', content: text }], maxTokens }, purpose);
+    const r = await callProvider({ ...cfg.providers.claude_sub, model: OPUS_MODEL }, { system: sys, messages: [{ role: 'user', content }], maxTokens }, purpose);
     return schema ? parseJsonLoose(r.text) : r.text;
   }
 
