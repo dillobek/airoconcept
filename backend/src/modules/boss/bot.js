@@ -7,7 +7,8 @@ import * as S from './service.js';
 import { ROLES, PERMISSIONS, userPerms } from '../../core/auth.js';
 import { audit } from '../../core/events.js';
 import { bossGenerate, chat as aiChat, opusMode } from '../ai/ai.js';
-import { enqueueMontage, enqueueMotion, enqueueAiVideo, ffmpegReady, musicAction, awaitingOwnMusic, musicOwnFile } from '../ai/video.js';
+import { enqueueMontage, enqueueTalk, enqueueMotion, enqueueAiVideo, ffmpegReady, musicAction, awaitingOwnMusic, musicOwnFile } from '../ai/video.js';
+import { ttsReady } from '../ai/tts.js';
 import { videoGenReady } from '../ai/video-gen.js';
 import { blockInfo, untilText } from './connections.js';
 import { mln } from '../../rules/domain.js';
@@ -162,9 +163,16 @@ export function createBossBot({ token, apiRoot }) {
   // ---- Video montaj ----
   const MAX_CLIPS = 10, MAX_CLIP_MB = 20;
   const MAX_PHOTOS = 12;
-  const vidKb = (mode = 'clips') => new InlineKeyboard().text(mode === 'clips' ? '✅ Montaj qilish' : '✅ Video yasash', 'vid:go').text('✖️ Bekor', 'vid:cancel');
+  const VOICE_LABEL = { none: '🎙 Diktor: yo‘q', female: '🎙 Diktor: Madina (ayol)', male: '🎙 Diktor: Sardor (erkak)' };
+  const VOICE_NEXT = { none: 'female', female: 'male', male: 'none' };
+  const vidKb = (mode = 'clips', voice = 'none') => {
+    const k = new InlineKeyboard();
+    if (mode === 'clips' || mode === 'motion') k.text(VOICE_LABEL[voice] || VOICE_LABEL.none, 'vid:voice').row();
+    return k.text(mode === 'clips' || mode === 'talk' ? '✅ Montaj qilish' : '✅ Video yasash', 'vid:go').text('✖️ Bekor', 'vid:cancel');
+  };
   const MODE_INFO = {
-    clips: `✂️ Kliplardan montaj (Claude Opus 5.5)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ 🎵 Fon musiqasi uchun audio fayl (mp3) — ixtiyoriy: yubormasangiz, video tayyorlangach mos musiqa namunalarini yuboraman — eshitib tanlaysiz.\n3️⃣ Ko‘rsatmalarni yozing («Ishlab chiqarish tarixi kabi obzor») — bir necha xabar bo‘lsa ham hammasi saqlanadi.\n4️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude kadrlarni ko‘rib eng yaxshilarini tanlaydi, jarayon tartibida joylaydi, yozuv qo‘yadi; silliq o‘tishlar va musiqa bilan yig‘iladi.`,
+    clips: `✂️ Gapirmasdan olingan kliplardan premium montaj (Claude Opus 5.5)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha (ishlab chiqarish, mahsulot, interyer).\n2️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, mos musiqa namunalarini yuboraman — eshitib tanlaysiz, kesishlar shu musiqa ritmiga moslanadi.\n3️⃣ Ko‘rsatma yozing («Ishlab chiqarish tarixi kabi obzor») — bir necha xabar bo‘lsa ham hammasi saqlanadi.\n4️⃣ Xohlasangiz «🎙 Diktor» tugmasi bilan o‘zbekcha diktor ovozini yoqing.\n5️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude har sahnani ko‘rib eng yaxshi kadrlarni tanlaydi va jarayon tartibida joylaydi. Titroq kadrlar barqarorlashtiriladi, brend rangi beriladi, animatsiyali intro va chaqiriq kartochkasi qo‘shiladi.`,
+    talk: `🗣 Gapirib olingan video (Claude Opus 5.5)\n\n1️⃣ Gapirayotgan videoni yuboring (usta, menejer, mijoz fikri) — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ Xohlasangiz qo‘shimcha kadrlar (mahsulot, jarayon) ham yuboring — gap mavzusiga mos joylarga qo‘yiladi.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy, aks holda namunalar yuboraman.\n4️⃣ Ko‘rsatma yozing («30 soniyalik, oshxona afzalliklari haqida»).\n5️⃣ «✅ Montaj qilish» ni bosing.\n\nNutq so‘zma-so‘z o‘qiladi: pauzalar, «ee»lar va qayta aytilgan joylar kesiladi, ovoz shovqindan tozalanadi, karaoke-subtitr va chaqiriq kartochkasi qo‘yiladi.`,
     motion: `✨ Motion video — rasmlardan (Claude Opus 5.5)\n\n1️⃣ Mebel/interyer rasmlarini yuboring — ${MAX_PHOTOS} tagacha.\n2️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, video tayyorlangach mos musiqa namunalarini yuboraman — eshitib tanlaysiz.\n3️⃣ Ko‘rsatma yozing («Oq oshxona, premium uslub, Instagram uchun»).\n4️⃣ «✅ Video yasash» ni bosing.\n\nClaude har bir rasmga kamera harakatini (zoom, panorama) tanlaydi, intro sarlavha, yozuvlar va chaqiriq kartochkasini qo‘yadi.`,
     ai: `🤖 AI video generatsiya (Claude Opus 5.5 + Gemini Omni)\n\n1️⃣ Nima kerakligini yozing («Oq zamonaviy oshxona, ertalabki quyosh nuri, kamera sekin yaqinlashadi»).\n2️⃣ Xohlasangiz mahsulot rasmlarini yuboring — AI aynan shu mebelni jonlantiradi.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, video tayyorlangach mos musiqa namunalarini yuboraman — eshitib tanlaysiz.\n4️⃣ «✅ Video yasash» ni bosing.\n\nClaude ssenariy va promptlarni yozadi, Gemini Omni ${3} tagacha kadrni yaratadi (har kadr pullik, bir necha daqiqa oladi).`,
   };
@@ -172,18 +180,29 @@ export function createBossBot({ token, apiRoot }) {
     dialogs.delete(ctx.chat.id);
     await ctx.reply('🎥 Qanday video kerak?', {
       reply_markup: new InlineKeyboard()
-        .text('✂️ Kliplardan montaj', 'vmode:clips').row()
+        .text('✂️ Kliplardan montaj (gapirmasdan)', 'vmode:clips').row()
+        .text('🗣 Gapirib olingan video', 'vmode:talk').row()
         .text('✨ Rasmlardan motion video', 'vmode:motion').row()
         .text('🤖 AI video generatsiya', 'vmode:ai'),
     });
   });
-  bot.callbackQuery(/^vmode:(clips|motion|ai)$/, safe(async (ctx) => {
+  // Diktor: yo'q → Madina (ayol) → Sardor (erkak) → yo'q
+  bot.callbackQuery('vid:voice', safe(async (ctx) => {
+    const d = getDialog(ctx.chat.id);
+    if (d?.step !== 'video') return answer(ctx, 'Video oynasi yopilgan');
+    const next = VOICE_NEXT[d.voice || 'none'];
+    if (next !== 'none' && !(await ttsReady())) return answer(ctx, 'Diktor o‘rnatilmagan: serverda deploy/install-video-tools.sh ni ishga tushiring');
+    d.voice = next; d.ts = Date.now();
+    await answer(ctx, VOICE_LABEL[next]);
+    await ctx.editMessageReplyMarkup({ reply_markup: vidKb(d.mode, d.voice) }).catch(() => {});
+  }));
+  bot.callbackQuery(/^vmode:(clips|talk|motion|ai)$/, safe(async (ctx) => {
     await answer(ctx);
     const mode = ctx.match[1];
     if (mode === 'ai' && !(await videoGenReady())) {
       return edit(ctx, '🤖 AI video generatsiya uchun kalit ulanmagan.\n\nAdminka → Sozlamalar → AI ulanishlari → «AI video (Gemini Omni)» ga Google AI Studio API kalitini kiriting (aistudio.google.com → Get API key).');
     }
-    setDialog(ctx.chat.id, { step: 'video', mode, clips: [], photos: [], topic: '' });
+    setDialog(ctx.chat.id, { step: 'video', mode, clips: [], photos: [], topic: '', voice: 'none' });
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
     await ctx.reply(MODE_INFO[mode], { reply_markup: vidKb(mode) });
   }));
@@ -208,26 +227,27 @@ export function createBossBot({ token, apiRoot }) {
     if (m.caption) d.topic = [d.topic, m.caption].filter(Boolean).join('\n').slice(0, 3000);
     // Rasm (motion va AI rejimlarida)
     const photo = m.photo?.length ? m.photo[m.photo.length - 1] : (m.document?.mime_type?.startsWith('image/') ? m.document : null);
+    const isClips = d.mode === 'clips' || d.mode === 'talk';
     if (photo) {
-      if (d.mode === 'clips') return ctx.reply('❗ Bu rejimda video klip kerak. Rasmlar uchun «🎥 Video yasash» → «✨ Rasmlardan motion video» ni tanlang.');
+      if (isClips) return ctx.reply('❗ Bu rejimda video klip kerak. Rasmlar uchun «🎥 Video yasash» → «✨ Rasmlardan motion video» ni tanlang.');
       if (d.photos.length >= MAX_PHOTOS) return ctx.reply(`❗ Ko‘pi bilan ${MAX_PHOTOS} ta rasm.`);
       d.photos.push({ fileId: photo.file_id }); d.ts = Date.now();
-      return ctx.reply(`🖼 ${d.photos.length}-rasm qabul qilindi.`, { reply_markup: vidKb(d.mode) });
+      return ctx.reply(`🖼 ${d.photos.length}-rasm qabul qilindi.`, { reply_markup: vidKb(d.mode, d.voice) });
     }
     // Fon musiqasi
     const a = m.audio || m.voice || (m.document?.mime_type?.startsWith('audio/') ? m.document : null);
     if (a) {
       if (a.file_size && a.file_size > MAX_CLIP_MB * 1024 * 1024) return ctx.reply(`❗ Audio ${MAX_CLIP_MB} MB dan katta.`);
       d.music = { fileId: a.file_id }; d.ts = Date.now();
-      return ctx.reply(`🎵 Fon musiqasi qabul qilindi${a.title ? `: ${a.title}` : ''}.`, { reply_markup: vidKb(d.mode) });
+      return ctx.reply(`🎵 Fon musiqasi qabul qilindi${a.title ? `: ${a.title}` : ''}.`, { reply_markup: vidKb(d.mode, d.voice) });
     }
     const v = m.video || m.animation || (m.document?.mime_type?.startsWith('video/') ? m.document : null);
     if (!v) return ctx.reply('❗ Bu fayl turi qabul qilinmaydi. Video, rasm yoki musiqa (audio) yuboring.');
-    if (d.mode !== 'clips') return ctx.reply('❗ Bu rejimda rasm kerak. Kliplar uchun «🎥 Video yasash» → «✂️ Kliplardan montaj» ni tanlang.');
+    if (!isClips) return ctx.reply('❗ Bu rejimda rasm kerak. Kliplar uchun «🎥 Video yasash» → «✂️ Kliplardan montaj» ni tanlang.');
     if (v.file_size && v.file_size > MAX_CLIP_MB * 1024 * 1024) return ctx.reply(`❗ Klip ${MAX_CLIP_MB} MB dan katta — Telegram botga bunday faylni bermaydi. Qisqartirib yuboring.`);
     if (d.clips.length >= MAX_CLIPS) return ctx.reply(`❗ Ko‘pi bilan ${MAX_CLIPS} ta klip. «✅ Montaj qilish» ni bosing.`);
     d.clips.push({ fileId: v.file_id }); d.ts = Date.now();
-    await ctx.reply(`✅ ${d.clips.length}-klip qabul qilindi${v.duration ? ` (${v.duration} s)` : ''}.`, { reply_markup: vidKb(d.mode) });
+    await ctx.reply(`✅ ${d.clips.length}-klip qabul qilindi${v.duration ? ` (${v.duration} s)` : ''}.`, { reply_markup: vidKb(d.mode, d.voice) });
   });
   bot.callbackQuery(/^vid:(go|cancel)$/, safe(async (ctx) => {
     await answer(ctx);
@@ -235,21 +255,25 @@ export function createBossBot({ token, apiRoot }) {
     if (ctx.match[1] === 'cancel') { if (d?.step === 'video') dialogs.delete(ctx.chat.id); return edit(ctx, 'Video yasash bekor qilindi.'); }
     if (d?.step !== 'video') return ctx.reply('Video oynasi yopilgan. Qaytadan «🎥 Video yasash» ni bosing.');
     const mode = d.mode || 'clips';
-    if (mode === 'clips' && !d.clips.length) return ctx.reply('❗ Avval kamida bitta video klip yuboring.');
+    if ((mode === 'clips' || mode === 'talk') && !d.clips.length) return ctx.reply('❗ Avval kamida bitta video klip yuboring.');
     if (mode === 'motion' && !d.photos.length) return ctx.reply('❗ Avval kamida bitta rasm yuboring.');
     if (mode === 'ai' && !d.photos.length && !d.topic) return ctx.reply('❗ Avval qanday video kerakligini yozing (yoki rasm yuboring).');
     if (!(await opusMode())) throw S.err('Claude ulanmagan: Adminka → Sozlamalar → AI ulanishlarida Claude API kaliti yoki Claude obunasini ulang');
     if (!(await ffmpegReady())) throw S.err('Serverda ffmpeg o‘rnatilmagan (apt install ffmpeg fonts-dejavu-core)');
     if (mode === 'ai' && !(await videoGenReady())) throw S.err('AI video kaliti ulanmagan: Adminka → Sozlamalar → AI ulanishlari → «AI video»');
+    const voice = d.voice && d.voice !== 'none' ? d.voice : null;
     const args = { chatId: ctx.chat.id, topic: d.topic, music: d.music || null };
-    const { position } = mode === 'motion' ? enqueueMotion({ ...args, photos: d.photos })
+    const { position } = mode === 'motion' ? enqueueMotion({ ...args, photos: d.photos, voice })
       : mode === 'ai' ? enqueueAiVideo({ ...args, photos: d.photos })
-        : enqueueMontage({ ...args, clips: d.clips });
-    const what = mode === 'motion' ? `motion video, ${d.photos.length} ta rasm` : mode === 'ai' ? `AI video, ${d.photos.length} ta rasm` : `${d.clips.length} ta klip`;
-    audit(ctx.boss, 'ai.video', 'ai', null, `${what} (rahbar boti)`);
+        : mode === 'talk' ? enqueueTalk({ ...args, clips: d.clips })
+          : enqueueMontage({ ...args, clips: d.clips, voice });
+    const what = mode === 'motion' ? `motion video, ${d.photos.length} ta rasm` : mode === 'ai' ? `AI video, ${d.photos.length} ta rasm`
+      : mode === 'talk' ? `gapirilgan video, ${d.clips.length} ta klip` : `${d.clips.length} ta klip`;
+    audit(ctx.boss, 'ai.video', 'ai', null, `${what}${voice ? ', diktor' : ''} (rahbar boti)`);
     dialogs.delete(ctx.chat.id);
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
-    await ctx.reply(`🎬 ${mode === 'ai' ? 'AI video yaratish' : mode === 'motion' ? 'Motion video' : 'Montaj'} boshlandi${position > 1 ? ` (navbatda ${position}-o‘rin)` : ''}. ${mode === 'ai' ? 'Bu 5–15 daqiqa olishi mumkin' : 'Bir necha daqiqada'} — tayyor video shu yerga keladi.`);
+    const label = mode === 'ai' ? 'AI video yaratish' : mode === 'motion' ? 'Motion video' : mode === 'talk' ? 'Gapirilgan video montaji' : 'Montaj';
+    await ctx.reply(`🎬 ${label} boshlandi${position > 1 ? ` (navbatda ${position}-o‘rin)` : ''}. ${mode === 'ai' || mode === 'talk' ? 'Bu 5–15 daqiqa olishi mumkin' : 'Bir necha daqiqada'} — tayyor video shu yerga keladi.`);
   }));
 
   // ================================================================ Tasdiqlashlar

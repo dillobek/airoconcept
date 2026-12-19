@@ -3,6 +3,7 @@
 //  1) serverdagi kutubxona — VIDEO_MUSIC_DIR yoki /var/lib/airoconcept/music (o'zingiz qo'ygan litsenziyali treklar);
 //  2) Jamendo — tijoratda ishlatish mumkin bo'lgan (CC BY / CC BY-SA) bepul musiqa katalogi.
 //     Kalit (client_id): devportal.jamendo.com → adminka → Sozlamalar → AI ulanishlari → «Fon musiqasi».
+//  3) Openverse — Creative Commons audio qidiruvi (Jamendo, Freesound, ccMixter…), kalitsiz ishlaydi.
 // Mualliflik huquqi bilan himoyalangan «trend» qo'shiqlar avtomatik qo'yilmaydi — ularni Instagram/TikTok
 // ilovasining o'zida qo'shish kerak (u yerda litsenziya platforma tomonidan berilgan).
 import { execFile } from 'node:child_process';
@@ -29,7 +30,34 @@ export async function saveMusicConfig({ jamendoId, removeKey }) {
 export async function musicSources() {
   const lib = await libraryFiles();
   const { jamendoId } = await musicConfig();
-  return { library: lib.length, jamendo: !!jamendoId };
+  return { library: lib.length, jamendo: !!jamendoId, openverse: true };
+}
+
+/**
+ * Openverse (WordPress jamg'armasi) — Creative Commons audio qidiruvi, KALITSIZ ishlaydi.
+ * Jamendo, Freesound, ccMixter va boshqa katalogalarni qamrab oladi. Faqat tijoratda ishlatish va
+ * o'zgartirish (montaj) mumkin bo'lgan litsenziyalar: CC0, CC BY, CC BY-SA, PDM.
+ */
+async function openverseSearch(tags, limit = 20) {
+  const q = new URLSearchParams({
+    q: tags.slice(0, 4).join(' '), category: 'music', license_type: 'commercial,modification',
+    page_size: String(limit), mature: 'false',
+  });
+  const res = await fetch(`https://api.openverse.org/v1/audio/?${q}`, {
+    headers: { 'User-Agent': 'AiroconceptVideoBot/1.0' }, signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(`Openverse: ${res.status}`);
+  const data = await res.json().catch(() => ({}));
+  return (data.results || [])
+    .filter((t) => t.url && !/nc|nd/i.test(String(t.license || '')))
+    .map((t) => ({ ...t, durSec: Number(t.duration) > 1000 ? Number(t.duration) / 1000 : Number(t.duration) || 0 }))
+    .filter((t) => !t.durSec || (t.durSec >= 45 && t.durSec <= 480)) // to'liq trek (qisqa effekt emas)
+    .map((t) => ({
+      src: 'openverse', id: `o${String(t.id).replace(/\W/g, '').slice(0, 24)}`, title: t.title || 'Nomsiz', artist: t.creator || '',
+      duration: t.durSec, url: t.url, link: t.foreign_landing_url || '', provider: t.source || t.provider || '',
+      license: `${String(t.license || '').toUpperCase()}${t.license_version ? ` ${t.license_version}` : ''}`,
+      credit: t.attribution || '', tags: (t.tags || []).map((x) => x.name).filter(Boolean).slice(0, 4),
+    }));
 }
 
 async function libraryFiles() {
@@ -92,10 +120,20 @@ export async function findCandidates(brief = {}, max = 12) {
       for (const t of found) if (!seen.has(t.id)) { seen.add(t.id); out.push(t); }
     } catch (e) { console.error('[music]', e.message); }
   }
-  // aralashtirib beramiz: kutubxona va Jamendo navbatma-navbat
-  const lib = out.filter((x) => x.src === 'library'), jam = out.filter((x) => x.src === 'jamendo');
+  // 3) Openverse (kalitsiz)
+  try {
+    let found = await openverseSearch(tags.length ? tags : ['corporate', 'upbeat']);
+    if (found.length < 4 && tags.length > 1) found = found.concat(await openverseSearch(tags.slice(0, 1)));
+    const seen = new Set(out.map((x) => `${x.title}|${x.artist}`.toLowerCase()));
+    for (const t of found) {
+      const k = `${t.title}|${t.artist}`.toLowerCase();
+      if (!seen.has(k)) { seen.add(k); out.push(t); }
+    }
+  } catch (e) { console.error('[music]', e.message); }
+  // aralashtirib beramiz: Jamendo, Openverse va kutubxona navbatma-navbat
+  const groups = ['jamendo', 'openverse', 'library'].map((src) => out.filter((x) => x.src === src));
   const mixed = [];
-  while (lib.length || jam.length) { if (jam.length) mixed.push(jam.shift()); if (lib.length) mixed.push(lib.shift()); }
+  while (groups.some((g) => g.length)) for (const g of groups) if (g.length) mixed.push(g.shift());
   return mixed.slice(0, max);
 }
 
@@ -123,6 +161,11 @@ export async function previewFile(c, dir, idx) {
 }
 
 /** Post uchun muallif ko'rsatmasi (CC BY talab qiladi) */
-export const attribution = (c) => (c?.src === 'jamendo'
-  ? `🎵 Musiqa: «${c.title}» — ${c.artist} (Jamendo, ${/by-sa/i.test(c.license) ? 'CC BY-SA' : 'CC BY'})`
-  : '');
+export const attribution = (c) => {
+  if (c?.src === 'jamendo') return `🎵 Musiqa: «${c.title}» — ${c.artist} (Jamendo, ${/by-sa/i.test(c.license) ? 'CC BY-SA' : 'CC BY'})`;
+  if (c?.src === 'openverse') {
+    if (/CC0|PDM/i.test(c.license)) return '';
+    return `🎵 Musiqa: «${c.title}»${c.artist ? ` — ${c.artist}` : ''} (${c.license}${c.provider ? `, ${c.provider}` : ''})`;
+  }
+  return '';
+};

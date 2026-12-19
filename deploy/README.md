@@ -19,3 +19,15 @@ In the Meta app, configure the webhook callback URL `https://sir.airoconcept.uz/
 All messages (incoming and outgoing, including auto-replies) are stored in the `conversations` and `messages` tables. Telegram client messages reach the same inbox through the bot (`POST /api/bot/message`); staff messages and the password dialog are never stored there.
 
 Telegram Ads has no public advertiser API. Each Telegram campaign gets a bot deep link `https://t.me/<bot>?start=ad_<code>`; users who start the bot through it are attributed to the campaign (`clients.campaign_id` → `leads.campaign_id`). Spend and impressions are entered manually.
+
+## Premium video montaj vositalari (rahbar boti → «🎥 Video yasash»)
+
+The boss bot's video editor uses free, open-source tools. Install them once as root after deploying:
+
+```bash
+sudo bash /opt/airoconcept/deploy/install-video-tools.sh
+```
+
+It installs ffmpeg (with vidstab and libass), Montserrat fonts, a Python venv in `/var/lib/airoconcept/venv` (PySceneDetect, librosa, faster-whisper, DeepFilterNet, edge-tts, CPU-only PyTorch, about 2–3 GB) and HyperFrames + GSAP in `/var/lib/airoconcept/tools` (needs Node 22.19+). Everything lives under `/var/lib/airoconcept`, the only path the service can write. Any tool that is missing is skipped and the montage falls back to a simpler step; the admin panel (Sozlamalar → AI ulanishlari → «Premium video montaj vositalari») shows which tools are ready.
+
+Optional environment variables: `VIDEO_WHISPER_MODEL` (default `small`; `medium` is more accurate for Uzbek but slower), `VIDEO_WHISPER_THREADS`, `VIDEO_LUT` (a `.cube` brand colour LUT; `/var/lib/airoconcept/brand.cube` is picked up automatically), `VIDEO_BRAND`.

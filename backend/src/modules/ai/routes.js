@@ -6,7 +6,9 @@ import { emit } from '../../core/events.js';
 import { getAiConfig, saveAiConfig, ACTIONS, PROVIDERS } from './ai-config.js';
 import { startLogin, finishLogin, cancelLogin, loginPending } from './claude-login.js';
 import { codexLoginStart, codexLoginStatus, codexLoginCancel, codexLogout, codexLoggedIn, onCodexLoggedIn } from './codex-sub.js';
-import { getSettingValue } from './ai-config.js';
+import { getSettingValue, setSettingValue } from './ai-config.js';
+import { toolsStatus } from './video-tools.js';
+import { ttsConfig, saveTtsConfig } from './tts.js';
 import { chat, testConnection, sendDailyReport, dailyReport, lastReport } from './ai.js';
 import { videoGenConfig, saveVideoGenConfig, VIDEO_GEN_DEFAULT_MODEL } from './video-gen.js';
 import { musicConfig, saveMusicConfig, musicSources, musicDir } from './music.js';
@@ -45,6 +47,10 @@ async function configView() {
     codexSub: { since: await getSettingValue('ai_codex_sub_since'), login: codexLoginStatus() },
     music: await (async () => { const m = await musicConfig(); const src = await musicSources(); return { hasKey: !!m.jamendoId, keyMasked: mask(m.jamendoId), library: src.library, libraryDir: musicDir() }; })(),
     videoGen: await (async () => { const v = await videoGenConfig(); return { hasKey: !!v.key, keyMasked: mask(v.key), model: v.model, resolution: v.resolution, defaultModel: VIDEO_GEN_DEFAULT_MODEL }; })(),
+    videoTools: await (async () => {
+      const t = await ttsConfig();
+      return { status: await toolsStatus(), voice: t.voice, rate: t.rate, brand: (await getSettingValue('video_brand')) || '' };
+    })(),
     actions: ACTIONS,
   };
 }
@@ -117,6 +123,16 @@ r.put('/video-config', requirePerm('settings'), async (req, res) => {
   if (b.apiKey && !/^[\w\-.]{20,200}$/.test(String(b.apiKey).trim())) return res.status(400).json({ error: 'Kalit noto‘g‘ri ko‘rinishda' });
   await saveVideoGenConfig({ apiKey: b.apiKey, removeKey: !!b.removeKey, model: b.model, resolution: b.resolution });
   emit('ai.config', { actor: req.user, entity: 'settings', details: `video_gen${b.apiKey ? '.key' : ''}${b.removeKey ? '.remove' : ''}`, scope: 'none' });
+  res.json(await configView());
+});
+
+// Video vositalari: diktor ovozi/tezligi, kartochkalardagi brend nomi; { recheck: true } — o'rnatilganlarni qayta tekshirish
+r.put('/video-tools', requirePerm('settings'), async (req, res) => {
+  const b = req.body || {};
+  if (b.recheck) await toolsStatus(true);
+  await saveTtsConfig({ voice: b.voice, rate: b.rate });
+  if (b.brand !== undefined) await setSettingValue('video_brand', String(b.brand).replace(/[^\p{L}\p{N} .&’'-]/gu, '').trim().slice(0, 30) || null);
+  emit('ai.config', { actor: req.user, entity: 'settings', details: 'video_tools', scope: 'none' });
   res.json(await configView());
 });
 

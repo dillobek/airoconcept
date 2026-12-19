@@ -320,14 +320,51 @@ function videoGenCard(v) {
   </section>`;
 }
 
+/** Premium montaj vositalari holati, diktor va brend sozlamasi */
+function videoToolsCard(t) {
+  if (!t) return '';
+  const s = t.status || {};
+  const rows = [
+    ['scenedetect', 'PySceneDetect', 'kliplarni sahnalarga bo‘lish'],
+    ['librosa', 'librosa', 'kesishlarni musiqa ritmiga moslash'],
+    ['whisper', 'faster-whisper', 'gapirilgan videoda matn, pauzalarni kesish, subtitr'],
+    ['deepfilternet', 'DeepFilterNet', 'ovozni shovqindan tozalash'],
+    ['edgeTts', 'edge-tts', 'o‘zbekcha diktor (bepul)'],
+    ['vidstab', 'ffmpeg vidstab', 'titroq kadrlarni barqarorlashtirish'],
+    ['libass', 'ffmpeg libass', 'karaoke-subtitr'],
+    ['hyperframes', 'HyperFrames', 'animatsiyali intro/outro'],
+  ];
+  const ok = rows.filter(([k]) => s[k]).length;
+  return `<section class="card" data-vt>
+    <div class="card-head"><div><h2 class="sm">Premium video montaj vositalari</h2>
+      <p class="muted" style="margin:4px 0 0;font-size:13px">Bepul, ochiq kodli vositalar. Serverga bir marta o‘rnatiladi: <code>sudo bash /opt/airoconcept/deploy/install-video-tools.sh</code>. O‘rnatilmagani bo‘lsa — o‘sha qadam oddiyroq usulda bajariladi.</p></div>
+      <span class="conn-status ${ok === rows.length ? 'on' : 'off'}">${ok}/${rows.length} tayyor</span></div>
+    <ul style="list-style:none;margin:0 0 14px;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px 18px;font-size:13px">
+      ${rows.map(([k, name, what]) => `<li>${s[k] ? '✅' : '⚪️'} <b>${esc(name)}</b> <span class="muted">— ${esc(what)}</span></li>`).join('')}
+    </ul>
+    <div class="grid-2">
+      <label class="field">Diktor ovozi<select name="vt_voice">
+        <option value="female" ${t.voice !== 'male' ? 'selected' : ''}>Madina (ayol)</option>
+        <option value="male" ${t.voice === 'male' ? 'selected' : ''}>Sardor (erkak)</option></select></label>
+      <label class="field">Diktor tezligi<select name="vt_rate">${['-10%', '+0%', '+8%', '+15%'].map((r) => `<option value="${r}" ${r === t.rate ? 'selected' : ''}>${r === '+0%' ? 'Oddiy' : r}</option>`).join('')}</select></label>
+      <label class="field">Kartochkalardagi brend nomi<input name="vt_brand" value="${esc(t.brand)}" placeholder="AIRO CONCEPT" maxlength="30"></label>
+    </div>
+    <div class="conn-foot"><span class="muted">Brend rangi uchun LUT: <code>/var/lib/airoconcept/brand.cube</code> (ixtiyoriy)</span>
+      <span class="conn-btns">
+        <button class="btn sm" type="button" data-vt-check>Qayta tekshirish</button>
+        <button class="btn sm primary" type="button" data-vt-save>Saqlash</button>
+      </span></div>
+  </section>`;
+}
+
 /** Fon musiqasi manbasi — bot video uchun namunalar shu yerdan oladi */
 function musicCard(m) {
   if (!m) return '';
   const ready = m.hasKey || m.library;
   return `<section class="card" data-mus>
     <div class="card-head"><div><h2 class="sm">Fon musiqasi (video uchun)</h2>
-      <p class="muted" style="margin:4px 0 0;font-size:13px">Video tayyorlangach bot mos musiqadan 3 ta namuna yuboradi — eshitib tanlaysiz, video shu musiqa bilan yig‘iladi. Manba: Jamendo (tijoratda ishlatish mumkin bo‘lgan CC BY treklar) va serverdagi kutubxona.</p></div>
-      <span class="conn-status ${ready ? 'on' : 'off'}">${ready ? 'Ulangan' : 'Ulanmagan'}</span></div>
+      <p class="muted" style="margin:4px 0 0;font-size:13px">Video tayyorlangach bot mos musiqadan 3 ta namuna yuboradi — eshitib tanlaysiz, video shu musiqa bilan yig‘iladi. Manbalar: Openverse (kalitsiz, Creative Commons), Jamendo (tijoratda ishlatish mumkin bo‘lgan CC BY treklar) va serverdagi kutubxona.</p></div>
+      <span class="conn-status on">${ready ? 'Ulangan' : 'Openverse orqali'}</span></div>
     <div class="grid-2">
       <label class="field">Jamendo Client ID ${m.hasKey ? `<span class="muted" style="font-weight:400"><code>${esc(m.keyMasked)}</code></span>` : ''}
         <input name="mus_key" type="password" placeholder="${m.hasKey ? 'Almashtirish uchun yangi ID' : 'masalan, 1a2b3c4d'}" autocomplete="off" spellcheck="false"></label>
@@ -368,6 +405,7 @@ function settingsView() {
         <select name="fallback"><option value="">— zaxirasiz —</option>${conns.map((x) => `<option value="${x.id}" ${x.id === c.fallback ? 'selected' : ''}>${esc(x.label)} (${esc(x.vendor)})</option>`).join('')}</select></label>
     </section>
 
+    ${videoToolsCard(c.videoTools)}
     ${videoGenCard(c.videoGen)}
     ${musicCard(c.music)}
 
@@ -498,6 +536,15 @@ function bindSettings(root, ctx) {
     act(e.currentTarget, async () => { await api.put('/ai/music-config', { removeKey: true }); toast('O‘chirildi'); ctx.refresh(); });
   });
   form.mus_key?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); root.querySelector('[data-mus-save]').click(); } });
+  // Video vositalari
+  root.querySelector('[data-vt-save]')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
+    await api.put('/ai/video-tools', { voice: form.vt_voice.value, rate: form.vt_rate.value, brand: form.vt_brand.value.trim() });
+    toast('Video sozlamasi saqlandi'); ctx.refresh();
+  }));
+  root.querySelector('[data-vt-check]')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
+    await api.put('/ai/video-tools', { recheck: true });
+    toast('Qayta tekshirildi'); ctx.refresh();
+  }));
   // AI video (Gemini Omni)
   root.querySelector('[data-vg-save]')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
     const body = { model: form.vg_model.value.trim(), resolution: form.vg_res.value };

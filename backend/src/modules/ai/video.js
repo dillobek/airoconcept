@@ -1,30 +1,56 @@
-// Video montaj: rahbar botga kliplarni yuboradi → Claude Opus 5.5 kadrlarni ko'rib montaj rejasini tuzadi
-// (qaysi klipning qaysi qismi, qanday tartibda, qanday yozuv bilan) → ffmpeg rejani vertikal (9:16) videoga yig'adi
-// → tayyor video Telegram'da rahbarga yuboriladi.
-// Serverda ffmpeg o'rnatilgan bo'lishi kerak: apt install ffmpeg fonts-dejavu-core
+// Premium video montaj (rahbar boti). Claude Opus 5.5 — rejissyor: kadrlarni ko'radi, nutqni o'qiydi, montaj rejasini
+// tuzadi. Bajaruvchi — bepul vositalar (deploy/install-video-tools.sh bilan o'rnatiladi):
+//   ffmpeg              — kesish, rang (LUT yoki iliq «premium» grade), barqarorlashtirish (vidstab), subtitr (libass)
+//   PySceneDetect       — kliplarni sahnalarga bo'lish (Opus har sahnadan kadr ko'radi)
+//   librosa             — musiqa zarbalari: kesishlar ritmga tushadi
+//   faster-whisper      — gapirilgan videoda so'zma-so'z matn: pauza va qayta olingan joylarni kesish, karaoke-subtitr
+//   DeepFilterNet       — ovozdagi shovqinni (stanok, shamol) tozalash
+//   edge-tts / Gemini   — o'zbekcha diktor (ixtiyoriy)
+//   HyperFrames + GSAP  — animatsiyali intro/outro kartochkalari
+// Biror vosita o'rnatilmagan bo'lsa — o'sha qadam oddiyroq usulda bajariladi, video baribir chiqadi.
+//
+// Rejimlar: broll — gapirmasdan olingan kliplar (ishlab chiqarish, mahsulot, interyer);
+//           talk  — gapirib olingan video (usta, menejer, mijoz fikri) + ixtiyoriy qo'shimcha kadrlar (B-roll);
+//           motion — rasmlardan; ai — Gemini Omni generatsiya.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import crypto from 'node:crypto';
 import { config } from '../../core/config.js';
 // Kliplar rahbar botiga yuboriladi — file_id faqat o'sha botda ishlaydi, natija ham o'sha botdan qaytadi
 import { bossState as telegramState, escHtml } from '../../core/telegram.js';
 import { opusCall } from './ai.js';
-import crypto from 'node:crypto';
+import { getSettingValue } from './ai-config.js';
 import { findCandidates, previewFile, trackFile, attribution, musicSources } from './music.js';
+import { detectScenes, detectBeats, transcribe, denoise, hyperframesRender, gsapFile, toolsStatus } from './video-tools.js';
+import { speak } from './tts.js';
 
 const run = promisify(execFile);
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = process.env.FFPROBE_PATH || 'ffprobe';
-const FONT = [process.env.VIDEO_FONT, '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/usr/share/fonts/TTF/DejaVuSans-Bold.ttf']
-  .find((f) => f && existsSync(f)) || null;
+const pick = (list) => list.find((f) => f && existsSync(f)) || null;
+const MONT_DIRS = ['/usr/share/fonts/opentype/montserrat', '/usr/share/fonts/truetype/montserrat'];
+const mont = (...names) => MONT_DIRS.flatMap((d) => names.flatMap((n) => [`${d}/Montserrat-${n}.otf`, `${d}/Montserrat-${n}.ttf`]));
+const FONT = pick([process.env.VIDEO_FONT, ...mont('ExtraBold', 'Bold'), '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/usr/share/fonts/TTF/DejaVuSans-Bold.ttf']);
+const FONT_MED = pick([...mont('SemiBold', 'Medium'), FONT]);
+const FONT_DIR = FONT ? dirname(FONT) : null;
+const FONT_NAME = FONT && /montserrat/i.test(FONT) ? 'Montserrat' : 'DejaVu Sans';
 
 export const VIDEO_LIMITS = { maxClips: 10, maxClipBytes: 20 * 1024 * 1024, maxTotalSec: 90 };
 const W = 1080, H = 1920;
+const XFADE = 0.35; // bo'laklar orasidagi silliq o'tish
+const MIN_SEG = 1.2;
+const INTRO_SEC = 2.2, OUTRO_SEC = 3;
+const ACCENT = '#C8A46A'; // brendning oltin-yog'och aksenti
 
-const workRoot = () => process.env.VIDEO_WORK_DIR || (existsSync('/var/lib/airoconcept') ? '/var/lib/airoconcept/video' : join(tmpdir(), 'airo-video'));
+const BASE_DIR = existsSync('/var/lib/airoconcept') ? '/var/lib/airoconcept' : null;
+const workRoot = () => process.env.VIDEO_WORK_DIR || (BASE_DIR ? join(BASE_DIR, 'video') : join(tmpdir(), 'airo-video'));
+/** Brend rang palitrasi (.cube LUT): /var/lib/airoconcept/brand.cube yoki VIDEO_LUT. Bo'lmasa — o'rnatilgan iliq grade */
+const lutFile = () => pick([process.env.VIDEO_LUT, BASE_DIR && join(BASE_DIR, 'brand.cube')]);
+const brandName = async () => ((await getSettingValue('video_brand')) || process.env.VIDEO_BRAND || 'AIRO CONCEPT').slice(0, 30);
 
 /** ffmpeg serverda bormi */
 export async function ffmpegReady() {
@@ -51,7 +77,7 @@ async function download(fileId, dest) {
   if (f.file_path.startsWith('/') && existsSync(f.file_path)) { await writeFile(dest, await readFile(f.file_path)); return; }
   const { token } = telegramState();
   const res = await fetch(`${config.telegramApiBase}/file/bot${token}/${f.file_path}`, { signal: AbortSignal.timeout(5 * 60_000) });
-  if (!res.ok) throw new Error(`Klipni yuklab bo‘lmadi (${res.status})`);
+  if (!res.ok) throw new Error(`Faylni yuklab bo‘lmadi (${res.status})`);
   await writeFile(dest, Buffer.from(await res.arrayBuffer()));
 }
 
@@ -68,22 +94,40 @@ async function probe(file) {
   };
 }
 
+async function frameAt(file, t, jpg, width = 480) {
+  await run(FFMPEG, ['-y', '-v', 'error', '-ss', Math.max(0, t).toFixed(2), '-i', file, '-frames:v', '1', '-vf', `scale=${width}:-2`, '-q:v', width > 600 ? '2' : '6', jpg], { timeout: 60_000 });
+  return existsSync(jpg);
+}
+
 /** Klipdan teng oraliqda kadrlar (Claude ko'rishi uchun) */
-async function frames(file, duration, dir, idx) {
-  const n = Math.min(10, Math.max(4, Math.round(duration / 1.5)));
+async function frames(file, duration, dir, idx, max = 10) {
+  const n = Math.min(max, Math.max(3, Math.round(duration / 1.5)));
   const out = [];
   for (let k = 0; k < n; k++) {
     const t = Math.max(0, Math.min(duration - 0.1, (duration * (k + 0.5)) / n));
     const jpg = join(dir, `f${idx}_${k}.jpg`);
-    await run(FFMPEG, ['-y', '-v', 'error', '-ss', t.toFixed(2), '-i', file, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '6', jpg], { timeout: 60_000 });
-    if (existsSync(jpg)) out.push({ t: Number(t.toFixed(1)), data: (await readFile(jpg)).toString('base64') });
+    if (await frameAt(file, t, jpg)) out.push({ t: Number(t.toFixed(1)), data: (await readFile(jpg)).toString('base64') });
   }
   return out;
 }
 
+/** Sahnalar bo'yicha kadrlar: har sahna o'rtasidan bittadan (PySceneDetect bo'lmasa — teng oraliqda) */
+async function sceneFrames(clip, dir, idx, quota) {
+  let scenes = (await detectScenes(clip.file))?.filter(([s, e]) => e - s >= 0.6) || [];
+  if (scenes.length < 2) return { scenes: null, frames: await frames(clip.file, clip.duration, dir, idx, quota) };
+  if (scenes.length > quota) scenes = Array.from({ length: quota }, (_, k) => scenes[Math.floor((k * scenes.length) / quota)]);
+  const out = [];
+  for (const [k, [s, e]] of scenes.entries()) {
+    const t = (s + e) / 2;
+    const jpg = join(dir, `f${idx}_${k}.jpg`);
+    if (await frameAt(clip.file, t, jpg)) out.push({ t: Number(t.toFixed(1)), scene: [Number(s.toFixed(1)), Number(e.toFixed(1))], data: (await readFile(jpg)).toString('base64') });
+  }
+  return { scenes, frames: out };
+}
+
 /**
  * Ekrandagi yozuvni tozalash: emoji va shrift chizolmaydigan belgilar olib tashlanadi
- * (aks holda DejaVu shriftida «□» kvadrat chiqadi).
+ * (aks holda «□» kvadrat chiqadi).
  */
 export function cleanCaption(text) {
   return String(text || '')
@@ -103,83 +147,306 @@ function wrap(text, width = 18) {
   return lines.slice(0, 2).join('\n');
 }
 
-const XFADE = 0.35; // bo'laklar orasidagi silliq o'tish (qora "miltillash" o'rniga)
-const MIN_SEG = 1.2;
+const FIT = `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=30`;
+/** Rang: brend LUT yoki iliq «premium» grade (yog'och tonlari, yumshoq kontrast, sezilmas vinyetka) */
+function grade() {
+  const lut = lutFile();
+  return lut
+    ? `lut3d=file='${lut}':interp=tetrahedral,unsharp=5:5:0.35`
+    : 'eq=contrast=1.07:saturation=1.08:gamma=0.98,colorbalance=rs=0.025:bs=-0.025:rh=0.03:bh=-0.03,vignette=angle=0.32,unsharp=5:5:0.35';
+}
+const AUDIO_FMT = 'aformat=sample_rates=44100:channel_layouts=stereo';
+/** Nutq: past shovqinni kesish, kompressiya, ravshanlik */
+const VOICE_FX = 'highpass=f=80,acompressor=threshold=-20dB:ratio=3:attack=5:release=120:makeup=2,equalizer=f=3200:t=q:w=1.2:g=2';
 
-/** Bitta bo'lak: 9:16 ga moslash, rang korreksiyasi, zamonaviy subtitr (qutisiz, kontur + soya, silliq paydo bo'ladi) */
-async function renderSegment(seg, clip, dir, i) {
+/** Premium yozuv: pastdan sirpanib, silliq paydo bo'ladi (kontursiz, yumshoq soya) */
+async function titleLayer(dir, name, text, { size = 62, y = 'h*0.72', dur, delay = 0.2, font = FONT, color = 'white', upper = true }) {
+  const t = cleanCaption(text);
+  if (!t || !font) return '';
+  const f = join(dir, `${name}.txt`);
+  await writeFile(f, wrap(upper ? t.toUpperCase() : t, size > 80 ? 14 : 20));
+  const end = Math.max(delay + 0.5, dur - XFADE - 0.05).toFixed(2);
+  const p = `min(1,max(0,(t-${delay})/0.45))`;
+  return `,drawtext=fontfile='${font}':textfile='${f}':fontcolor=${color}:fontsize=${size}:line_spacing=${Math.round(size / 4)}`
+    + ':shadowx=0:shadowy=4:shadowcolor=black@0.55:borderw=2:bordercolor=black@0.3'
+    + `:x=(w-text_w)/2:y='${y}-text_h/2+40*(1-${p})'`
+    + `:alpha='max(0,min(1,min((t-${delay})/0.45,(${end}-t)/0.3)))'`;
+}
+
+/** Gapirmasdan olingan bo'lak: 9:16, barqarorlashtirish (kerak bo'lsa), rang, premium yozuv */
+async function renderShot(seg, clip, dir, i, { caption = true } = {}) {
   const dur = seg.end - seg.start;
   const out = join(dir, `seg${i}.mp4`);
-  let vf = `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=30`
-    + ',eq=contrast=1.06:saturation=1.12:brightness=0.01,unsharp=5:5:0.5';
-  const caption = cleanCaption(seg.caption);
-  if (caption && FONT) {
-    const txt = join(dir, `cap${i}.txt`);
-    await writeFile(txt, wrap(caption.toUpperCase()));
-    const fadeIn = 0.3, fadeOut = 0.25, end = Math.max(fadeIn + 0.1, dur - XFADE).toFixed(2);
-    vf += `,drawtext=fontfile='${FONT}':textfile='${txt}':fontcolor=white:fontsize=66:line_spacing=14`
-      + ':borderw=5:bordercolor=black@0.55:shadowx=0:shadowy=5:shadowcolor=black@0.45'
-      + `:x=(w-text_w)/2:y=h*0.73-text_h/2`
-      + `:alpha='max(0,min(1,min((t-0.15)/${fadeIn},(${end}-t)/${fadeOut})))'`;
+  let pre = '';
+  if (seg.stabilize && (await toolsStatus()).vidstab) {
+    const trf = join(dir, `stab${i}.trf`);
+    try {
+      await run(FFMPEG, ['-y', '-v', 'error', '-ss', seg.start.toFixed(2), '-t', dur.toFixed(2), '-i', clip.file,
+        '-vf', `vidstabdetect=shakiness=6:accuracy=12:result='${trf}'`, '-f', 'null', '-'], { timeout: 5 * 60_000 });
+      if (existsSync(trf)) pre = `vidstabtransform=input='${trf}':smoothing=20:zoom=4,`;
+    } catch (e) { console.error('[vidstab]', e.message); }
   }
+  let vf = `${pre}${FIT},${grade()}`;
+  if (caption) vf += await titleLayer(dir, `cap${i}`, seg.caption, { dur });
   const args = ['-y', '-v', 'error', '-ss', seg.start.toFixed(2), '-t', dur.toFixed(2), '-i', clip.file];
   if (!clip.hasAudio) args.push('-f', 'lavfi', '-t', dur.toFixed(2), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100');
-  args.push('-map', '0:v:0', '-map', clip.hasAudio ? '0:a:0' : '1:a:0', '-vf', vf,
-    '-af', 'aformat=sample_rates=44100:channel_layouts=stereo',
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
+  args.push('-map', '0:v:0', '-map', clip.hasAudio ? '0:a:0' : '1:a:0', '-vf', vf, '-af', AUDIO_FMT,
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-b:a', '160k', '-t', dur.toFixed(2), out);
-  await run(FFMPEG, args, { timeout: 5 * 60_000 });
+  await run(FFMPEG, args, { timeout: 8 * 60_000 });
   return out;
 }
 
+// ---------------------------------------------------------------- Intro / outro kartochkalari
+const htmlEsc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/** HyperFrames kompozitsiyasi: fon kadri sekin yaqinlashadi, brend, sarlavha, oltin chiziq, izoh — GSAP animatsiyasi */
+function cardHtml({ title, sub, brand, dur }) {
+  const clip = (track) => `class="clip" data-start="0" data-duration="${dur}" data-track-index="${track}"`;
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:${W}px;height:${H}px;overflow:hidden;background:#000}
+#stage{position:relative;width:${W}px;height:${H}px;overflow:hidden;font-family:Montserrat,'DejaVu Sans',sans-serif}
+#bg{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;filter:brightness(.55) saturate(1.05)}
+#shade{position:absolute;left:0;top:0;width:100%;height:100%;background:linear-gradient(180deg,rgba(0,0,0,.25) 0%,rgba(0,0,0,.05) 40%,rgba(0,0,0,.7) 100%)}
+#brand{position:absolute;top:230px;left:0;right:0;text-align:center;color:#EAD9B8;letter-spacing:14px;font-size:34px;font-weight:600}
+#title{position:absolute;left:80px;right:80px;top:760px;color:#fff;font-size:100px;line-height:1.06;font-weight:800;text-align:center;text-transform:uppercase}
+#line{position:absolute;left:430px;top:1050px;width:220px;height:6px;background:${ACCENT};transform-origin:50% 50%}
+#sub{position:absolute;left:80px;right:80px;top:1100px;color:#F4EEE4;font-size:48px;font-weight:500;text-align:center}
+</style></head><body>
+<div id="stage" data-composition-id="card" data-start="0" data-duration="${dur}" data-width="${W}" data-height="${H}" data-fps="30">
+<img id="bg" ${clip(0)} src="bg.jpg">
+<div id="shade" ${clip(1)}></div>
+<div id="brand" ${clip(2)}>${htmlEsc(brand)}</div>
+<div id="title" ${clip(3)}>${htmlEsc(title)}</div>
+<div id="line" ${clip(4)}></div>
+<div id="sub" ${clip(5)}>${htmlEsc(sub)}</div>
+<script src="gsap.min.js"></script>
+<script>
+const tl = gsap.timeline({ paused: true });
+tl.fromTo('#bg', { scale: 1.14 }, { scale: 1.0, duration: ${dur}, ease: 'none' }, 0)
+  .from('#brand', { opacity: 0, y: -24, duration: 0.6, ease: 'power2.out' }, 0.1)
+  .from('#title', { opacity: 0, y: 70, duration: 0.8, ease: 'power3.out' }, 0.25)
+  .from('#line', { scaleX: 0, duration: 0.7, ease: 'power2.out' }, 0.6)
+  .from('#sub', { opacity: 0, y: 30, duration: 0.6, ease: 'power2.out' }, 0.8);
+window.__timelines = window.__timelines || {};
+window.__timelines.card = tl;
+</script>
+</div></body></html>`;
+}
+
+async function renderCard({ title, sub, bg, dur, kind }, dir, i) {
+  const out = join(dir, `card${i}.mp4`);
+  const brand = await brandName();
+  const gsap = gsapFile();
+  if (!bg || !existsSync(bg)) { // fon kadri olinmagan bo'lsa — to'q yog'och rangidagi fon
+    bg = join(dir, `card_bg${i}.jpg`);
+    await run(FFMPEG, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x2A211B:s=${W}x${H}`, '-frames:v', '1', bg], { timeout: 30_000 });
+  }
+  if (gsap) {
+    const pdir = join(dir, `hf${i}`);
+    await mkdir(pdir, { recursive: true });
+    await copyFile(bg, join(pdir, 'bg.jpg'));
+    await copyFile(gsap, join(pdir, 'gsap.min.js'));
+    await writeFile(join(pdir, 'index.html'), cardHtml({ title: cleanCaption(title), sub: cleanCaption(sub), brand, dur }));
+    const raw = join(pdir, 'out.mp4');
+    if (await hyperframesRender(pdir, raw)) {
+      try {
+        await run(FFMPEG, ['-y', '-v', 'error', '-i', raw, '-f', 'lavfi', '-t', dur.toFixed(2), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+          '-map', '0:v:0', '-map', '1:a:0', '-vf', `${FIT},format=yuv420p`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17',
+          '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-t', dur.toFixed(2), out], { timeout: 3 * 60_000 });
+        if (existsSync(out)) return out;
+      } catch (e) { console.error('[card]', e.message); }
+    }
+  }
+  // Zaxira: ffmpeg bilan (xiralashgan fon, Ken Burns, animatsiyali yozuvlar)
+  return renderStill({ file: bg, dur, move: kind === 'intro' ? 'zoom_in' : 'zoom_out', card: { title, sub, brand } }, dir, `c${i}`);
+}
+
+// ---------------------------------------------------------------- Musiqa, zarbalar, diktor, subtitr
+/** Musiqani tayyorlash: tanlangan joyidan (namunada eshitilgan qism), boshidagi jimliksiz */
+async function prepMusic(file, start, dir, len) {
+  const out = join(dir, `music_${Date.now()}.wav`);
+  await run(FFMPEG, ['-y', '-v', 'error', '-ss', Math.max(0, start).toFixed(1), '-i', file, '-t', len.toFixed(1),
+    '-af', `silenceremove=start_periods=1:start_threshold=-45dB,${AUDIO_FMT}`, out], { timeout: 2 * 60_000 });
+  return out;
+}
+
+/** Namunada eshitilgan joy (music.js previewFile bilan bir xil hisob) — video ham shu joydan boshlanadi */
+const previewStart = (c) => (c?.src === 'own' || !c?.duration ? 0 : c.duration > 70 ? Math.min(c.duration * 0.25, c.duration - 35) : 0);
+
 /**
- * Bo'laklarni bitta videoga yig'ish: crossfade o'tishlar, boshida/oxirida yumshoq fade,
- * fon musiqasi (bo'lsa — asl shovqin pasaytiriladi), ovoz balandligini normallashtirish.
+ * Kesishlarni musiqa zarbasiga moslash: har «moslashuvchan» bo'lakni eng yaqin (oldingi) zarbagacha qisqartiramiz,
+ * shunda o'tish (crossfade) o'rtasi aynan zarbaga tushadi.
  */
-async function assemble(parts, dir, music) {
+function beatFit(durs, flex, beats, D) {
+  const use = [...durs];
+  let cursor = 0;
+  for (let i = 0; i < durs.length; i++) {
+    if (flex[i] && i < durs.length - 1) {
+      const lo = cursor + MIN_SEG, hi = cursor + durs[i] - D / 2;
+      const cands = beats.filter((b) => b >= lo && b <= hi);
+      if (cands.length) use[i] = Math.max(MIN_SEG, Math.min(durs[i], cands[cands.length - 1] - cursor + D / 2));
+    }
+    cursor += use[i] - D;
+  }
+  return use;
+}
+
+/** Diktor: har gap alohida ovozlanadi va ketma-ket joylanadi → bitta ovoz yo'lagi + gaplar vaqtlari */
+async function buildVoice(lines, dir, voice, startAt) {
+  const parts = [];
+  for (const [k, text] of lines.entries()) {
+    const mp3 = join(dir, `vo${k}.mp3`);
+    if (await speak(text, mp3, voice).catch(() => false)) parts.push({ file: mp3, dur: (await probe(mp3)).duration, text });
+  }
+  if (!parts.length) return null;
+  let t = startAt;
+  const timed = parts.map((p) => { const r = { ...p, start: t, end: t + p.dur }; t += p.dur + 0.35; return r; });
+  const out = join(dir, 'voice.wav');
+  const args = ['-y', '-v', 'error'];
+  for (const p of timed) args.push('-i', p.file);
+  const f = timed.map((p, k) => { const ms = Math.round(p.start * 1000); return `[${k}:a]${AUDIO_FMT},adelay=${ms}|${ms}[d${k}]`; });
+  f.push(timed.length > 1 ? `${timed.map((_, k) => `[d${k}]`).join('')}amix=inputs=${timed.length}:normalize=0:duration=longest[o]` : '[d0]anull[o]');
+  args.push('-filter_complex', f.join(';'), '-map', '[o]', out);
+  await run(FFMPEG, args, { timeout: 2 * 60_000 });
+  return { file: out, lines: timed.map(({ start, end, text }) => ({ start, end, text })), end: t };
+}
+
+const assTime = (s) => {
+  const cs = Math.max(0, Math.round(s * 100));
+  return `${Math.floor(cs / 360000)}:${String(Math.floor(cs / 6000) % 60).padStart(2, '0')}:${String(Math.floor(cs / 100) % 60).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
+};
+const assText = (s) => String(s).replace(/[{}\\]/g, '').replace(/\s+/g, ' ').trim();
+const ACCENT_ASS = '&H006AA4C8&'; // #C8A46A → &HBBGGRR
+
+/** Gapdagi so'zlarga taxminiy vaqt (diktor matni uchun — uzunligiga qarab) */
+function wordsFromLine(text, start, end) {
+  const ws = assText(text).split(' ').filter(Boolean);
+  const total = ws.reduce((a, w) => a + w.length + 1, 0) || 1;
+  let t = start;
+  return ws.map((w) => { const d = ((w.length + 1) / total) * (end - start); const r = [t, t + d, w]; t += d; return r; });
+}
+
+/**
+ * Karaoke-subtitr (ASS): 2–4 so'zli iboralar, aytilayotgan so'z oltin rangda va biroz kattalashadi.
+ * words: [[start, end, word]] — yakuniy video vaqtida
+ */
+async function writeAss(words, file) {
+  const chunks = [];
+  let cur = [];
+  for (const [k, w] of words.entries()) {
+    cur.push(w);
+    const next = words[k + 1];
+    const endSentence = /[.!?…]$/.test(w[2]);
+    const chars = cur.reduce((a, x) => a + x[2].length + 1, 0);
+    if (cur.length >= 4 || !next || endSentence || next[0] - w[1] > 0.5 || chars > 24) { chunks.push(cur); cur = []; }
+  }
+  const ev = [];
+  for (const [ci, ch] of chunks.entries()) {
+    const texts = ch.map((w) => assText(w[2]).toUpperCase());
+    const nextChunk = chunks[ci + 1]?.[0]?.[0] ?? Infinity;
+    ch.forEach((w, j) => {
+      const s = w[0];
+      const e = j < ch.length - 1 ? ch[j + 1][0] : Math.min(w[1] + 0.25, nextChunk); // keyingi ibora bilan ustma-ust tushmasin
+      if (e - s < 0.04) return;
+      const line = texts.map((t, k) => (k === j ? `{\\c${ACCENT_ASS}\\fscx108\\fscy108}${t}{\\c&H00FFFFFF&\\fscx100\\fscy100}` : t)).join(' ');
+      ev.push(`Dialogue: 0,${assTime(s)},${assTime(e)},Sub,,0,0,0,,${line}`);
+    });
+  }
+  await writeFile(file, [
+    '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${W}`, `PlayResY: ${H}`, 'ScaledBorderAndShadow: yes', 'WrapStyle: 0', '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    `Style: Sub,${FONT_NAME},76,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,5,3,2,90,90,560,1`, '',
+    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ...ev, '',
+  ].join('\n'));
+  return file;
+}
+
+// ---------------------------------------------------------------- Yakuniy yig'ish
+/**
+ * Bo'laklarni bitta videoga yig'ish.
+ * opts.mode: 'broll' | 'talk' | 'motion' | 'ai' — talk'da kesishlar keskin (nutq buzilmasin), boshqalarda crossfade
+ * opts.flex: qaysi bo'laklarni musiqa zarbasiga moslab qisqartirish mumkin
+ * opts.music: { file, start } — fon musiqasi; opts.voice: diktor yo'lagi fayli; opts.ass: subtitr fayli
+ */
+async function assemble(parts, dir, opts = {}) {
+  const { music = null, mode = 'broll', flex = [], voice = null, ass = null } = opts;
+  const talk = mode === 'talk';
   const durs = [];
   for (const p of parts) durs.push((await probe(p)).duration);
   const n = parts.length;
-  const D = n > 1 ? XFADE : 0;
-  const total = durs.reduce((a, b) => a + b, 0) - D * (n - 1);
+  const D = !talk && n > 1 ? XFADE : 0;
+  const est = durs.reduce((a, b) => a + b, 0);
+  let musicFile = null;
+  let use = [...durs];
+  if (music?.file) {
+    musicFile = await prepMusic(music.file, music.start || 0, dir, est + 8);
+    if (!talk) {
+      const b = await detectBeats(musicFile, est + 8);
+      if (b?.beats?.length > 4) use = beatFit(durs, flex, b.beats, D);
+    }
+  }
+  const total = use.reduce((a, b) => a + b, 0) - D * (n - 1);
   const args = ['-y', '-v', 'error'];
   for (const p of parts) args.push('-i', p);
-  if (music) args.push('-stream_loop', '-1', '-i', music);
+  let idx = n;
+  const mIn = musicFile ? idx++ : -1;
+  if (musicFile) args.push('-stream_loop', '-1', '-i', musicFile);
+  const vIn = voice ? idx++ : -1;
+  if (voice) args.push('-i', voice);
+
   const f = [];
   parts.forEach((_, i) => {
-    f.push(`[${i}:v]settb=AVTB,setpts=PTS-STARTPTS,fps=30,format=yuv420p[v${i}]`);
-    f.push(`[${i}:a]asetpts=PTS-STARTPTS,aformat=sample_rates=44100:channel_layouts=stereo[a${i}]`);
+    f.push(`[${i}:v]trim=duration=${use[i].toFixed(3)},setpts=PTS-STARTPTS,settb=AVTB,fps=30,format=yuv420p[v${i}]`);
+    f.push(`[${i}:a]atrim=duration=${use[i].toFixed(3)},asetpts=PTS-STARTPTS,${AUDIO_FMT}[a${i}]`);
   });
-  let vl = 'v0', al = 'a0', len = durs[0];
-  for (let i = 1; i < n; i++) {
-    const off = Math.max(0, len - D);
-    f.push(`[${vl}][v${i}]xfade=transition=fade:duration=${D}:offset=${off.toFixed(3)}[vx${i}]`);
-    f.push(`[${al}][a${i}]acrossfade=d=${D}[ax${i}]`);
-    vl = `vx${i}`; al = `ax${i}`; len = len + durs[i] - D;
+  let vl, al;
+  if (talk || n === 1) {
+    f.push(`${parts.map((_, i) => `[v${i}][a${i}]`).join('')}concat=n=${n}:v=1:a=1[vc][ac]`);
+    vl = 'vc'; al = 'ac';
+  } else {
+    vl = 'v0'; al = 'a0';
+    let len = use[0];
+    for (let i = 1; i < n; i++) {
+      const off = Math.max(0, len - D);
+      f.push(`[${vl}][v${i}]xfade=transition=fade:duration=${D}:offset=${off.toFixed(3)}[vx${i}]`);
+      f.push(`[${al}][a${i}]acrossfade=d=${D}[ax${i}]`);
+      vl = `vx${i}`; al = `ax${i}`; len = len + use[i] - D;
+    }
   }
   const outFade = Math.max(0, total - 0.6).toFixed(2);
-  f.push(`[${vl}]fade=t=in:st=0:d=0.4,fade=t=out:st=${outFade}:d=0.6[vout]`);
-  if (music) {
+  const subs = ass && (await toolsStatus()).libass ? `,ass=filename='${ass}'${FONT_DIR ? `:fontsdir='${FONT_DIR}'` : ''}` : '';
+  f.push(`[${vl}]fade=t=in:st=0:d=0.3,fade=t=out:st=${outFade}:d=0.6${subs}[vout]`);
+
+  // Ovoz: talk — nutq asosiy; broll — dastgoh shovqini fonda juda past; diktor bo'lsa musiqa pasayadi
+  const mix = [];
+  f.push(`[${al}]volume=${talk ? 1 : voice ? 0.06 : 0.12}[o]`);
+  mix.push('[o]');
+  if (musicFile) {
     const mEnd = Math.max(0, total - 1.8).toFixed(2);
-    f.push(`[${n}:a]aformat=sample_rates=44100:channel_layouts=stereo,silenceremove=start_periods=1:start_threshold=-45dB,atrim=0:${total.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=in:d=0.8,afade=t=out:st=${mEnd}:d=1.8[m]`);
-    f.push(`[${al}]volume=0.12[o]`); // dastgohlar shovqini fon sifatida juda past
-    f.push('[m][o]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11[aout]');
-  } else {
-    f.push(`[${al}]afade=t=out:st=${outFade}:d=0.6,loudnorm=I=-16:TP=-1.5:LRA=11[aout]`);
+    const mVol = talk ? 0.11 : voice ? 0.3 : 1;
+    f.push(`[${mIn}:a]${AUDIO_FMT},atrim=0:${total.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=in:d=0.5,afade=t=out:st=${mEnd}:d=1.8,volume=${mVol}[m]`);
+    mix.push('[m]');
   }
-  const out = join(dir, 'montaj.mp4');
+  if (voice) {
+    f.push(`[${vIn}:a]${AUDIO_FMT},apad,atrim=0:${total.toFixed(2)},asetpts=PTS-STARTPTS[vo]`);
+    mix.push('[vo]');
+  }
+  f.push(`${mix.join('')}${mix.length > 1 ? `amix=inputs=${mix.length}:duration=first:normalize=0,` : ''}afade=t=out:st=${outFade}:d=0.6,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
+
+  const out = join(dir, `montaj_${Date.now()}.mp4`);
   args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]',
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-pix_fmt', 'yuv420p', '-r', '30',
+    '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', '30',
     '-c:a', 'aac', '-ar', '44100', '-b:a', '192k', '-t', total.toFixed(2), '-movflags', '+faststart', out);
-  await run(FFMPEG, args, { timeout: 10 * 60_000 });
+  await run(FFMPEG, args, { timeout: 12 * 60_000 });
   return { out, total };
 }
 
-// ---------------------------------------------------------------- Fon musiqasi
-// Musiqa manbalari: (1) rahbar botga yuborgan audio fayl; (2) serverdagi kutubxona papkasi
-// (VIDEO_MUSIC_DIR yoki /var/lib/airoconcept/music) — fayl nomi kayfiyatni bildirsin,
-// masalan «modern-upbeat-corporate.mp3», «calm-piano-luxury.mp3». Faqat litsenziyasi bor musiqa qo'ying.
-// Musiqa endi avtomatik qo'yilmaydi: Claude kayfiyat va teglarni beradi (music_brief) → bot namunalar yuboradi →
+// ---------------------------------------------------------------- Claude Opus 5.5: umumiy qismlar
+// Musiqa avtomatik qo'yilmaydi: Claude kayfiyat va teglarni beradi (music_brief) → bot namunalar yuboradi →
 // rahbar eshitib tanlaydi → video shu musiqa bilan yig'iladi (music.js).
 const MUSIC_BRIEF = {
   type: 'object', additionalProperties: false, required: ['mood', 'tags'],
@@ -188,103 +455,388 @@ const MUSIC_BRIEF = {
     tags: { type: 'array', items: { type: 'string' }, description: '3–5 ta INGLIZCHA janr/kayfiyat tegi: corporate, upbeat, inspiring, modern, cinematic, lofi, house, piano, ambient, electronic, motivational' },
   },
 };
-const MUSIC_RULE = 'MUSIQA: music_brief da shu videoga eng mos fon musiqasi kayfiyati va inglizcha teglarni ber (trendga mos, zamonaviy, mebel brendiga munosib; ishlab chiqarish videosiga — ritmli, energik; interyer/mahsulotga — premium, yumshoq).';
+const MUSIC_RULE = 'MUSIQA: music_brief da shu videoga eng mos fon musiqasi kayfiyati va inglizcha teglarni ber (trendga mos, zamonaviy, mebel brendiga munosib; ishlab chiqarish videosiga — ritmli, energik; interyer/mahsulotga — premium, yumshoq; gapirilgan videoga — nutqqa xalal bermaydigan yumshoq fon).';
+const CARD = (what) => ({
+  type: 'object', additionalProperties: false, required: ['title', 'sub'],
+  properties: {
+    title: { type: 'string', description: `${what}: 1–4 so‘z, o‘zbek lotin, emoji yo‘q` },
+    sub: { type: 'string', description: '2–6 so‘z yoki bo‘sh' },
+  },
+});
+const VOICE_PROP = { type: 'array', items: { type: 'string' }, description: 'Diktor matni: gaplar ro‘yxati (o‘zbek LOTIN). Diktor so‘ralmagan bo‘lsa — bo‘sh massiv' };
+const voiceRule = (voice, seconds) => (voice
+  ? `DIKTOR: voiceover ga ${Math.max(3, Math.round(seconds / 6))} ta atrofida qisqa, ta’sirli gap yoz (o‘zbek lotin, oddiy va ravon, reklama diktori uslubida; jami taxminan ${Math.round(seconds * 2.1)} so‘z — video uzunligiga sig‘sin). Raqam va qisqartmalarni so‘z bilan yoz. Birinchi gap — qiziqtiruvchi, oxirgisi — chaqiriq.`
+  : 'DIKTOR so‘ralmagan: voiceover — bo‘sh massiv.');
+const BASE_RULES = [
+  'Sen Airo Concept (buyurtma mebel) brendining premium video montajchisi va rejissyorisan (Instagram Reels / TikTok, 9:16).',
+  'Premium montaj qoidalari: birinchi 1.5–2.5 soniya — eng kuchli «hook» kadr; ritm — bo‘laklar 1.2–3.5 s; bir xil burchakdagi kadrlarni ketma-ket qo‘yma;',
+  'harakat yo‘nalishi va shakli mos kadrlarni ulab «match cut» qil; xira, qorong‘i, keraksiz, odam kamerani to‘sgan joylarni tashla; oxirida tayyor mahsulotning eng chiroyli kadri.',
+];
 
-// ---------------------------------------------------------------- Claude Opus 5.5: montaj rejasi
-const planSchema = (tracks) => ({
+// ---------------------------------------------------------------- 1) Gapirmasdan olingan kliplar (B-roll montaj)
+const brollSchema = () => ({
   type: 'object',
   additionalProperties: false,
-  required: ['title', 'segments', 'post', 'music_brief'],
+  required: ['title', 'intro', 'segments', 'outro', 'voiceover', 'post', 'music_brief'],
   properties: {
     music_brief: MUSIC_BRIEF,
     title: { type: 'string', description: 'Video nomi (qisqa)' },
+    intro: CARD('Intro sarlavha (mavzu, masalan «Oshxona qanday yasaladi»)'),
     segments: {
       type: 'array',
       description: 'Montaj tartibida bo‘laklar',
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['clip', 'start', 'end', 'caption'],
+        required: ['clip', 'start', 'end', 'caption', 'stabilize'],
         properties: {
           clip: { type: 'integer', description: 'Klip raqami (1 dan boshlab)' },
           start: { type: 'number', description: 'Boshlanish, soniya' },
           end: { type: 'number', description: 'Tugash, soniya' },
-          caption: { type: 'string', description: 'Ekrandagi yozuv: 1–4 so‘z, o‘zbekcha lotin, emoji va belgilarsiz; yoki bo‘sh satr' },
+          caption: { type: 'string', description: 'Ekrandagi yozuv: 1–4 so‘z, o‘zbek lotin, emoji va belgilarsiz; yoki bo‘sh satr' },
+          stabilize: { type: 'boolean', description: 'Kadr qo‘lda olingan va titrayotgan bo‘lsa true' },
         },
       },
     },
+    outro: CARD('Chaqiriq (masalan «Bepul o‘lchov»)'),
+    voiceover: VOICE_PROP,
     post: { type: 'string', description: 'Instagram/Telegram post matni va 5–8 xeshteg' },
   },
 });
 
-async function makePlan(clips, topic, tracks) {
+async function makeBrollPlan(clips, topic, voice) {
   const content = [{
     type: 'text',
     text: `RAHBAR KO‘RSATMALARI (eng muhim — albatta bajar):\n${topic || 'Mebel brendi uchun Instagram Reels'}\n\n`
-      + `Quyida ${clips.length} ta klip. Har biri uchun davomiyligi va undan olingan kadrlar (vaqti bilan) berilgan — `
-      + 'har bir kadrni diqqat bilan ko‘rib, unda qaysi jarayon (yoki mahsulot) ekanini aniqla.\n'
-      + clips.map((c, i) => `Klip ${i + 1}: ${c.duration.toFixed(1)} soniya${c.hasAudio ? ', ovozi bor' : ', ovozsiz'}`).join('\n')
-      + (tracks.length ? `\n\nFon musiqasi kutubxonasi (mavzuga eng mosini tanla):\n${tracks.join('\n')}` : ''),
+      + `Quyida ${clips.length} ta klip. Har biri uchun davomiyligi va kadrlar berilgan (sahna aniqlangan bo‘lsa — har sahnadan bittadan, sahna chegaralari bilan). `
+      + 'Har bir kadrni diqqat bilan ko‘rib, unda qaysi jarayon (yoki mahsulot) ekanini aniqla.\n'
+      + clips.map((c, i) => `Klip ${i + 1}: ${c.duration.toFixed(1)} soniya${c.hasAudio ? ', ovozi bor' : ', ovozsiz'}${c.scenes ? `, ${c.scenes.length} ta sahna` : ''}`).join('\n'),
   }];
   clips.forEach((c, i) => {
     for (const f of c.frames) {
-      content.push({ type: 'text', text: `Klip ${i + 1}, ${f.t} s:` });
+      content.push({ type: 'text', text: f.scene ? `Klip ${i + 1}, sahna ${f.scene[0]}–${f.scene[1]} s (kadr ${f.t} s):` : `Klip ${i + 1}, ${f.t} s:` });
       content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.data } });
     }
   });
   return opusCall({
     system: [
-      'Sen buyurtmaga mebel ishlab chiqaruvchi Airo Concept brendi uchun tajribali professional video montajchisan (Reels/TikTok).',
-      'Vazifa: berilgan kliplardan vertikal (9:16) 20–40 soniyalik, ritmli, hikoya ko‘rinishidagi montaj rejasini tuz.',
-      '',
-      'HIKOYA: agar kliplar ishlab chiqarish haqida bo‘lsa — videoni «mebel qanday tug‘iladi» hikoyasi sifatida XRONOLOGIK tartibla:',
-      'xom ashyo / plitalar ombori → bichish (kesish) → kromkalash → parmalash / CNC → yig‘ish → tayyor mahsulot yoki qadoqlash.',
-      'Har bir kadrda qaysi bosqich ekanini aniqlab, kliplar yuborilgan tartibga emas, shu jarayon tartibiga qarab joylashtir.',
-      '',
-      'KADRLAR: birinchi bo‘lak (hook, 1.5–2.5 s) — eng ta’sirli, dinamik va chiroyli kadr. Har bir bo‘lak 1.2–4 soniya (ritm uchun qisqa).',
-      'Faqat aniq, yorug‘, harakat bor kadrlarni ol; xira, qorong‘i, silkingan, takror, odam kamerani to‘sgan yoki «hech narsa bo‘lmayotgan» joylarni tashla.',
-      'start va end klip davomiyligi ichida bo‘lsin; bir klipdan bir necha bo‘lak olish mumkin.',
-      '',
-      'YOZUVLAR (subtitr): har 2–3 bo‘lakda bitta, 1–4 so‘z, o‘zbek lotin, EMOJI va maxsus belgilarsiz.',
-      'Jarayon nomini yoz: «Plitalarni bichish», «Kromkalash», «Aniq o‘lchov», «Yig‘ish», «Sifat nazorati».',
-      'Chaqiriqni (CTA) boshida qo‘yma — faqat OXIRGI bo‘lakda: masalan «Bepul o‘lchov — Directga yozing».',
+      ...BASE_RULES,
+      'Vazifa: berilgan kliplardan 20–45 soniyalik (intro va outro kartochkalaridan tashqari) ritmli, hikoya ko‘rinishidagi montaj rejasini tuz.',
+      'HIKOYA: kliplar ishlab chiqarish haqida bo‘lsa — «mebel qanday tug‘iladi» hikoyasi, XRONOLOGIK tartibda:',
+      'xom ashyo / plitalar → bichish → kromkalash → parmalash / CNC → yig‘ish → o‘rnatish → tayyor interyer. Kliplar yuborilgan tartibga emas, jarayon tartibiga qarab joyla.',
+      'Bo‘lak bitta sahna ichida bo‘lsin (sahna chegarasidan o‘tmasin). start va end klip davomiyligi ichida; bir klipdan bir necha bo‘lak olish mumkin.',
+      'Musiqa zarbalariga moslab bo‘laklar biroz qisqartirilishi mumkin — shuning uchun har bo‘lakni 0.3–0.5 s zaxira bilan uzunroq ol.',
+      'YOZUVLAR: har 2–3 bo‘lakda bitta, 1–4 so‘z, jarayon nomi: «Aniq bichish», «Kromkalash», «Yig‘ish», «Sifat nazorati». Diktor bo‘lsa yozuvlar shart emas.',
+      'INTRO va OUTRO — alohida animatsiyali kartochkalar: intro — mavzu sarlavhasi; outro — chaqiriq (CTA faqat shu yerda).',
+      voiceRule(voice, 32),
       MUSIC_RULE,
-    ].filter((s) => s !== '').join('\n'),
+    ].join('\n'),
     content,
-    schema: planSchema(tracks),
+    schema: brollSchema(),
     effort: 'high',
     maxTokens: 16000,
     purpose: 'bot:video',
   });
 }
 
-function cleanPlan(plan, clips, tracks = []) {
+function cleanBrollPlan(plan, clips) {
   const segs = [];
   let total = 0;
   for (const s of plan.segments || []) {
     const c = clips[Number(s.clip) - 1];
     if (!c) continue;
-    let start = Math.max(0, Number(s.start) || 0);
+    const start = Math.max(0, Number(s.start) || 0);
     let end = Math.min(c.duration - 0.05, Number(s.end) || 0);
     if (end - start > 6) end = start + 6;
-    if (end - start < MIN_SEG) continue; // o'tish (crossfade) uchun bo'lak yetarlicha uzun bo'lsin
+    if (end - start < MIN_SEG) continue;
     if (total + (end - start) > VIDEO_LIMITS.maxTotalSec) break;
     total += end - start;
-    segs.push({ clipIndex: Number(s.clip) - 1, start, end, caption: String(s.caption || '').slice(0, 80) });
+    segs.push({ clipIndex: Number(s.clip) - 1, start, end, caption: String(s.caption || '').slice(0, 80), stabilize: !!s.stabilize });
   }
   if (!segs.length) {
-    // reja yaroqsiz bo'lsa — har klipning o'rtasidan 4 soniyadan
     for (const [i, c] of clips.entries()) {
       const len = Math.min(3, c.duration - 0.05);
       if (len < MIN_SEG) continue;
       const start = Math.max(0, c.duration / 2 - len / 2);
-      segs.push({ clipIndex: i, start, end: start + len, caption: '' });
+      segs.push({ clipIndex: i, start, end: start + len, caption: '', stabilize: false });
     }
   }
-  return { title: String(plan.title || 'Montaj').slice(0, 100), post: String(plan.post || ''), segments: segs, total, musicBrief: plan.music_brief || null };
+  return segs;
 }
 
-// ---------------------------------------------------------------- Asosiy jarayon (navbat bilan, bittadan)
+async function loadClips(clips, dir) {
+  const info = [];
+  for (const [i, c] of clips.entries()) {
+    const file = join(dir, `clip${i}`);
+    await download(c.fileId, file);
+    const p = await probe(file);
+    if (!p.hasVideo || p.duration < 0.5) throw new Error(`${i + 1}-klip video emas yoki juda qisqa`);
+    info.push({ file, ...p });
+  }
+  return info;
+}
+
+async function brollJob({ chatId, clips, topic, music, voice, dir }) {
+  await say(chatId, `📥 ${clips.length} ta klip yuklanmoqda…`);
+  const info = await loadClips(clips, dir);
+  const quota = Math.max(3, Math.floor(40 / info.length));
+  await say(chatId, '🔎 Kliplar sahnalarga bo‘linmoqda…');
+  for (const [i, c] of info.entries()) Object.assign(c, await sceneFrames(c, dir, i, quota));
+  const { file: userMusic } = await resolveMusic(music, dir);
+
+  await say(chatId, '🧠 Claude Opus 5.5 kadrlarni ko‘rib, montaj rejasini tuzmoqda…');
+  const plan = await makeBrollPlan(info, topic, voice);
+  const segs = cleanBrollPlan(plan, info);
+  if (!segs.length) throw new Error('Kliplar juda qisqa — har biri kamida 2 soniya bo‘lsin');
+
+  await say(chatId, `✂️ Montaj: ${segs.length} ta bo‘lak — rang, barqarorlashtirish va yozuvlar…`);
+  const parts = [], flex = [];
+  const first = segs[0], last = segs[segs.length - 1];
+  const introBg = join(dir, 'intro_bg.jpg'), outroBg = join(dir, 'outro_bg.jpg');
+  await frameAt(info[first.clipIndex].file, (first.start + first.end) / 2, introBg, 1080);
+  await frameAt(info[last.clipIndex].file, (last.start + last.end) / 2, outroBg, 1080);
+  parts.push(await renderCard({ ...cardOf(plan.intro, plan.title), bg: introBg, dur: INTRO_SEC, kind: 'intro' }, dir, 0)); flex.push(false);
+  for (const [i, s] of segs.entries()) { parts.push(await renderShot(s, info[s.clipIndex], dir, i, { caption: !voice })); flex.push(true); }
+  parts.push(await renderCard({ ...cardOf(plan.outro, 'Bepul o‘lchov', 'Directga yozing'), bg: outroBg, dur: OUTRO_SEC, kind: 'outro' }, dir, 1)); flex.push(false);
+
+  const extra = await voiceAndSubs(chatId, plan.voiceover, voice, dir, INTRO_SEC - XFADE + 0.2);
+  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief }, userMusic, { mode: 'broll', flex, ...extra });
+}
+
+const cardOf = (c, title, sub = '') => ({ title: c?.title || title || 'Airo Concept', sub: c?.sub ?? sub });
+
+/** Diktor (so'ralgan bo'lsa) va uning subtitri */
+async function voiceAndSubs(chatId, lines, voice, dir, startAt) {
+  const list = (lines || []).map((s) => String(s).trim()).filter(Boolean).slice(0, 12);
+  if (!voice || !list.length) return {};
+  await say(chatId, '🎙 Diktor ovozi yozilmoqda…');
+  const vo = await buildVoice(list, dir, voice, startAt);
+  if (!vo) { await say(chatId, 'ℹ️ Diktor ovozi yaratilmadi (edge-tts o‘rnatilmagan va Gemini kaliti yo‘q) — video diktorsiz.'); return {}; }
+  const words = vo.lines.flatMap((l) => wordsFromLine(l.text, l.start, l.end));
+  return { voice: vo.file, ass: await writeAss(words, join(dir, 'voice.ass')) };
+}
+
+// ---------------------------------------------------------------- 2) Gapirib olingan video (talking head)
+/** Whisper so'zlaridan gaplar: tinish belgisi, uzun pauza yoki 14 so'zda bo'linadi */
+function buildSentences(words, clip, idStart) {
+  const out = [];
+  let cur = [];
+  const flush = (lastIdx) => {
+    if (!cur.length) return;
+    out.push({ id: idStart + out.length, clip, first: lastIdx - cur.length + 1, last: lastIdx, start: cur[0][0], end: cur[cur.length - 1][1], text: cur.map((w) => w[2]).join(' ') });
+    cur = [];
+  };
+  words.forEach((w, k) => {
+    cur.push(w);
+    const next = words[k + 1];
+    if (!next || /[.!?…]$/.test(w[2]) || next[0] - w[1] > 0.7 || cur.length >= 14) flush(k);
+  });
+  return out;
+}
+
+/** Whisper yo'q bo'lsa: ffmpeg silencedetect bilan nutq bo'laklari (matnsiz) */
+async function speechRegions(file, duration) {
+  let log = '';
+  try {
+    const r = await run(FFMPEG, ['-hide_banner', '-i', file, '-af', 'silencedetect=noise=-32dB:d=0.45', '-f', 'null', '-'], { timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 });
+    log = r.stderr;
+  } catch (e) { log = e.stderr || ''; }
+  const sil = [];
+  let s0 = null;
+  for (const line of log.split('\n')) {
+    const a = /silence_start: ([\d.]+)/.exec(line); if (a) s0 = Number(a[1]);
+    const b = /silence_end: ([\d.]+)/.exec(line); if (b) { sil.push([s0 ?? 0, Number(b[1])]); s0 = null; }
+  }
+  if (s0 !== null) sil.push([s0, duration]);
+  const regions = [];
+  let t = 0;
+  for (const [a, b] of sil) { if (a - t > 0.4) regions.push([t, a]); t = b; }
+  if (duration - t > 0.4) regions.push([t, duration]);
+  return regions.flatMap(([a, b]) => { // uzunlarini ~6 s ga bo'lamiz
+    const n = Math.max(1, Math.round((b - a) / 6));
+    return Array.from({ length: n }, (_, k) => [a + ((b - a) * k) / n, a + ((b - a) * (k + 1)) / n]);
+  });
+}
+
+const talkSchema = () => ({
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'keep', 'outro', 'post', 'music_brief'],
+  properties: {
+    music_brief: MUSIC_BRIEF,
+    title: { type: 'string' },
+    keep: {
+      type: 'array',
+      description: 'Videoda qoladigan gaplar, ko‘rsatiladigan tartibda',
+      items: {
+        type: 'object', additionalProperties: false, required: ['id', 'broll_clip', 'broll_start'],
+        properties: {
+          id: { type: 'integer', description: 'Gap raqami (S raqami)' },
+          broll_clip: { type: 'integer', description: 'Shu gap ustiga ko‘rsatiladigan qo‘shimcha kadr klipi raqami; 0 — gapirayotgan odamning o‘zi' },
+          broll_start: { type: 'number', description: 'Qo‘shimcha kadr klipidagi boshlanish, soniya (broll_clip 0 bo‘lsa — 0)' },
+        },
+      },
+    },
+    outro: CARD('Chaqiriq (masalan «Bepul o‘lchov»)'),
+    post: { type: 'string', description: 'Instagram/Telegram post matni va 5–8 xeshteg' },
+  },
+});
+
+async function talkJob({ chatId, clips, topic, music, dir }) {
+  await say(chatId, `📥 ${clips.length} ta video yuklanmoqda…`);
+  const info = await loadClips(clips, dir);
+  const tools = await toolsStatus();
+  const notes = [];
+
+  await say(chatId, tools.whisper ? '🎙 Nutq so‘zma-so‘z matnga aylantirilmoqda (bir necha daqiqa)…' : '🎙 Nutq bo‘laklari aniqlanmoqda…');
+  let sentences = [];
+  for (const [i, c] of info.entries()) {
+    c.words = [];
+    if (!c.hasAudio) continue;
+    if (tools.whisper) {
+      const wav = join(dir, `a16_${i}.wav`);
+      await run(FFMPEG, ['-y', '-v', 'error', '-i', c.file, '-vn', '-ac', '1', '-ar', '16000', wav], { timeout: 3 * 60_000 });
+      c.words = (await transcribe(wav, 'uz'))?.words || [];
+    }
+    if (c.words.length >= 5) sentences = sentences.concat(buildSentences(c.words, i, sentences.length + 1));
+  }
+  if (!sentences.length) {
+    if (tools.whisper) throw new Error('Videoda nutq topilmadi. Gapirmasdan olingan bo‘lsa — «✂️ Kliplardan montaj» rejimini tanlang');
+    notes.push('ℹ️ faster-whisper o‘rnatilmagan — subtitr qo‘yilmadi, nutq pauzalar bo‘yicha kesildi (deploy/install-video-tools.sh).');
+    for (const [i, c] of info.entries()) {
+      if (!c.hasAudio) continue;
+      for (const [a, b] of await speechRegions(c.file, c.duration)) sentences.push({ id: sentences.length + 1, clip: i, start: a, end: b, text: '', first: -1, last: -1 });
+    }
+    if (!sentences.length) throw new Error('Videoda ovoz topilmadi');
+  }
+  const aroll = new Set(sentences.map((s) => s.clip));
+
+  await say(chatId, '🔇 Ovoz shovqindan tozalanmoqda…');
+  for (const i of aroll) {
+    const c = info[i];
+    const raw = join(dir, `a48_${i}.wav`), clean = join(dir, `clean${i}.wav`);
+    await run(FFMPEG, ['-y', '-v', 'error', '-i', c.file, '-vn', '-ac', '1', '-ar', '48000', raw], { timeout: 3 * 60_000 });
+    if (!(await denoise(raw, clean))) {
+      await run(FFMPEG, ['-y', '-v', 'error', '-i', raw, '-af', 'highpass=f=80,afftdn=nf=-25', clean], { timeout: 3 * 60_000 });
+    }
+    c.clean = clean;
+  }
+  for (const [i, c] of info.entries()) c.frames = await frames(c.file, c.duration, dir, i, aroll.has(i) ? 4 : 8);
+  const { file: userMusic } = await resolveMusic(music, dir);
+
+  await say(chatId, '🧠 Claude Opus 5.5 nutqni o‘qib, eng yaxshi qismlarni tanlamoqda…');
+  const content = [{
+    type: 'text',
+    text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun gapirilgan Reels video'}\n\n`
+      + `Kliplar: ${info.map((c, i) => `Klip ${i + 1} — ${c.duration.toFixed(1)} s, ${aroll.has(i) ? 'GAPIRILGAN' : 'qo‘shimcha kadr (B-roll)'}`).join('; ')}\n\n`
+      + `NUTQ (gaplar, raqami bilan):\n${sentences.map((s) => `S${s.id} [klip ${s.clip + 1}, ${s.start.toFixed(1)}–${s.end.toFixed(1)} s]: ${s.text || '(matn aniqlanmadi)'}`).join('\n')}`,
+  }];
+  info.forEach((c, i) => {
+    for (const f of c.frames) {
+      content.push({ type: 'text', text: `Klip ${i + 1}, ${f.t} s:` });
+      content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.data } });
+    }
+  });
+  const plan = await opusCall({
+    system: [
+      'Sen Airo Concept (buyurtma mebel) brendining premium video montajchisisan. Gapirib olingan videodan 20–60 soniyalik Reels montaj qil.',
+      'Nutq whisper bilan avtomatik yozilgan — ayrim so‘zlar xato bo‘lishi mumkin, ma’nosiga qarab tushun.',
+      'KESISH: qayta aytilgan gaplardan faqat eng yaxshisini (odatda oxirgisini) qoldir; «hmm», «ee», chala qolgan, chalkash, keraksiz gaplarni olib tashla.',
+      'Birinchi gap — eng kuchli, qiziqtiradigan «hook». Mantiqiy tartib: muammo/savol → yechim/afzallik → natija → chaqiriq.',
+      'QO‘SHIMCHA KADRLAR (B-roll): qo‘shimcha kadr kliplari bo‘lsa, gaplarning 30–50% ustiga mos kadr qo‘y (gapda nima haqida gapirilsa — o‘sha jarayon yoki mahsulot).',
+      'Birinchi gapga B-roll qo‘yma (odamning yuzi ishonch beradi). broll_start shunday tanlansinki, kadr shu gap davomida yetarli bo‘lsin.',
+      'OUTRO — alohida animatsiyali chaqiriq kartochkasi.',
+      MUSIC_RULE,
+    ].join('\n'),
+    content,
+    schema: talkSchema(),
+    effort: 'high',
+    maxTokens: 12000,
+    purpose: 'bot:talk',
+  });
+
+  // Gaplardan kesimlar: chegaralar qo'shni so'zlarga tegmaydi; manbada ketma-ket gaplar bitta kesimga qo'shiladi
+  const byId = new Map(sentences.map((s) => [s.id, s]));
+  const cuts = [];
+  let total = 0;
+  for (const k of plan.keep || []) {
+    const s = byId.get(Number(k.id));
+    if (!s) continue;
+    const c = info[s.clip];
+    const prevEnd = s.first > 0 ? c.words[s.first - 1][1] : 0;
+    const nextStart = s.last >= 0 && s.last < c.words.length - 1 ? c.words[s.last + 1][0] : c.duration;
+    const start = Math.max(0, prevEnd + 0.02, s.start - 0.15);
+    const end = Math.min(c.duration - 0.05, nextStart - 0.02, s.end + 0.22);
+    if (end - start < 0.4) continue;
+    if (total + (end - start) > 75) break;
+    const bClip = Number(k.broll_clip) - 1;
+    const broll = bClip >= 0 && info[bClip] && !aroll.has(bClip) ? { clip: bClip, start: Math.max(0, Number(k.broll_start) || 0) } : null;
+    const prev = cuts[cuts.length - 1];
+    if (prev && !prev.broll && !broll && prev.clip === s.clip && prev.lastId === s.id - 1 && start - prev.end < 0.35) {
+      total += end - prev.end; prev.end = end; prev.lastId = s.id;
+    } else {
+      cuts.push({ clip: s.clip, start, end, broll, lastId: s.id });
+      total += end - start;
+    }
+  }
+  if (!cuts.length) throw new Error('Claude montaj uchun gap tanlamadi — ko‘rsatmani aniqroq yozib qayta urinib ko‘ring');
+
+  await say(chatId, `✂️ Montaj: ${cuts.length} ta kesim, ~${Math.round(total)} soniya — rang, punch-in, qo‘shimcha kadrlar…`);
+  const parts = [];
+  let aCount = 0;
+  for (const [k, cut] of cuts.entries()) {
+    const punch = !cut.broll && aCount++ % 2 === 1; // har ikkinchi yuz kadrida yengil yaqinlashish (jump-cut sezilmaydi)
+    parts.push(await renderTalkCut(cut, info, dir, k, punch));
+  }
+  const outroBg = join(dir, 'outro_bg.jpg');
+  const lastVisual = [...cuts].reverse().find((c) => c.broll) || cuts[cuts.length - 1];
+  if (lastVisual.broll) await frameAt(info[lastVisual.broll.clip].file, lastVisual.broll.start + 0.5, outroBg, 1080);
+  else await frameAt(info[lastVisual.clip].file, (lastVisual.start + lastVisual.end) / 2, outroBg, 1080);
+  parts.push(await renderCard({ ...cardOf(plan.outro, 'Bepul o‘lchov', 'Directga yozing'), bg: outroBg, dur: OUTRO_SEC, kind: 'outro' }, dir, 1));
+
+  // Karaoke-subtitr: kesimlardagi so'zlar yakuniy video vaqtiga o'tkaziladi
+  let ass = null;
+  if (sentences.some((s) => s.text)) {
+    if (!tools.libass) notes.push('ℹ️ ffmpeg’da libass yo‘q — subtitr qo‘yilmadi.');
+    else {
+      const words = [];
+      let offset = 0;
+      for (const [k, cut] of cuts.entries()) {
+        for (const w of info[cut.clip].words) {
+          if (w[0] >= cut.start - 0.01 && w[1] <= cut.end + 0.05) words.push([offset + w[0] - cut.start, offset + Math.min(w[1], cut.end) - cut.start, w[2]]);
+        }
+        offset += (await probe(parts[k])).duration;
+      }
+      if (words.length) ass = await writeAss(words, join(dir, 'talk.ass'));
+    }
+  }
+  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief, notes }, userMusic, { mode: 'talk', ass });
+}
+
+/** Gapirilgan kesim: tasvir — odam yoki B-roll, ovoz — tozalangan nutq */
+async function renderTalkCut(cut, info, dir, k, punch) {
+  const a = info[cut.clip];
+  const dur = cut.end - cut.start;
+  const out = join(dir, `talk${k}.mp4`);
+  let vSrc = a.file, vStart = cut.start;
+  if (cut.broll) {
+    const b = info[cut.broll.clip];
+    vSrc = b.file;
+    vStart = Math.max(0, Math.min(cut.broll.start, b.duration - Math.min(dur, b.duration) - 0.05));
+  }
+  const zoom = punch ? `,scale=${Math.round(W * 1.12)}:${Math.round(H * 1.12)},crop=${W}:${H}` : '';
+  const vf = `${FIT}${zoom},${grade()},tpad=stop_mode=clone:stop_duration=${dur.toFixed(2)}`;
+  const af = `${VOICE_FX},${AUDIO_FMT},afade=t=in:d=0.02,afade=t=out:st=${Math.max(0, dur - 0.04).toFixed(2)}:d=0.04`;
+  await run(FFMPEG, ['-y', '-v', 'error',
+    '-ss', vStart.toFixed(2), '-t', dur.toFixed(2), '-i', vSrc,
+    '-ss', cut.start.toFixed(2), '-t', dur.toFixed(2), '-i', a.clean || a.file,
+    '-map', '0:v:0', '-map', '1:a:0', '-vf', vf, '-af', af,
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-b:a', '192k', '-t', dur.toFixed(2), out], { timeout: 8 * 60_000 });
+  return out;
+}
+
+// ---------------------------------------------------------------- Navbat (bittadan)
 let queue = Promise.resolve();
 let waiting = 0;
 function enqueue(job) {
@@ -294,16 +846,17 @@ function enqueue(job) {
   return { position };
 }
 
-/**
- * Montajni navbatga qo'yadi va darhol qaytadi. Natija (yoki xato) to'g'ridan-to'g'ri Telegram chatiga yuboriladi.
- * clips: [{ fileId }]
- */
-export function enqueueMontage({ chatId, clips, topic, music = null }) {
-  return enqueue(() => withJob(chatId, (dir) => montageJob({ chatId, clips, topic, music, dir })));
+/** Gapirmasdan olingan kliplardan montaj. clips: [{ fileId }], voice: null | 'female' | 'male' */
+export function enqueueMontage({ chatId, clips, topic, music = null, voice = null }) {
+  return enqueue(() => withJob(chatId, (dir) => brollJob({ chatId, clips, topic, music, voice, dir })));
 }
-/** Rasmlardan motion grafika video (Ken Burns harakati, animatsiyali sarlavhalar, intro/outro) */
-export function enqueueMotion({ chatId, photos, topic, music = null }) {
-  return enqueue(() => withJob(chatId, (dir) => motionJob({ chatId, photos, topic, music, dir })));
+/** Gapirib olingan video (+ ixtiyoriy qo'shimcha kadrlar) */
+export function enqueueTalk({ chatId, clips, topic, music = null }) {
+  return enqueue(() => withJob(chatId, (dir) => talkJob({ chatId, clips, topic, music, dir })));
+}
+/** Rasmlardan motion grafika video */
+export function enqueueMotion({ chatId, photos, topic, music = null, voice = null }) {
+  return enqueue(() => withJob(chatId, (dir) => motionJob({ chatId, photos, topic, music, voice, dir })));
 }
 /** AI video generatsiya (Gemini Omni) — matn va/yoki rasmlardan */
 export function enqueueAiVideo({ chatId, photos, topic, music = null }) {
@@ -316,7 +869,7 @@ async function withJob(chatId, fn) {
   const dir = await mkdtemp(join(workRoot(), 'job-'));
   let keep = false;
   try {
-    if (!(await ffmpegReady())) throw new Error('Serverda ffmpeg o‘rnatilmagan (apt install ffmpeg fonts-dejavu-core)');
+    if (!(await ffmpegReady())) throw new Error('Serverda ffmpeg o‘rnatilmagan (sudo bash deploy/install-video-tools.sh)');
     keep = (await fn(dir)) === 'keep';
   } catch (e) {
     console.error('[video]', e.message);
@@ -331,9 +884,9 @@ async function resolveMusic(music, dir) {
   if (music?.fileId) {
     const f = join(dir, 'music');
     await download(music.fileId, f);
-    if ((await probe(f)).hasAudio) return { file: f, tracks: [] };
+    if ((await probe(f)).hasAudio) return { file: f };
   }
-  return { file: null, tracks: [] };
+  return { file: null };
 }
 
 /**
@@ -361,7 +914,11 @@ async function sendResult(chatId, out, plan, music, sessionId = null, withPost =
   const credit = attribution(music);
   if (withPost && plan.post) await say(chatId, `📝 <b>Post matni</b>\n\n${escHtml(plan.post).slice(0, 3700)}${credit ? `\n\n${escHtml(credit)}` : ''}`);
   else if (credit) await say(chatId, `ℹ️ Postga qo‘shing (litsenziya talabi): ${escHtml(credit)}`);
-  if (!FONT) await say(chatId, 'ℹ️ Serverda shrift topilmadi — ekrandagi yozuvlar qo‘yilmadi (apt install fonts-dejavu-core).');
+  if (withPost) {
+    const notes = [...(plan.notes || [])];
+    if (!FONT) notes.push('ℹ️ Serverda shrift topilmadi — ekrandagi yozuvlar qo‘yilmadi (sudo bash deploy/install-video-tools.sh).');
+    if (notes.length) await say(chatId, notes.map(escHtml).join('\n'));
+  }
 }
 
 /** Telegram rasmlarini yuklab, JPEG ga keltirish (+ Claude uchun kichik nusxa) */
@@ -380,13 +937,13 @@ async function loadPhotos(photos, dir) {
   return out;
 }
 
-// ---------------------------------------------------------------- Motion grafika
+// ---------------------------------------------------------------- 3) Motion grafika (rasmlardan)
 const MOVES = ['zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'pan_up', 'pan_down'];
 
 /** Ken Burns harakati: zoompan ifodalari (on — kadr raqami, N — jami kadrlar) */
 function moveExpr(move, N) {
   const p = `(on/${N})`;
-  const cx = "iw/2-(iw/zoom/2)", cy = "ih/2-(ih/zoom/2)";
+  const cx = 'iw/2-(iw/zoom/2)', cy = 'ih/2-(ih/zoom/2)';
   switch (move) {
     case 'zoom_out': return { z: `1.18-0.18*${p}`, x: cx, y: cy };
     case 'pan_left': return { z: '1.15', x: `(iw-iw/zoom)*(1-${p})`, y: cy };
@@ -397,23 +954,10 @@ function moveExpr(move, N) {
   }
 }
 
-/** drawtext (silliq paydo bo'ladigan, kontur + soya) */
-async function textLayer(dir, name, text, { size, y, dur, delay = 0.15 }) {
-  const t = cleanCaption(text);
-  if (!t || !FONT) return '';
-  const f = join(dir, `${name}.txt`);
-  await writeFile(f, wrap(t.toUpperCase(), size > 80 ? 14 : 18));
-  const end = Math.max(delay + 0.4, dur - XFADE).toFixed(2);
-  return `,drawtext=fontfile='${FONT}':textfile='${f}':fontcolor=white:fontsize=${size}:line_spacing=${Math.round(size / 5)}`
-    + `:borderw=${Math.max(3, Math.round(size / 13))}:bordercolor=black@0.55:shadowx=0:shadowy=5:shadowcolor=black@0.45`
-    + `:x=(w-text_w)/2:y=${y}`
-    + `:alpha='max(0,min(1,min((t-${delay})/0.35,(${end}-t)/0.25)))'`;
-}
-
 /**
  * Bitta rasmdan harakatli bo'lak: orqa fon — xiralashtirilgan rasm, oldinda — rasm to'liq ko'rinadi
  * (gorizontal rasmlar ham kesilmaydi), ustidan Ken Burns harakati va yozuv.
- * card: { title, sub } — intro/outro uchun katta sarlavha, fon qoraytiriladi.
+ * card: { title, sub, brand } — intro/outro uchun katta sarlavha, fon qoraytiriladi (HyperFrames bo'lmasa zaxira).
  */
 async function renderStill({ file, dur, move, caption, card }, dir, i) {
   const out = join(dir, `still${i}.mp4`);
@@ -423,29 +967,30 @@ async function renderStill({ file, dur, move, caption, card }, dir, i) {
   let fc = '[0:v]format=yuv420p,split=2[s1][s2];'
     + `[s1]scale=${BW}:${BH}:force_original_aspect_ratio=increase,crop=${BW}:${BH},boxblur=40:4,eq=brightness=-0.10[bg];`
     + `[s2]scale=${BW}:${BH}:force_original_aspect_ratio=decrease[fg];`
-    + `[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p,`
+    + '[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p,'
     + `zoompan=z='${m.z}':x='${m.x}':y='${m.y}':d=${N}:s=${W}x${H}:fps=30,`
-    + 'eq=contrast=1.05:saturation=1.10';
+    + grade();
   if (card) {
-    fc += ',drawbox=x=0:y=0:w=iw:h=ih:color=black@0.45:t=fill';
-    fc += await textLayer(dir, `card${i}a`, card.title, { size: 96, y: 'h*0.42-text_h/2', dur, delay: 0.2 });
-    fc += await textLayer(dir, `card${i}b`, card.sub, { size: 50, y: 'h*0.55', dur, delay: 0.55 });
+    fc += ',drawbox=x=0:y=0:w=iw:h=ih:color=black@0.42:t=fill';
+    if (card.brand) fc += await titleLayer(dir, `card${i}r`, card.brand, { size: 34, y: 'h*0.13', dur, delay: 0.1, font: FONT_MED, color: '0xEAD9B8' });
+    fc += await titleLayer(dir, `card${i}a`, card.title, { size: 96, y: 'h*0.43', dur, delay: 0.25 });
+    fc += await titleLayer(dir, `card${i}b`, card.sub, { size: 48, y: 'h*0.57', dur, delay: 0.7, font: FONT_MED, upper: false });
   } else {
-    fc += await textLayer(dir, `cap${i}`, caption, { size: 66, y: 'h*0.73-text_h/2', dur });
+    fc += await titleLayer(dir, `cap${i}`, caption, { size: 62, y: 'h*0.72', dur });
   }
   fc += '[v]';
   await run(FFMPEG, ['-y', '-v', 'error', '-i', file,
     '-f', 'lavfi', '-t', dur.toFixed(2), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
     '-filter_complex', fc, '-map', '[v]', '-map', '1:a:0',
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', '30',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-r', '30',
     '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-t', dur.toFixed(2), out], { timeout: 5 * 60_000 });
   return out;
 }
 
-const motionSchema = (n, tracks) => ({
+const motionSchema = (n) => ({
   type: 'object',
   additionalProperties: false,
-  required: ['title', 'intro', 'slides', 'outro', 'post', 'music_brief'],
+  required: ['title', 'intro', 'slides', 'outro', 'voiceover', 'post', 'music_brief'],
   properties: {
     music_brief: MUSIC_BRIEF,
     title: { type: 'string', description: 'Video nomi' },
@@ -477,63 +1022,62 @@ const motionSchema = (n, tracks) => ({
         sub: { type: 'string', description: 'Masalan «Directga yozing» yoki telefon' },
       },
     },
+    voiceover: VOICE_PROP,
     post: { type: 'string', description: 'Instagram/Telegram post matni va 5–8 xeshteg' },
   },
 });
 
-async function motionJob({ chatId, photos, topic, music, dir }) {
+async function motionJob({ chatId, photos, topic, music, voice, dir }) {
   await say(chatId, `📥 ${photos.length} ta rasm yuklanmoqda…`);
   const pics = await loadPhotos(photos, dir);
-  const { file: userMusic, tracks } = await resolveMusic(music, dir);
+  const { file: userMusic } = await resolveMusic(music, dir);
 
   await say(chatId, '🧠 Claude Opus 5.5 rasmlarni ko‘rib, motion video rejasini tuzmoqda…');
-  const content = [{
-    type: 'text',
-    text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun Instagram Reels'}\n\n${pics.length} ta rasm berilgan.`
-      + (tracks.length ? `\n\nFon musiqasi kutubxonasi:\n${tracks.join('\n')}` : ''),
-  }];
+  const content = [{ type: 'text', text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun Instagram Reels'}\n\n${pics.length} ta rasm berilgan.` }];
   pics.forEach((p, i) => {
     content.push({ type: 'text', text: `Rasm ${i + 1}:` });
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.preview } });
   });
   const plan = await opusCall({
     system: [
-      'Sen Airo Concept (buyurtma mebel) brendi uchun motion-dizayner va video montajchisan.',
+      'Sen Airo Concept (buyurtma mebel) brendi uchun premium motion-dizayner va video montajchisan.',
       'Rasmlardan vertikal 9:16 Reels uchun 15–35 soniyalik motion video rejasini tuz: intro kartochka → slaydlar → outro (chaqiriq).',
       'Slaydlar: har bir rasm 2–4.5 s; eng chiroylisi birinchi; mantiqiy hikoya (umumiy ko‘rinish → detallar → natija yoki jarayon tartibida).',
       'Kamera harakatini kadrga mosla: keng interyer — pan_left/pan_right; detal (tutqich, faktura) — zoom_in; baland shkaf — pan_up; ketma-ket slaydlarda harakatni almashtirib tur.',
       'Bir rasmni ikki marta ishlatish mumkin (boshqa harakat bilan). Yozuvlar: 1–4 so‘z, o‘zbek lotin, emoji va belgilarsiz, har slaydga shart emas.',
+      voiceRule(voice, 25),
       MUSIC_RULE,
-    ].filter(Boolean).join('\n'),
+    ].join('\n'),
     content,
-    schema: motionSchema(pics.length, tracks),
+    schema: motionSchema(pics.length),
     effort: 'high',
     maxTokens: 8000,
     purpose: 'bot:motion',
   });
 
   const pic = (k) => pics[Math.min(pics.length, Math.max(1, Number(k) || 1)) - 1].file;
-  const items = [];
-  items.push({ file: pic(plan.intro?.photo), dur: 2.6, move: 'zoom_in', card: { title: plan.intro?.title || plan.title || 'Airo Concept', sub: plan.intro?.sub || '' } });
-  let total = 2.6;
-  for (const s of plan.slides || []) {
+  const parts = [], flex = [];
+  let total = INTRO_SEC;
+  await say(chatId, '✨ Motion video sahnalari tayyorlanmoqda…');
+  parts.push(await renderCard({ title: plan.intro?.title || plan.title || 'Airo Concept', sub: plan.intro?.sub || '', bg: pic(plan.intro?.photo), dur: INTRO_SEC, kind: 'intro' }, dir, 0));
+  flex.push(false);
+  const slides = (plan.slides || []).length ? plan.slides : pics.map((_, i) => ({ photo: i + 1, duration: 3, move: MOVES[i % MOVES.length], caption: '' }));
+  for (const [i, s] of slides.entries()) {
     const dur = Math.max(2, Math.min(4.5, Number(s.duration) || 3));
     if (total + dur > 55) break;
-    items.push({ file: pic(s.photo), dur, move: MOVES.includes(s.move) ? s.move : 'zoom_in', caption: s.caption });
+    parts.push(await renderStill({ file: pic(s.photo), dur, move: MOVES.includes(s.move) ? s.move : 'zoom_in', caption: voice ? '' : s.caption }, dir, i));
+    flex.push(true);
     total += dur;
   }
-  if (items.length === 1) pics.forEach((p, i) => items.push({ file: p.file, dur: 3, move: MOVES[i % MOVES.length], caption: '' }));
-  items.push({ file: pic(plan.outro?.photo || pics.length), dur: 3, move: 'zoom_out', card: { title: plan.outro?.title || 'Bepul o‘lchov', sub: plan.outro?.sub || 'Directga yozing' } });
-
-  await say(chatId, `✨ Motion video sahnalari tayyorlanmoqda: ${items.length} ta…`);
-  const parts = [];
-  for (const [i, it] of items.entries()) parts.push(await renderStill(it, dir, i));
-  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief }, userMusic);
+  parts.push(await renderCard({ title: plan.outro?.title || 'Bepul o‘lchov', sub: plan.outro?.sub || 'Directga yozing', bg: pic(plan.outro?.photo || pics.length), dur: OUTRO_SEC, kind: 'outro' }, dir, 1));
+  flex.push(false);
+  const extra = await voiceAndSubs(chatId, plan.voiceover, voice, dir, INTRO_SEC - XFADE + 0.2);
+  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief }, userMusic, { mode: 'motion', flex, ...extra });
 }
 
-// ---------------------------------------------------------------- AI video generatsiya
+// ---------------------------------------------------------------- 4) AI video generatsiya
 const AI_MAX_SHOTS = 3;
-const aiSchema = (n, tracks) => ({
+const aiSchema = (n) => ({
   type: 'object',
   additionalProperties: false,
   required: ['title', 'shots', 'post', 'music_brief'],
@@ -560,14 +1104,13 @@ const aiSchema = (n, tracks) => ({
 async function aiVideoJob({ chatId, photos, topic, music, dir }) {
   const { generateClip } = await import('./video-gen.js');
   const pics = photos.length ? await loadPhotos(photos, dir) : [];
-  const { file: userMusic, tracks } = await resolveMusic(music, dir);
+  const { file: userMusic } = await resolveMusic(music, dir);
 
   await say(chatId, '🧠 Claude Opus 5.5 AI video ssenariysi va promptlarini yozmoqda…');
   const content = [{
     type: 'text',
     text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun premium Reels'}\n\n`
-      + (pics.length ? `${pics.length} ta rasm berilgan (mahsulot yoki interyer) — videoda aynan shu mebel ko‘rinsin.` : 'Rasm berilmagan — faqat matndan video.')
-      + (tracks.length ? `\n\nFon musiqasi kutubxonasi:\n${tracks.join('\n')}` : ''),
+      + (pics.length ? `${pics.length} ta rasm berilgan (mahsulot yoki interyer) — videoda aynan shu mebel ko‘rinsin.` : 'Rasm berilmagan — faqat matndan video.'),
   }];
   pics.forEach((p, i) => {
     content.push({ type: 'text', text: `Rasm ${i + 1}:` });
@@ -585,7 +1128,7 @@ async function aiVideoJob({ chatId, photos, topic, music, dir }) {
       MUSIC_RULE,
     ].join('\n'),
     content,
-    schema: aiSchema(pics.length, tracks),
+    schema: aiSchema(pics.length),
     effort: 'high',
     maxTokens: 6000,
     purpose: 'bot:aivideo',
@@ -593,7 +1136,7 @@ async function aiVideoJob({ chatId, photos, topic, music, dir }) {
 
   const shots = (plan.shots || []).slice(0, AI_MAX_SHOTS).filter((s) => s.prompt);
   if (!shots.length) throw new Error('Claude kadrlar rejasini bermadi — ko‘rsatmani aniqroq yozib qayta urinib ko‘ring');
-  const clips = [];
+  const parts = [];
   for (const [i, s] of shots.entries()) {
     await say(chatId, `🎞 AI video: ${i + 1}/${shots.length}-kadr yaratilmoqda (${Math.round(s.seconds) || 8} s, bir necha daqiqa)…`);
     const refs = (s.photos || []).map((k) => pics[Number(k) - 1]).filter(Boolean).slice(0, 3);
@@ -604,60 +1147,33 @@ async function aiVideoJob({ chatId, photos, topic, music, dir }) {
     await writeFile(file, buf);
     const p = await probe(file);
     if (!p.hasVideo || p.duration < 1) throw new Error(`${i + 1}-kadr bo‘sh qaytdi`);
-    clips.push({ file, ...p, caption: s.caption });
+    parts.push(await renderShot({ start: 0, end: Math.max(MIN_SEG, p.duration - 0.05), caption: s.caption }, { file, ...p }, dir, i));
   }
-
-  await say(chatId, '✂️ Kadrlar tayyorlanmoqda…');
-  const parts = [];
-  for (const [i, c] of clips.entries()) {
-    parts.push(await renderSegment({ start: 0, end: Math.max(MIN_SEG, c.duration - 0.05), caption: c.caption }, c, dir, i));
-  }
-  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief }, userMusic);
-}
-
-/** Kliplardan montaj. music: { fileId } — rahbar yuborgan audio fayl (ixtiyoriy) */
-async function montageJob({ chatId, clips, topic, music, dir }) {
-  await say(chatId, `📥 ${clips.length} ta klip yuklanmoqda…`);
-  const info = [];
-  for (const [i, c] of clips.entries()) {
-    const file = join(dir, `clip${i}`);
-    await download(c.fileId, file);
-    const p = await probe(file);
-    if (!p.hasVideo || p.duration < 0.5) throw new Error(`${i + 1}-klip video emas yoki juda qisqa`);
-    info.push({ file, ...p, frames: await frames(file, p.duration, dir, i) });
-  }
-  const { file: userMusic } = await resolveMusic(music, dir);
-
-  await say(chatId, '🧠 Claude Opus 5.5 kadrlarni ko‘rib, montaj rejasini tuzmoqda…');
-  const plan = cleanPlan(await makePlan(info, topic, []), info);
-
-  await say(chatId, `✂️ Montaj qilinmoqda: ${plan.segments.length} ta bo‘lak, ~${Math.round(plan.segments.reduce((a, s) => a + s.end - s.start, 0))} soniya…`);
-  const parts = [];
-  for (const [i, s] of plan.segments.entries()) parts.push(await renderSegment(s, info[s.clipIndex], dir, i));
-  return finish(chatId, dir, parts, plan, userMusic);
+  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief }, userMusic, { mode: 'ai', flex: parts.map(() => false) });
 }
 
 // ---------------------------------------------------------------- Fon musiqasi: namunalar → tanlov → yakuniy video
 // Video bo'laklari tayyor bo'lgach, bot mos musiqadan 3 ta namuna (30 s) yuboradi. Rahbar eshitib tanlaydi
-// (yoki «Boshqa variantlar», «O‘zim yuboraman», «Musiqasiz») → video shu musiqa bilan yig'iladi.
-// Tayyor video ostida «Musiqani almashtirish» — boshqa trek bilan qayta yig'ish (bo'laklar qayta ishlanmaydi).
-const sessions = new Map(); // id → { chatId, dir, parts, plan, candidates, page, chosen, busy, awaitOwn, timer }
+// (yoki «Boshqa variantlar», «O‘zim yuboraman», «Musiqasiz») → video shu musiqa bilan yig'iladi
+// (kesishlar tanlangan musiqaning zarbalariga moslashadi). «Musiqani almashtirish» — boshqa trek bilan qayta yig'ish.
+const sessions = new Map(); // id → { chatId, dir, parts, plan, opts, candidates, page, chosen, busy, awaitOwn, timer }
 const SESSION_TTL = 3 * 3600 * 1000;
 const PAGE = 3;
 const NUM = ['1️⃣', '2️⃣', '3️⃣'];
 const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 
 /** Bo'laklar tayyor: rahbar musiqa bergan bo'lsa — darhol yig'iladi, aks holda namunalar taklif qilinadi */
-async function finish(chatId, dir, parts, plan, userMusic) {
+async function finish(chatId, dir, parts, plan, userMusic, opts = {}) {
   if (userMusic) {
-    const { out } = await assemble(parts, dir, userMusic);
+    await say(chatId, '🎬 Yakuniy video yig‘ilmoqda…');
+    const { out } = await assemble(parts, dir, { ...opts, music: { file: userMusic, start: 0 } });
     await sendResult(chatId, out, plan, { src: 'own' }, null, true);
     return;
   }
   await say(chatId, '🎧 Videoga mos fon musiqasi qidirilmoqda…');
   const candidates = await findCandidates(plan.musicBrief || {}).catch((e) => { console.error('[music]', e.message); return []; });
   const id = crypto.randomBytes(4).toString('hex');
-  const s = { id, chatId, dir, parts, plan, candidates, page: 0, chosen: undefined, busy: false, awaitOwn: false, postSent: false };
+  const s = { id, chatId, dir, parts, plan, opts, candidates, page: 0, chosen: undefined, busy: false, awaitOwn: false, postSent: false };
   sessions.set(id, s);
   s.timer = setTimeout(() => closeSession(id, true), SESSION_TTL);
   await offerPage(s);
@@ -670,9 +1186,9 @@ async function offerPage(s) {
   const mood = s.plan.musicBrief?.mood ? `\nKayfiyat: <i>${escHtml(s.plan.musicBrief.mood)}</i>` : '';
   if (!list.length) {
     const src = await musicSources();
-    await say(s.chatId, `🎵 <b>Fon musiqasi</b>${mood}\n\nMos namuna topilmadi${!src.library && !src.jamendo ? ' — musiqa manbasi ulanmagan (Adminka → Sozlamalar → AI ulanishlari → «Fon musiqasi»)' : ''}.\nO‘zingiz mp3 yuboring yoki musiqasiz davom eting.`);
+    await say(s.chatId, `🎵 <b>Fon musiqasi</b>${mood}\n\nMos namuna topilmadi${!src.library && !src.jamendo && !src.openverse ? ' — musiqa manbasi ulanmagan (Adminka → Sozlamalar → AI ulanishlari → «Fon musiqasi»)' : ''}.\nO‘zingiz mp3 yuboring yoki musiqasiz davom eting.`);
   } else {
-    await say(s.chatId, `🎵 <b>Fon musiqasini tanlang</b>${mood}\n\nQuyidagi ${list.length} ta namunani eshitib ko‘ring (har biri 30 soniya):`);
+    await say(s.chatId, `🎵 <b>Fon musiqasini tanlang</b>${mood}\n\nQuyidagi ${list.length} ta namunani eshitib ko‘ring (har biri 30 soniya). Video kesishlari tanlangan musiqa ritmiga moslanadi:`);
     for (const [k, c] of list.entries()) {
       const n = from + k;
       try {
@@ -702,8 +1218,9 @@ function renderWith(s, c) {
     try {
       await say(s.chatId, c ? `🎬 Video «${escHtml(c.title)}» musiqasi bilan yig‘ilmoqda…` : '🎬 Video musiqasiz yig‘ilmoqda…');
       const file = c ? await trackFile(c, s.dir) : null;
-      const { out } = await assemble(s.parts, s.dir, file);
+      const { out } = await assemble(s.parts, s.dir, { ...s.opts, music: file ? { file, start: previewStart(c) } : null });
       await sendResult(s.chatId, out, s.plan, c, s.id, !s.postSent);
+      await rm(out, { force: true }).catch(() => {});
       s.postSent = true;
       s.chosen = c;
     } catch (e) {
