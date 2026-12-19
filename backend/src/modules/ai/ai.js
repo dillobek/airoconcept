@@ -129,7 +129,7 @@ function zodShape(z, schema = {}) {
   }
   return shape;
 }
-async function callAgentSdk(p, { system, messages, tools, exec }) {
+async function callAgentSdk(p, { system, messages, tools, exec, timeoutMs }) {
   const { query, createSdkMcpServer, tool, z } = await loadSdk();
   const dir = sdkDir();
   const last = messages[messages.length - 1];
@@ -156,7 +156,9 @@ async function callAgentSdk(p, { system, messages, tools, exec }) {
     })),
   }) : null;
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), withImages ? 360_000 : 150_000); // rasmli so'rovlar uzoqroq
+  const waitMs = timeoutMs ?? (withImages ? 360_000 : 150_000);
+  const startedAt = Date.now();
+  const timer = setTimeout(() => ac.abort(), waitMs);
   let text = ''; let usage = {}; let err = null;
   try {
     for await (const m of query({
@@ -191,11 +193,16 @@ async function callAgentSdk(p, { system, messages, tools, exec }) {
   } catch (e) {
     err = ac.signal.aborted ? 'javob kutish vaqti tugadi' : e.message;
   } finally { clearTimeout(timer); }
+  if (ac.signal.aborted && !text) {
+    const seconds = Math.round((Date.now() - startedAt) / 1000);
+    throw httpErr(`Claude obuna: javob kutish vaqti tugadi (${Math.floor(seconds / 60)} daqiqa ${seconds % 60} soniya)`, 504, true);
+  }
   if (err && !text) {
     const msg = String(err).replace(/sk-ant-[\w-]+/g, 'sk-ant-•••');
-    throw httpErr(/401|auth|oauth|token|login|expired|invalid api key/i.test(msg)
+    const authError = /401|auth|oauth|token|login|expired|invalid api key/i.test(msg);
+    throw httpErr(authError
       ? `Claude obuna: token yaroqsiz yoki muddati tugagan — «Uzish» bosib, qayta «Ulash» orqali yangi token oling (${msg.slice(0, 160)})`
-      : `Claude obuna: ${msg.slice(0, 240)}`);
+      : `Claude obuna: ${msg.slice(0, 240)}`, authError ? 401 : 502, !authError);
   }
   return {
     text: text.trim(), toolCalls: [], // vositalar SDK ichida bajarildi
@@ -594,7 +601,7 @@ export async function opusMode() {
  * content: Anthropic content bloklari ([{type:'text'}, {type:'image'}...]) yoki matn.
  * schema: JSON Schema berilsa — javob shu sxemadagi JSON bo'ladi (structured outputs) va obyekt qaytariladi.
  */
-export async function opusCall({ system, content, maxTokens = 16000, effort = 'high', schema = null, purpose = null }) {
+export async function opusCall({ system, content, maxTokens = 16000, effort = 'high', schema = null, purpose = null, timeoutMs }) {
   const cfg = await getAiConfig();
   const mode = await opusMode();
   if (!mode) throw httpErr('Claude ulanmagan: Adminka → Sozlamalar → AI ulanishlarida Claude API kaliti yoki Claude obunasini ulang', 400, false);
@@ -605,7 +612,7 @@ export async function opusCall({ system, content, maxTokens = 16000, effort = 'h
     const hasImages = blocks.some((b) => b.type === 'image');
     const content = hasImages ? blocks : blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n\n');
     const sys = schema ? `${system}\n\nJavobni FAQAT quyidagi JSON Schema'ga mos JSON obyekt sifatida qaytar, boshqa matnsiz:\n${JSON.stringify(schema)}` : system;
-    const r = await callProvider({ ...cfg.providers.claude_sub, model: OPUS_MODEL }, { system: sys, messages: [{ role: 'user', content }], maxTokens }, purpose);
+    const r = await callProvider({ ...cfg.providers.claude_sub, model: OPUS_MODEL }, { system: sys, messages: [{ role: 'user', content }], maxTokens, timeoutMs }, purpose);
     return schema ? parseJsonLoose(r.text) : r.text;
   }
 
@@ -613,7 +620,7 @@ export async function opusCall({ system, content, maxTokens = 16000, effort = 'h
     try { anthropicMod = (await import('@anthropic-ai/sdk')).default; } catch (e) { throw httpErr(`Anthropic SDK o‘rnatilmagan (serverda npm ci kerak): ${e.message}`, 500, false); }
   }
   const p = cfg.providers.claude;
-  const client = new anthropicMod({ apiKey: p.apiKey, baseURL: p.baseUrl || undefined, timeout: 10 * 60_000 });
+  const client = new anthropicMod({ apiKey: p.apiKey, baseURL: p.baseUrl || undefined, timeout: timeoutMs ?? 10 * 60_000, ...(timeoutMs ? { maxRetries: 0 } : {}) });
   const t0 = Date.now();
   let msg;
   try {
@@ -634,7 +641,8 @@ export async function opusCall({ system, content, maxTokens = 16000, effort = 'h
     const status = e instanceof anthropicMod.AuthenticationError ? 'kalit noto‘g‘ri'
       : e instanceof anthropicMod.RateLimitError ? 'limit tugadi, birozdan keyin urinib ko‘ring'
         : e instanceof anthropicMod.APIError ? `xato ${e.status ?? ''}` : 'aloqa yo‘q';
-    throw httpErr(`Claude Opus 5.5: ${status} (${String(e.message).slice(0, 200)})`);
+    const retryable = e instanceof anthropicMod.APIError ? e.status == null || e.status === 429 || e.status >= 500 : !(e instanceof anthropicMod.AuthenticationError);
+    throw httpErr(`Claude Opus 5.5: ${status} (${String(e.message).slice(0, 200)})`, 502, retryable);
   }
   void logUsage({ provider: 'claude', model: msg.model || OPUS_MODEL, ok: true, input: msg.usage?.input_tokens, output: msg.usage?.output_tokens, ms: Date.now() - t0, purpose });
   if (msg.stop_reason === 'refusal') throw httpErr('Claude bu so‘rovni bajarishdan bosh tortdi — mavzuni boshqacha yozib ko‘ring', 400, false);

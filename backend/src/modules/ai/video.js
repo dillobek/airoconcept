@@ -1175,7 +1175,7 @@ SVG faqat html ichida (<svg> ... </svg>), tashqi manzil va <image> YO'Q.
 
 Har sahna uchun zaxira maydonlar ham to'ldir: photo (asosiy rasm raqami; rasm bo'lmasa 0) va caption (asosiy matn) — kod render bo'lmasa shular ishlatiladi.`;
 
-const codeMotionSchema = (n) => ({
+const motionPlanSchema = (n) => ({
   type: 'object',
   additionalProperties: false,
   required: ['title', 'scenes', 'voiceover', 'post', 'music_brief'],
@@ -1187,15 +1187,13 @@ const codeMotionSchema = (n) => ({
       description: 'Sahnalar tartibda: intro, 3–6 ta scene, outro',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['kind', 'duration', 'photo', 'caption', 'html', 'css', 'js'],
+        required: ['kind', 'duration', 'photo', 'caption', 'direction'],
         properties: {
           kind: { type: 'string', enum: ['intro', 'scene', 'outro'] },
           duration: { type: 'number', description: '2.5–6 soniya' },
           photo: { type: 'integer', description: n ? `Asosiy rasm (1–${n}) — zaxira uchun` : 'Rasm berilmagan — 0' },
           caption: { type: 'string', description: 'Asosiy matn (zaxira uchun), 1–5 so‘z' },
-          html: { type: 'string', description: '#root ichidagi HTML' },
-          css: { type: 'string', description: 'Sahna CSS' },
-          js: { type: 'string', description: 'GSAP: faqat tl ga qo‘shish' },
+          direction: { type: 'string', description: 'Sahnaning vizual g‘oyasi, matnlari va animatsiya yo‘nalishi (2–4 gap)' },
         },
       },
     },
@@ -1203,6 +1201,94 @@ const codeMotionSchema = (n) => ({
     post: { type: 'string', description: 'Instagram/Telegram post matni va 5–8 xeshteg' },
   },
 });
+
+const MOTION_GENERATION_LIMIT = 15 * 60_000;
+const MOTION_REQUEST_LIMIT = 5 * 60_000;
+const motionCodeSchema = {
+  type: 'object', additionalProperties: false, required: ['html', 'css', 'js'],
+  properties: {
+    html: { type: 'string', description: '#root ichidagi HTML' },
+    css: { type: 'string', description: 'Sahna CSS' },
+    js: { type: 'string', description: 'GSAP: faqat tl ga qo‘shish' },
+  },
+};
+
+function formatWait(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(seconds / 60)} daq ${String(seconds % 60).padStart(2, '0')} son`;
+}
+
+async function generateMotion(chatId, content, planSchema, voice) {
+  const started = Date.now();
+  const remaining = () => Math.max(0, MOTION_GENERATION_LIMIT - (Date.now() - started));
+  let stage = 'Ssenariy tuzilmoqda';
+  const statusText = () => `🎨 Claude Opus 5.5 — ${stage}\nO‘tgan vaqt: ${formatWait(Date.now() - started)}\nQolgan maksimal vaqt: ${formatWait(remaining())} (jami 15 daqiqa)`;
+  const status = await say(chatId, statusText());
+  const update = async () => {
+    if (status?.message_id) await tg('editMessageText', { chat_id: chatId, message_id: status.message_id, text: statusText() }).catch(() => {});
+    else await say(chatId, statusText());
+  };
+  const progress = setInterval(() => { void update(); }, 60_000);
+  const request = async (label, args) => {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      if (remaining() < 1000) throw new Error(`Claude animatsiya generatsiyasi uchun 15 daqiqa tugadi`);
+      stage = attempt === 1 ? label : `${label} — qayta urinish (2/2)`;
+      await update();
+      try {
+        if (remaining() < 1000) throw new Error('Claude animatsiya generatsiyasi uchun 15 daqiqa tugadi');
+        return await opusCall({ ...args, timeoutMs: Math.min(MOTION_REQUEST_LIMIT, remaining()) });
+      } catch (error) {
+        if (attempt === 2 || error.retriable !== true || remaining() < 1000) throw error;
+        await new Promise((resolve) => setTimeout(resolve, Math.min(2000, remaining())));
+      }
+    }
+  };
+  try {
+    const plan = await request('Ssenariy va sahnalar rejasi tuzilmoqda', {
+      system: [MOTION_GUIDE, voiceRule(voice, 28), MUSIC_RULE, 'Birinchi bosqich: faqat ssenariy va sahnalar rejasi. HTML, CSS va JS yozma. Har sahna uchun aniq vizual yo‘nalish ber.'].join('\n\n'),
+      content, schema: planSchema, effort: 'medium', maxTokens: 6000, purpose: 'bot:motion-code',
+    });
+    const scenes = [];
+    let total = 0;
+    for (const s of plan.scenes || []) {
+      const duration = Math.round(Math.max(2.5, Math.min(6, Number(s.duration) || 4)) * 10) / 10;
+      if (scenes.length >= 9 || total + duration > 50) break;
+      scenes.push({ ...s, kind: ['intro', 'scene', 'outro'].includes(s.kind) ? s.kind : 'scene', duration });
+      total += duration;
+    }
+    if (!scenes.length) throw new Error('Claude sahnalarni bermadi — ko‘rsatmani aniqroq yozib qayta urinib ko‘ring');
+    const textBlocks = content.filter((block) => block.type === 'text');
+    const imageBlocks = content.filter((block) => block.type === 'image');
+    for (const [i, scene] of scenes.entries()) {
+      const sceneContext = [...textBlocks];
+      if (imageBlocks[scene.photo - 1]) {
+        sceneContext.push({ type: 'text', text: `Bu sahnaning asosiy rasmi: p${scene.photo}.jpg` }, imageBlocks[scene.photo - 1]);
+      }
+      sceneContext.push({ type: 'text', text: `Video rejasi: ${JSON.stringify(scenes)}\nFaqat ${i + 1}/${scenes.length}-sahna uchun mustaqil HTML, CSS va GSAP kod yoz. Sahna: ${JSON.stringify(scene)}` });
+      try {
+        const code = await request(`${i + 1}/${scenes.length}-sahna kodi yozilmoqda`, {
+          system: MOTION_GUIDE, content: sceneContext, schema: motionCodeSchema, effort: 'medium', maxTokens: 5000, purpose: 'bot:motion-code-scene',
+        });
+        scene.html = String(code.html || '');
+        scene.css = String(code.css || '');
+        scene.js = String(code.js || '');
+      } catch (error) {
+        if (error.retriable !== true || !remaining()) throw error;
+        scene.codeFailed = true;
+        await say(chatId, `⚠️ ${i + 1}-sahna kodi ikki urinishda tayyorlanmadi. Zaxira animatsiya ishlatiladi.`);
+      }
+    }
+    stage = 'Kodlar tayyor, render boshlanmoqda';
+    await update();
+    return { ...plan, scenes };
+  } catch (error) {
+    stage = 'Xato';
+    await update();
+    throw new Error(`${error.message} (generatsiya davomiyligi: ${formatWait(Date.now() - started)}).`);
+  } finally {
+    clearInterval(progress);
+  }
+}
 
 async function imageSize(file) {
   try {
@@ -1214,7 +1300,10 @@ async function imageSize(file) {
 async function motionJob(args) {
   const st = await toolsStatus();
   if (st.hyperframes && gsapFile()) return motionCodeJob(args);
-  if (!args.photos?.length) throw new Error('Rasmsiz (faqat ssenariy bo‘yicha) animatsiya uchun serverda HyperFrames o‘rnatilishi kerak: sudo bash deploy/install-video-tools.sh. Hozircha rasm yuborib ko‘ring');
+  if (!args.photos?.length) {
+    await say(args.chatId, 'ℹ️ HyperFrames o‘rnatilmagan — rasmsiz video soddaroq usulda (gradient fon + animatsiyali matn) yasaladi. To‘liq animatsiya uchun serverda: sudo bash deploy/install-video-tools.sh');
+    return textMotionJob(args);
+  }
   await say(args.chatId, 'ℹ️ HyperFrames o‘rnatilmagan — oddiy motion usuli ishlatiladi (sudo bash deploy/install-video-tools.sh).');
   return motionSimpleJob(args);
 }
@@ -1226,7 +1315,7 @@ async function motionCodeJob({ chatId, photos, topic, music, voice, dir }) {
   const { file: userMusic } = await resolveMusic(music, dir);
   const brand = await brandName();
 
-  await say(chatId, '🎨 Claude Opus 5.5 animatsiya ssenariysini va har sahnaning kodini yozmoqda (bir necha daqiqa)…');
+  await say(chatId, '🎨 Claude Opus 5.5 animatsiya ssenariysini va har sahnaning kodini yozmoqda (maksimal 15 daqiqa)…');
   const content = [{
     type: 'text',
     text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun premium Instagram Reels'}\n\n`
@@ -1239,31 +1328,17 @@ async function motionCodeJob({ chatId, photos, topic, music, voice, dir }) {
     content.push({ type: 'text', text: `p${i + 1}.jpg:` });
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.preview } });
   });
-  const plan = await opusCall({
-    system: [MOTION_GUIDE, voiceRule(voice, 28), MUSIC_RULE].join('\n\n'),
-    content,
-    schema: codeMotionSchema(pics.length),
-    effort: 'high',
-    maxTokens: 32000,
-    purpose: 'bot:motion-code',
-  });
-
+  const generationStarted = Date.now();
+  const plan = await generateMotion(chatId, content, motionPlanSchema(pics.length), voice);
+  const renderStarted = Date.now();
+  await say(chatId, `✅ Claude kodlarni ${formatWait(renderStarted - generationStarted)} da tayyorladi. Endi sahnalar render qilinadi.`);
+  const { scenes } = plan;
   const pic = (k) => (pics.length ? pics[Math.min(pics.length, Math.max(1, Number(k) || 1)) - 1].file : null);
-  const scenes = [];
-  let total = 0;
-  for (const s of plan.scenes || []) {
-    const duration = Math.round(Math.max(2.5, Math.min(6, Number(s.duration) || 4)) * 10) / 10;
-    if (scenes.length >= 9 || total + duration > 50) break;
-    scenes.push({ ...s, kind: ['intro', 'scene', 'outro'].includes(s.kind) ? s.kind : 'scene', duration, html: String(s.html || ''), css: String(s.css || ''), js: String(s.js || '') });
-    total += duration;
-  }
-  if (!scenes.length) throw new Error('Claude sahnalarni bermadi — ko‘rsatmani aniqroq yozib qayta urinib ko‘ring');
-
   const parts = [], flex = [];
   let fallback = 0;
   for (const [i, s] of scenes.entries()) {
     await say(chatId, `🎞 ${i + 1}/${scenes.length}-sahna render qilinmoqda…`);
-    let out = await renderCodeScene(s, pics, dir, i);
+    let out = s.codeFailed ? null : await renderCodeScene(s, pics, dir, i);
     if (!out) {
       fallback++;
       out = s.kind === 'scene' && pics.length
@@ -1276,7 +1351,78 @@ async function motionCodeJob({ chatId, photos, topic, music, voice, dir }) {
   const notes = fallback ? [`ℹ️ ${fallback} ta sahna kodi render bo‘lmadi — ular oddiy usulda chizildi.`] : [];
   const introLen = scenes[0].kind === 'intro' ? scenes[0].duration : 0;
   const extra = await voiceAndSubs(chatId, plan.voiceover, voice, dir, Math.max(0.3, introLen - XFADE + 0.2));
-  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief, notes }, userMusic, { mode: 'motion', flex, ...extra });
+  const result = await finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief, notes }, userMusic, { mode: 'motion', flex, ...extra });
+  const elapsed = formatWait(Date.now() - generationStarted);
+  await say(chatId, result === 'keep' ? `⏱ Sahnalar ${elapsed} da tayyor bo‘ldi. Musiqa tanlovi kutilmoqda.` : `✅ Video ${elapsed} da tayyor bo‘ldi.`);
+  return result;
+}
+
+// ---- Rasmsiz zaxira (HyperFrames yo'q): har sahna — gradient fon, sekin harakat, animatsiyali sarlavha va izoh
+const GRADIENTS = [['0x2A211B', '0x0E0B0A'], ['0x3A2C20', '0x141110'], ['0x1E2420', '0x0B0D0C'], ['0x2E241C', '0x100D0B'], ['0x252A2E', '0x0D0F11']];
+
+async function gradientFrame(dir, i) {
+  const out = join(dir, `grad${i}.jpg`);
+  const [c0, c1] = GRADIENTS[i % GRADIENTS.length];
+  try {
+    await run(FFMPEG, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `gradients=s=${W}x${H}:c0=${c0}:c1=${c1}:x0=0:y0=0:x1=${W}:y1=${H}:nb_colors=2`, '-frames:v', '1', out], { timeout: 30_000 });
+  } catch {
+    await run(FFMPEG, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=${c0}:s=${W}x${H}`, '-vf', 'vignette=angle=0.6', '-frames:v', '1', out], { timeout: 30_000 });
+  }
+  return out;
+}
+
+const textMotionSchema = {
+  type: 'object', additionalProperties: false,
+  required: ['title', 'scenes', 'voiceover', 'post', 'music_brief'],
+  properties: {
+    music_brief: MUSIC_BRIEF,
+    title: { type: 'string', description: 'Video nomi' },
+    scenes: {
+      type: 'array', description: '5–8 sahna: 1-si hook, oxirgisi chaqiriq',
+      items: {
+        type: 'object', additionalProperties: false, required: ['title', 'sub', 'duration'],
+        properties: {
+          title: { type: 'string', description: 'Katta matn, 1–4 so‘z' },
+          sub: { type: 'string', description: 'Izoh, 2–7 so‘z yoki bo‘sh' },
+          duration: { type: 'number', description: '2.5–4.5 soniya' },
+        },
+      },
+    },
+    voiceover: VOICE_PROP,
+    post: { type: 'string', description: 'Instagram/Telegram post matni va 5–8 xeshteg' },
+  },
+};
+
+async function textMotionJob({ chatId, topic, music, voice, dir }) {
+  const { file: userMusic } = await resolveMusic(music, dir);
+  const brand = await brandName();
+  await say(chatId, '🧠 Claude Opus 5.5 ssenariy asosida sahnalarni tuzmoqda…');
+  const plan = await opusCall({
+    system: [
+      'Sen Airo Concept (buyurtma mebel) brendi uchun premium motion-dizaynersan. Rasm yo‘q — video faqat kinetik tipografiyadan iborat (to‘q yog‘och rangli gradient fon, oltin aksent).',
+      'Rahbar ssenariysi bo‘yicha 18–35 soniyalik vertikal Reels uchun 5–8 sahna tuz: 1-sahna — kuchli hook, so‘ng asosiy fikrlar/bosqichlar/afzalliklar (har sahnada bitta fikr), oxirgisi — chaqiriq.',
+      'Matnlar o‘zbek LOTIN, emoji yo‘q, juda qisqa va ta’sirli; raqamlar bo‘lsa ishlat («3 yil kafolat», «14 kunda tayyor»). Apostrof: o‘, g‘.',
+      voiceRule(voice, 28), MUSIC_RULE,
+    ].join('\n'),
+    content: [{ type: 'text', text: `RAHBAR SSENARIYSI / KO‘RSATMASI (albatta bajar):\n${topic}\n\nBrend: ${brand}` }],
+    schema: textMotionSchema,
+    effort: 'medium',
+    maxTokens: 6000,
+    purpose: 'bot:motion-text',
+  });
+  const scenes = (plan.scenes || []).slice(0, 9);
+  if (!scenes.length) throw new Error('Claude sahnalarni bermadi — ssenariyni aniqroq yozib qayta urinib ko‘ring');
+  const parts = [], flex = [];
+  for (const [i, sc] of scenes.entries()) {
+    await say(chatId, `🎞 ${i + 1}/${scenes.length}-sahna…`);
+    const dur = Math.round(Math.max(2.5, Math.min(4.5, Number(sc.duration) || 3.5)) * 10) / 10;
+    const last = i === scenes.length - 1;
+    parts.push(await renderStill({ file: await gradientFrame(dir, i), dur, move: i % 2 ? 'zoom_out' : 'zoom_in',
+      card: { title: sc.title, sub: sc.sub, brand: i === 0 || last ? brand : '' } }, dir, `t${i}`));
+    flex.push(i > 0 && !last);
+  }
+  const extra = await voiceAndSubs(chatId, plan.voiceover, voice, dir, 0.3);
+  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief, notes: [] }, userMusic, { mode: 'motion', flex, ...extra });
 }
 
 async function motionSimpleJob({ chatId, photos, topic, music, voice, dir }) {
