@@ -460,60 +460,89 @@ async function assemble(parts, dir, opts = {}) {
       if (b?.beats?.length > 4) use = beatFit(durs, flex, b.beats, D);
     }
   }
-  const total = use.reduce((a, b) => a + b, 0) - D * (n - 1);
-  const args = ['-y', '-v', 'error'];
-  for (const p of parts) args.push('-i', p);
-  let idx = n;
-  const mIn = musicFile ? idx++ : -1;
-  if (musicFile) args.push('-stream_loop', '-1', '-i', musicFile);
-  const vIn = voice ? idx++ : -1;
-  if (voice) args.push('-i', voice);
-
-  const f = [];
-  parts.forEach((_, i) => {
-    f.push(`[${i}:v]trim=duration=${use[i].toFixed(3)},setpts=PTS-STARTPTS,settb=AVTB,fps=30,format=yuv420p[v${i}]`);
-    f.push(`[${i}:a]atrim=duration=${use[i].toFixed(3)},asetpts=PTS-STARTPTS,${AUDIO_FMT}[a${i}]`);
-  });
-  let vl, al;
-  if (talk || n === 1) {
-    f.push(`${parts.map((_, i) => `[v${i}][a${i}]`).join('')}concat=n=${n}:v=1:a=1[vc][ac]`);
-    vl = 'vc'; al = 'ac';
-  } else {
-    vl = 'v0'; al = 'a0';
-    let len = use[0];
-    for (let i = 1; i < n; i++) {
-      const off = Math.max(0, len - D);
-      f.push(`[${vl}][v${i}]xfade=transition=fade:duration=${D}:offset=${off.toFixed(3)}[vx${i}]`);
-      f.push(`[${al}][a${i}]acrossfade=d=${D}[ax${i}]`);
-      vl = `vx${i}`; al = `ax${i}`; len = len + use[i] - D;
+  // Merge at most two video streams at a time. A balanced merge keeps both
+  // decoder memory and the number of re-encodes bounded as the montage grows.
+  let group = parts.map((file, i) => ({ file, duration: use[i] }));
+  const intermediate = [];
+  const renderId = crypto.randomBytes(4).toString('hex');
+  try {
+    let level = 0;
+    while (group.length > 1) {
+      const next = [];
+      for (let i = 0; i < group.length; i += 2) {
+        const left = group[i], right = group[i + 1];
+        if (!right) {
+          next.push(left);
+          continue;
+        }
+        const file = join(dir, `merge_${renderId}_${level}_${i}.mkv`);
+        intermediate.push(file);
+        const filters = [];
+        for (const [index, part] of [left, right].entries()) {
+          filters.push(`[${index}:v]trim=duration=${part.duration.toFixed(3)},setpts=PTS-STARTPTS,settb=AVTB,fps=30,format=yuv420p[v${index}]`);
+          filters.push(`[${index}:a]atrim=duration=${part.duration.toFixed(3)},asetpts=PTS-STARTPTS,${AUDIO_FMT}[a${index}]`);
+        }
+        if (D) {
+          filters.push(`[v0][v1]xfade=transition=fade:duration=${D}:offset=${Math.max(0, left.duration - D).toFixed(3)}[v]`);
+          filters.push(`[a0][a1]acrossfade=d=${D}[a]`);
+        } else {
+          filters.push('[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]');
+        }
+        const duration = left.duration + right.duration - D;
+        await run(FFMPEG, [
+          '-y', '-v', 'error', '-filter_threads', '1', '-filter_complex_threads', '1',
+          '-threads', '1', '-i', left.file, '-threads', '1', '-i', right.file,
+          '-filter_complex', filters.join(';'), '-map', '[v]', '-map', '[a]',
+          '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p',
+          '-c:a', 'flac', '-ar', '44100', '-ac', '2', '-t', duration.toFixed(3), file,
+        ], { timeout: 12 * 60_000 });
+        next.push({ file, duration });
+      }
+      group = next;
+      level++;
     }
-  }
-  const outFade = Math.max(0, total - 0.6).toFixed(2);
-  const subs = ass && (await toolsStatus()).libass ? `,ass=filename='${ass}'${FONT_DIR ? `:fontsdir='${FONT_DIR}'` : ''}` : '';
-  f.push(`[${vl}]fade=t=in:st=0:d=0.3,fade=t=out:st=${outFade}:d=0.6${subs}[vout]`);
 
-  // Ovoz: talk — nutq asosiy; broll — dastgoh shovqini fonda juda past; diktor bo'lsa musiqa pasayadi
-  const mix = [];
-  f.push(`[${al}]volume=${talk ? 1 : voice ? 0.06 : 0.12}[o]`);
-  mix.push('[o]');
-  if (musicFile) {
-    const mEnd = Math.max(0, total - 1.8).toFixed(2);
-    const mVol = talk ? 0.11 : voice ? 0.3 : 1;
-    f.push(`[${mIn}:a]${AUDIO_FMT},atrim=0:${total.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=in:d=0.5,afade=t=out:st=${mEnd}:d=1.8,volume=${mVol}[m]`);
-    mix.push('[m]');
-  }
-  if (voice) {
-    f.push(`[${vIn}:a]${AUDIO_FMT},apad,atrim=0:${total.toFixed(2)},asetpts=PTS-STARTPTS[vo]`);
-    mix.push('[vo]');
-  }
-  f.push(`${mix.join('')}${mix.length > 1 ? `amix=inputs=${mix.length}:duration=first:normalize=0,` : ''}afade=t=out:st=${outFade}:d=0.6,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
+    const { file: merged, duration: total } = group[0];
+    const args = ['-y', '-v', 'error', '-filter_threads', '1', '-filter_complex_threads', '1',
+      '-threads', '1', '-i', merged];
+    let idx = 1;
+    const mIn = musicFile ? idx++ : -1;
+    if (musicFile) args.push('-stream_loop', '-1', '-i', musicFile);
+    const vIn = voice ? idx++ : -1;
+    if (voice) args.push('-i', voice);
 
-  const out = join(dir, `montaj_${Date.now()}.mp4`);
-  args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]',
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', '30',
-    '-c:a', 'aac', '-ar', '44100', '-b:a', '192k', '-t', total.toFixed(2), '-movflags', '+faststart', out);
-  await run(FFMPEG, args, { timeout: 12 * 60_000 });
-  return { out, total };
+    const f = [
+      `[0:v]trim=duration=${total.toFixed(3)},setpts=PTS-STARTPTS,fps=30,format=yuv420p[vc]`,
+      `[0:a]atrim=duration=${total.toFixed(3)},asetpts=PTS-STARTPTS,${AUDIO_FMT}[ac]`,
+    ];
+    const vl = 'vc', al = 'ac';
+    const outFade = Math.max(0, total - 0.6).toFixed(2);
+    const subs = ass && (await toolsStatus()).libass ? `,ass=filename='${ass}'${FONT_DIR ? `:fontsdir='${FONT_DIR}'` : ''}` : '';
+    f.push(`[${vl}]fade=t=in:st=0:d=0.3,fade=t=out:st=${outFade}:d=0.6${subs}[vout]`);
+    // Ovoz: talk — nutq asosiy; broll — dastgoh shovqini fonda juda past; diktor bo'lsa musiqa pasayadi
+    const mix = [];
+    f.push(`[${al}]volume=${talk ? 1 : voice ? 0.06 : 0.12}[o]`);
+    mix.push('[o]');
+    if (musicFile) {
+      const mEnd = Math.max(0, total - 1.8).toFixed(2);
+      const mVol = talk ? 0.11 : voice ? 0.3 : 1;
+      f.push(`[${mIn}:a]${AUDIO_FMT},atrim=0:${total.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=in:d=0.5,afade=t=out:st=${mEnd}:d=1.8,volume=${mVol}[m]`);
+      mix.push('[m]');
+    }
+    if (voice) {
+      f.push(`[${vIn}:a]${AUDIO_FMT},apad,atrim=0:${total.toFixed(2)},asetpts=PTS-STARTPTS[vo]`);
+      mix.push('[vo]');
+    }
+    f.push(`${mix.join('')}${mix.length > 1 ? `amix=inputs=${mix.length}:duration=first:normalize=0,` : ''}afade=t=out:st=${outFade}:d=0.6,loudnorm=I=-14:TP=-1.5:LRA=11[aout]`);
+    const out = join(dir, `montaj_${Date.now()}.mp4`);
+    args.push('-filter_complex', f.join(';'), '-map', '[vout]', '-map', '[aout]',
+      '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '19', '-pix_fmt', 'yuv420p', '-r', '30',
+      '-c:a', 'aac', '-ar', '44100', '-b:a', '192k', '-t', total.toFixed(2), '-movflags', '+faststart', out);
+    await run(FFMPEG, args, { timeout: 12 * 60_000 });
+    return { out, total };
+  } finally {
+    await Promise.all(intermediate.map((file) => rm(file, { force: true }).catch(() => {})));
+  }
 }
 
 // ---------------------------------------------------------------- Claude Opus 5.5: umumiy qismlar
