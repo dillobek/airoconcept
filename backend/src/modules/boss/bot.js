@@ -173,18 +173,18 @@ export function createBossBot({ token, apiRoot }) {
   const MODE_INFO = {
     clips: `✂️ Gapirmasdan olingan kliplardan premium montaj (Claude Opus 5.5)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha (ishlab chiqarish, mahsulot, interyer).\n2️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, mos musiqa namunalarini yuboraman — eshitib tanlaysiz, kesishlar shu musiqa ritmiga moslanadi.\n3️⃣ Ko‘rsatma yozing («Ishlab chiqarish tarixi kabi obzor») — bir necha xabar bo‘lsa ham hammasi saqlanadi.\n4️⃣ Xohlasangiz «🎙 Diktor» tugmasi bilan o‘zbekcha diktor ovozini yoqing.\n5️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude har sahnani ko‘rib eng yaxshi kadrlarni tanlaydi va jarayon tartibida joylaydi. Titroq kadrlar barqarorlashtiriladi, brend rangi beriladi, animatsiyali intro va chaqiriq kartochkasi qo‘shiladi.`,
     talk: `🗣 Gapirib olingan video (Claude Opus 5.5)\n\n1️⃣ Gapirayotgan videoni yuboring (usta, menejer, mijoz fikri) — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ Xohlasangiz qo‘shimcha kadrlar (mahsulot, jarayon) ham yuboring — gap mavzusiga mos joylarga qo‘yiladi.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy, aks holda namunalar yuboraman.\n4️⃣ Ko‘rsatma yozing («30 soniyalik, oshxona afzalliklari haqida»).\n5️⃣ «✅ Montaj qilish» ni bosing.\n\nNutq so‘zma-so‘z o‘qiladi: pauzalar, «ee»lar va qayta aytilgan joylar kesiladi, ovoz shovqindan tozalanadi, karaoke-subtitr va chaqiriq kartochkasi qo‘yiladi.`,
-    motion: `✨ Animatsion video — rasmlardan (Claude Opus 5.5 animatsiyani o‘zi yozadi)\n\n1️⃣ Mebel/interyer rasmlarini yuboring — ${MAX_PHOTOS} tagacha (sifatli, yorug‘; umumiy ko‘rinish va detallar).\n2️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, mos musiqa namunalarini yuboraman — eshitib tanlaysiz.\n3️⃣ Ko‘rsatma yozing («Oq oshxona, premium uslub, afzalliklari: MDF fasad, Blum furnitura, 3 yil kafolat»).\n4️⃣ Xohlasangiz «🎙 Diktor» ni yoqing.\n5️⃣ «✅ Video yasash» ni bosing.\n\nClaude har bir sahnani o‘zi chizadi: harakatlanuvchi sarlavhalar, parallaks, niqob bilan ochilish, detal kartochkalari, afzalliklar ro‘yxati, oldin/keyin pardasi va chaqiriq. Bepul — Gemini ishlatilmaydi.`,
+    motion: `✨ Animatsion video (Claude Opus 5.5 animatsiyani o‘zi yozadi)\n\n1️⃣ Ssenariy yoki ko‘rsatma yozing — masalan: «Oshxona buyurtma qilish 4 qadamda: o‘lchov, dizayn, ishlab chiqarish, o‘rnatish. 3 yil kafolat. Premium uslub, 25 soniya».\n2️⃣ Rasmlar — ixtiyoriy (${MAX_PHOTOS} tagacha): yuborsangiz, sizning mebelingiz ko‘rinadi; yubormasangiz, Claude videoni harakatlanuvchi matn va grafik illyustratsiyalar bilan chizadi.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy, aks holda namunalar yuboraman.\n4️⃣ Xohlasangiz «🎙 Diktor» ni yoqing.\n5️⃣ «✅ Video yasash» ni bosing.\n\nClaude har bir sahnani o‘zi chizadi: harakatlanuvchi sarlavhalar, chiziladigan illyustratsiyalar, parallaks, detal kartochkalari, afzalliklar va chaqiriq. Bepul — Gemini ishlatilmaydi.`,
     ai: `🤖 AI video generatsiya (Claude Opus 5.5 + Gemini Omni)\n\n1️⃣ Nima kerakligini yozing («Oq zamonaviy oshxona, ertalabki quyosh nuri, kamera sekin yaqinlashadi»).\n2️⃣ Xohlasangiz mahsulot rasmlarini yuboring — AI aynan shu mebelni jonlantiradi.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, video tayyorlangach mos musiqa namunalarini yuboraman — eshitib tanlaysiz.\n4️⃣ «✅ Video yasash» ni bosing.\n\nClaude ssenariy va promptlarni yozadi, Gemini Omni ${3} tagacha kadrni yaratadi (har kadr pullik, bir necha daqiqa oladi).`,
   };
   bot.hears(B.video, async (ctx) => {
     dialogs.delete(ctx.chat.id);
-    await ctx.reply('🎥 Qanday video kerak?', {
-      reply_markup: new InlineKeyboard()
-        .text('✂️ Kliplardan montaj (gapirmasdan)', 'vmode:clips').row()
-        .text('🗣 Gapirib olingan video', 'vmode:talk').row()
-        .text('✨ Animatsion video (rasmlardan)', 'vmode:motion').row()
-        .text('🤖 AI video generatsiya', 'vmode:ai'),
-    });
+    const kb = new InlineKeyboard()
+      .text('✂️ Kliplardan montaj (gapirmasdan)', 'vmode:clips').row()
+      .text('🗣 Gapirib olingan video', 'vmode:talk').row()
+      .text('✨ Animatsion video — Claude', 'vmode:motion');
+    // Gemini (pullik) rejimi faqat kalit ulangan bo'lsa ko'rinadi — asosiy animatsiyani Claude o'zi yozadi
+    if (await videoGenReady().catch(() => false)) kb.row().text('🤖 AI video — Gemini (pullik)', 'vmode:ai');
+    await ctx.reply('🎥 Qanday video kerak?', { reply_markup: kb });
   });
   // Diktor: yo'q → Madina (ayol) → Sardor (erkak) → yo'q
   bot.callbackQuery('vid:voice', safe(async (ctx) => {
@@ -200,7 +200,7 @@ export function createBossBot({ token, apiRoot }) {
     await answer(ctx);
     const mode = ctx.match[1];
     if (mode === 'ai' && !(await videoGenReady())) {
-      return edit(ctx, '🤖 AI video generatsiya uchun kalit ulanmagan.\n\nAdminka → Sozlamalar → AI ulanishlari → «AI video (Gemini Omni)» ga Google AI Studio API kalitini kiriting (aistudio.google.com → Get API key).');
+      return edit(ctx, '🤖 «AI video — Gemini» ulanmagan (bu pullik, ixtiyoriy rejim).\n\nAnimatsiya uchun «🎥 Video yasash» → «✨ Animatsion video — Claude» ni tanlang: uni Claude o‘zi yozadi, bepul.');
     }
     setDialog(ctx.chat.id, { step: 'video', mode, clips: [], photos: [], topic: '', voice: 'none' });
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
@@ -256,7 +256,7 @@ export function createBossBot({ token, apiRoot }) {
     if (d?.step !== 'video') return ctx.reply('Video oynasi yopilgan. Qaytadan «🎥 Video yasash» ni bosing.');
     const mode = d.mode || 'clips';
     if ((mode === 'clips' || mode === 'talk') && !d.clips.length) return ctx.reply('❗ Avval kamida bitta video klip yuboring.');
-    if (mode === 'motion' && !d.photos.length) return ctx.reply('❗ Avval kamida bitta rasm yuboring.');
+    if (mode === 'motion' && !d.photos.length && !d.topic) return ctx.reply('❗ Ssenariy yoki ko‘rsatma yozing (rasm ixtiyoriy).');
     if (mode === 'ai' && !d.photos.length && !d.topic) return ctx.reply('❗ Avval qanday video kerakligini yozing (yoki rasm yuboring).');
     if (!(await opusMode())) throw S.err('Claude ulanmagan: Adminka → Sozlamalar → AI ulanishlarida Claude API kaliti yoki Claude obunasini ulang');
     if (!(await ffmpegReady())) throw S.err('Serverda ffmpeg o‘rnatilmagan (apt install ffmpeg fonts-dejavu-core)');

@@ -283,7 +283,11 @@ export function checkSceneCode({ html = '', css = '', js = '' }, nPhotos) {
   }
   // rasm manbalari faqat p1.jpg … pN.jpg bo'lsin
   for (const m of String(html).matchAll(/\bsrc\s*=\s*["']?([^"'\s>]+)/gi)) if (!/^p\d{1,2}\.jpg$/.test(m[1])) return `html: ruxsatsiz manba «${m[1]}»`;
-  for (const m of `${html} ${css}`.matchAll(/url\(\s*["']?([^"')]*)/gi)) if (!/^p\d{1,2}\.jpg$/.test(m[1])) return `css: ruxsatsiz manba «${m[1]}»`;
+  // SVG: faqat ichki havolalar (<use href="#id">); tashqi rasm/fayl yuklaydigan <image>, <use href="fayl"> yo'q
+  if (/<\s*(?:image|feImage|video|audio|source|track)\b/i.test(html)) return 'html: ruxsatsiz media elementi';
+  for (const m of String(html).matchAll(/\bhref\s*=\s*["']?([^"'\s>]+)/gi)) if (!m[1].startsWith('#')) return `html: ruxsatsiz havola «${m[1]}»`;
+  // url(...) — faqat berilgan rasm yoki SVG ichidagi gradient/niqob (#id)
+  for (const m of `${html} ${css}`.matchAll(/url\(\s*["']?([^"')]*)/gi)) if (!/^(?:p\d{1,2}\.jpg|#[\w-]+)$/.test(m[1])) return `css: ruxsatsiz manba «${m[1]}»`;
   for (const m of `${html}${css}${js}`.matchAll(ASSET_REF)) if (Number(m[1]) < 1 || Number(m[1]) > nPhotos) return `mavjud bo‘lmagan rasm p${m[1]}.jpg`;
   return null;
 }
@@ -1160,7 +1164,16 @@ ANIMATSIYA USULLARI (sahnalarda almashtirib ishlat, har sahna boshqacha bo'lsin)
 - outro: logotip o'rnida brend nomi (harflar orasi keng), katta chaqiriq, ostida kichik izoh; fon — oxirgi rasm qorong'ilashtirilgan.
 Sahna oxirida elementlarni yo'qotma — sahnalar orasida montaj o'zi silliq o'tish qiladi.
 
-Har sahna uchun zaxira maydonlar ham to'ldir: photo (asosiy rasm raqami) va caption (asosiy matn) — kod render bo'lmasa shular ishlatiladi.`;
+RASMSIZ REJIM (rahbar rasm yubormagan — faqat ssenariy/ko'rsatma): videoni to'liq grafika bilan yarat, rasm ishlatma.
+- Kinetik tipografiya: katta qalin so'zlar ketma-ket chiqadi, kattalashadi, almashadi; muhim so'z --gold rangda; ritm musiqaga mos (har 0.4–0.8 s yangi harakat).
+- Fon: --ink / --wood ustida yumshoq radial va chiziqli gradientlar, sekin siljiydigan katta yumshoq shakllar (blur), nozik yog'och tolasini eslatuvchi ingichka chiziqlar (repeating-linear-gradient).
+- Mebel va jarayonni inline SVG bilan soddalashtirilgan chiziqli illyustratsiya qilib chiz (oshxona moduli, shkaf, tortma, eshik, o'lchov ruletkasi, arra, CNC, rang namunalari) —
+  chiziqlar stroke-dasharray/stroke-dashoffset bilan «chiziladi» (tl.fromTo(el, {strokeDashoffset: L}, {strokeDashoffset: 0})), qismlar yig'iladi, tortma ochiladi.
+- Raqamlar va faktlar (muddat, kafolat, material) — katta raqam + izoh kartochkalari; bosqichlar — vaqt chizig'i (timeline) ko'rinishida.
+- Outro: brend nomi, chaqiriq va kichik izoh; oltin chiziq chiziladi.
+SVG faqat html ichida (<svg> ... </svg>), tashqi manzil va <image> YO'Q.
+
+Har sahna uchun zaxira maydonlar ham to'ldir: photo (asosiy rasm raqami; rasm bo'lmasa 0) va caption (asosiy matn) — kod render bo'lmasa shular ishlatiladi.`;
 
 const codeMotionSchema = (n) => ({
   type: 'object',
@@ -1178,7 +1191,7 @@ const codeMotionSchema = (n) => ({
         properties: {
           kind: { type: 'string', enum: ['intro', 'scene', 'outro'] },
           duration: { type: 'number', description: '2.5–6 soniya' },
-          photo: { type: 'integer', description: `Asosiy rasm (1–${n}) — zaxira uchun` },
+          photo: { type: 'integer', description: n ? `Asosiy rasm (1–${n}) — zaxira uchun` : 'Rasm berilmagan — 0' },
           caption: { type: 'string', description: 'Asosiy matn (zaxira uchun), 1–5 so‘z' },
           html: { type: 'string', description: '#root ichidagi HTML' },
           css: { type: 'string', description: 'Sahna CSS' },
@@ -1201,13 +1214,14 @@ async function imageSize(file) {
 async function motionJob(args) {
   const st = await toolsStatus();
   if (st.hyperframes && gsapFile()) return motionCodeJob(args);
+  if (!args.photos?.length) throw new Error('Rasmsiz (faqat ssenariy bo‘yicha) animatsiya uchun serverda HyperFrames o‘rnatilishi kerak: sudo bash deploy/install-video-tools.sh. Hozircha rasm yuborib ko‘ring');
   await say(args.chatId, 'ℹ️ HyperFrames o‘rnatilmagan — oddiy motion usuli ishlatiladi (sudo bash deploy/install-video-tools.sh).');
   return motionSimpleJob(args);
 }
 
 async function motionCodeJob({ chatId, photos, topic, music, voice, dir }) {
-  await say(chatId, `📥 ${photos.length} ta rasm yuklanmoqda…`);
-  const pics = await loadPhotos(photos, dir);
+  if (photos.length) await say(chatId, `📥 ${photos.length} ta rasm yuklanmoqda…`);
+  const pics = photos.length ? await loadPhotos(photos, dir) : [];
   for (const p of pics) p.size = await imageSize(p.file);
   const { file: userMusic } = await resolveMusic(music, dir);
   const brand = await brandName();
@@ -1217,7 +1231,8 @@ async function motionCodeJob({ chatId, photos, topic, music, voice, dir }) {
     type: 'text',
     text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun premium Instagram Reels'}\n\n`
       + `Brend nomi (outro va intro uchun): ${brand}\n`
-      + `${pics.length} ta rasm (fayl nomi va o‘lchami): ${pics.map((p, i) => `p${i + 1}.jpg — ${p.size}`).join(', ')}\n`
+      + (pics.length ? `${pics.length} ta rasm (fayl nomi va o‘lchami): ${pics.map((p, i) => `p${i + 1}.jpg — ${p.size}`).join(', ')}\n`
+        : 'RASM BERILMAGAN — «RASMSIZ REJIM»: butun videoni tipografiya, CSS shakllar va SVG grafika bilan chiz (p1.jpg kabi fayllar YO‘Q, photo = 0).\n')
       + (voice ? 'DIKTOR yoqilgan: pastdagi subtitr uchun y=1250…1460 oralig‘ini matnsiz qoldir.' : ''),
   }];
   pics.forEach((p, i) => {
@@ -1233,7 +1248,7 @@ async function motionCodeJob({ chatId, photos, topic, music, voice, dir }) {
     purpose: 'bot:motion-code',
   });
 
-  const pic = (k) => pics[Math.min(pics.length, Math.max(1, Number(k) || 1)) - 1].file;
+  const pic = (k) => (pics.length ? pics[Math.min(pics.length, Math.max(1, Number(k) || 1)) - 1].file : null);
   const scenes = [];
   let total = 0;
   for (const s of plan.scenes || []) {
@@ -1251,7 +1266,7 @@ async function motionCodeJob({ chatId, photos, topic, music, voice, dir }) {
     let out = await renderCodeScene(s, pics, dir, i);
     if (!out) {
       fallback++;
-      out = s.kind === 'scene'
+      out = s.kind === 'scene' && pics.length
         ? await renderStill({ file: pic(s.photo), dur: s.duration, move: MOVES[i % MOVES.length], caption: voice ? '' : s.caption }, dir, `f${i}`)
         : await renderCard({ title: s.caption || (s.kind === 'outro' ? 'Bepul o‘lchov' : plan.title), sub: '', bg: pic(s.photo), dur: s.duration, kind: s.kind }, dir, `f${i}`);
     }
