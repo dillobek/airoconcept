@@ -249,18 +249,89 @@ async function renderCard({ title, sub, bg, dur, kind }, dir, i) {
     await copyFile(bg, join(pdir, 'bg.jpg'));
     await copyFile(gsap, join(pdir, 'gsap.min.js'));
     await writeFile(join(pdir, 'index.html'), cardHtml({ title: cleanCaption(title), sub: cleanCaption(sub), brand, dur }));
-    const raw = join(pdir, 'out.mp4');
-    if (await hyperframesRender(pdir, raw)) {
-      try {
-        await run(FFMPEG, ['-y', '-v', 'error', '-i', raw, '-f', 'lavfi', '-t', dur.toFixed(2), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
-          '-map', '0:v:0', '-map', '1:a:0', '-vf', `${FIT},format=yuv420p`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17',
-          '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-t', dur.toFixed(2), out], { timeout: 3 * 60_000 });
-        if (existsSync(out)) return out;
-      } catch (e) { console.error('[card]', e.message); }
-    }
+    if (await renderHfProject(pdir, dur, out)) return out;
   }
   // Zaxira: ffmpeg bilan (xiralashgan fon, Ken Burns, animatsiyali yozuvlar)
   return renderStill({ file: bg, dur, move: kind === 'intro' ? 'zoom_in' : 'zoom_out', card: { title, sub, brand } }, dir, `c${i}`);
+}
+
+/** HyperFrames loyihasini render qilib, montaj formatiga (1080x1920, 30 fps, jim ovoz yo'lagi) keltirish */
+async function renderHfProject(pdir, dur, out) {
+  const raw = join(pdir, 'out.mp4');
+  if (!(await hyperframesRender(pdir, raw))) return false;
+  try {
+    await run(FFMPEG, ['-y', '-v', 'error', '-i', raw, '-f', 'lavfi', '-t', dur.toFixed(2), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+      '-map', '0:v:0', '-map', '1:a:0', '-vf', `${FIT},format=yuv420p,tpad=stop_mode=clone:stop_duration=1`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17',
+      '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-t', dur.toFixed(2), out], { timeout: 3 * 60_000 });
+    return existsSync(out) && (await probe(out)).duration >= dur - 0.2;
+  } catch (e) { console.error('[hyperframes]', e.message); return false; }
+}
+
+// ---------------------------------------------------------------- Claude yozgan animatsiya sahnalari (HyperFrames)
+// Claude har bir sahnani HTML + CSS + GSAP kodi qilib yozadi; bu yerda u xavfsiz «ramka»ga solinadi va render qilinadi.
+// Sahna faqat berilgan rasmlarni (p1.jpg, p2.jpg …) ishlatadi; tashqi manzil, skript, tarmoq va tasodifiylik taqiqlanadi.
+const SCENE_LIMIT = 20_000;
+const BAD_CODE = /\b(?:https?|wss?|ftp|file):|\/\/[a-z0-9-]+\.[a-z]{2,}|\b(?:data|blob|javascript):(?=\S)|<\s*\/?\s*(?:script|iframe|object|embed|link|meta|base|style|form|frame)\b|@import|\bimport\s*\(|\brequire\s*\(|\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|\beval\s*\(|new\s+Function|setTimeout|setInterval|requestAnimationFrame|Math\.random|Date\.now|new\s+Date|performance\.now|document\.write|\.(?:inner|outer)HTML|insertAdjacentHTML|\blocation\b|window\.open|localStorage|sessionStorage|navigator\.|\bon[a-z]+\s*=/i;
+const ASSET_REF = /p(\d{1,2})\.jpg/g;
+
+/** Kodni tekshirish: xato bo'lsa sababini qaytaradi, toza bo'lsa null */
+export function checkSceneCode({ html = '', css = '', js = '' }, nPhotos) {
+  for (const [name, v] of [['html', html], ['css', css], ['js', js]]) {
+    if (String(v).length > SCENE_LIMIT) return `${name} juda uzun`;
+    const m = BAD_CODE.exec(String(v));
+    if (m) return `${name}: taqiqlangan «${m[0]}»`;
+  }
+  // rasm manbalari faqat p1.jpg … pN.jpg bo'lsin
+  for (const m of String(html).matchAll(/\bsrc\s*=\s*["']?([^"'\s>]+)/gi)) if (!/^p\d{1,2}\.jpg$/.test(m[1])) return `html: ruxsatsiz manba «${m[1]}»`;
+  for (const m of `${html} ${css}`.matchAll(/url\(\s*["']?([^"')]*)/gi)) if (!/^p\d{1,2}\.jpg$/.test(m[1])) return `css: ruxsatsiz manba «${m[1]}»`;
+  for (const m of `${html}${css}${js}`.matchAll(ASSET_REF)) if (Number(m[1]) < 1 || Number(m[1]) > nPhotos) return `mavjud bo‘lmagan rasm p${m[1]}.jpg`;
+  return null;
+}
+
+/** Claude sahnasini HyperFrames kompozitsiyasiga o'rash */
+export function sceneHtml({ html, css, js }, dur) {
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><style>
+:root{--wood:#2A211B;--gold:${ACCENT};--cream:#F4EEE4;--ink:#141110;--sage:#7D8A74}
+html,body{margin:0;width:${W}px;height:${H}px;overflow:hidden;background:#141110}
+#stage{position:relative;width:${W}px;height:${H}px;overflow:hidden;font-family:Montserrat,'DejaVu Sans',sans-serif;color:#fff}
+#root{position:absolute;left:0;top:0;width:${W}px;height:${H}px;overflow:hidden}
+#root *{box-sizing:border-box}
+#root img{display:block}
+${css}
+</style></head><body>
+<div id="stage" data-composition-id="scene" data-start="0" data-duration="${dur}" data-width="${W}" data-height="${H}" data-fps="30">
+<div id="root" class="clip" data-start="0" data-duration="${dur}" data-track-index="0">
+${html}
+</div>
+<script src="gsap.min.js"></script>
+<script>
+const D = ${dur};
+const tl = gsap.timeline({ paused: true, defaults: { ease: 'power3.out' } });
+(function (tl, D, gsap) {
+${js}
+})(tl, D, gsap);
+tl.to({}, { duration: D }, 0);
+window.__timelines = window.__timelines || {};
+window.__timelines.scene = tl;
+</script>
+</div></body></html>`;
+}
+
+/** Bitta sahnani render qilish. Kod xavfli yoki render bo'lmasa — null (zaxira usul ishlatiladi) */
+async function renderCodeScene(scene, pics, dir, i) {
+  const why = checkSceneCode(scene, pics.length);
+  if (why) { console.error(`[scene ${i}] rad etildi: ${why}`); return null; }
+  const gsap = gsapFile();
+  if (!gsap) return null;
+  const pdir = join(dir, `scene${i}`);
+  await mkdir(pdir, { recursive: true });
+  await copyFile(gsap, join(pdir, 'gsap.min.js'));
+  const used = new Set([...`${scene.html}${scene.css}${scene.js}`.matchAll(ASSET_REF)].map((m) => Number(m[1])));
+  for (const k of used) await copyFile(pics[k - 1].file, join(pdir, `p${k}.jpg`));
+  await writeFile(join(pdir, 'index.html'), sceneHtml(scene, scene.duration));
+  const out = join(dir, `scene${i}.mp4`);
+  return (await renderHfProject(pdir, scene.duration, out)) ? out : null;
 }
 
 // ---------------------------------------------------------------- Musiqa, zarbalar, diktor, subtitr
@@ -1027,7 +1098,144 @@ const motionSchema = (n) => ({
   },
 });
 
-async function motionJob({ chatId, photos, topic, music, voice, dir }) {
+// ---- Claude yozadigan animatsiya (asosiy yo'l). HyperFrames o'rnatilmagan bo'lsa — oddiy motion (pastda).
+const MOTION_GUIDE = `Sen Airo Concept (buyurtma mebel) brendining bosh motion-dizayneri va animatorisan. Rahbar bergan rasmlardan
+vertikal 9:16 (1080x1920) Instagram Reels uchun 18–40 soniyalik PREMIUM animatsion video yarat. Har bir sahnani HTML + CSS + GSAP kodi qilib
+o'zing yozasan — kod headless Chrome'da HyperFrames orqali kadrma-kadr render qilinadi.
+
+TUZILMA: 1-sahna kind="intro" (hook: eng chiroyli rasm + kuchli sarlavha), so'ng 3–6 ta kind="scene", oxirgisi kind="outro" (chaqiriq).
+Har sahna 2.5–6 soniya. Hikoya: umumiy ko'rinish → detallar (material, furnitura, faktura) → afzalliklar → natija → chaqiriq.
+
+KOD SHARTNOMASI (qat'iy):
+- html: #root ichiga qo'yiladigan elementlar (o'lcham 1080x1920, hamma narsa position:absolute, px birliklarda). <script>, <style>, <link>, <iframe> YO'Q.
+- Rasmlar FAQAT p1.jpg … pN.jpg (N — berilgan rasmlar soni): <img src="p2.jpg"> yoki css'da url(p2.jpg). Boshqa hech qanday manzil, http, data: YO'Q.
+- css: oddiy CSS (selektorlar #id va .class). @import, tashqi shrift YO'Q. Shriftlar: Montserrat (500/600/800) yoki 'DejaVu Serif' (elegant sarlavha uchun).
+- js: faqat GSAP timeline'ga qo'shish. Tayyor o'zgaruvchilar: tl (paused timeline, defaults ease 'power3.out'), D (sahna uzunligi, soniya), gsap.
+  Masalan: tl.fromTo('#bg', {scale: 1.15}, {scale: 1, duration: D, ease: 'none'}, 0).from('.word', {y: 90, opacity: 0, stagger: 0.1, duration: 0.7}, 0.3);
+  Barcha harakatlar shu tl ichida va 0…D oralig'ida. TAQIQLANADI: setTimeout, setInterval, requestAnimationFrame, Math.random, Date, innerHTML,
+  fetch, gsap.to bilan tl'siz animatsiya, repeat: -1 (cheksiz). So'zlarni harflab/so'zlab animatsiya qilish uchun ularni html'da oldindan <span class="word"> ga o'ra.
+- Matnlar o'zbek LOTIN, emoji yo'q, qisqa (sarlavha 2–5 so'z, izoh 3–8 so'z). Tirnoq va apostrof: o‘, g‘ (U+2018).
+
+DIZAYN TIZIMI: CSS o'zgaruvchilari tayyor: --wood #2A211B (to'q yog'och), --gold #C8A46A (aksent), --cream #F4EEE4, --ink #141110, --sage #7D8A74.
+Premium his: ko'p bo'sh joy, katta va qalin tipografiya, ingichka oltin chiziqlar, yumshoq qorong'i gradientlar (matn o'qilishi uchun), sekin va silliq harakat.
+Xavfsiz hudud: tepadan 200px va pastdan 380px ga matn qo'yma (Instagram tugmalari). Rasm har doim butun kadrni to'ldirsin (object-fit:cover), bo'sh qora joy qolmasin.
+
+ANIMATSIYA USULLARI (sahnalarda almashtirib ishlat, har sahna boshqacha bo'lsin):
+- sekin Ken Burns (scale 1.15→1 yoki xPercent siljish, ease 'none', butun D davomida) — har rasmli sahnada fon «tirik» tursin;
+- parallaks: bir rasmning ikki qatlami (fon xira/qorong'i, oldingi qismi clip-path bilan) turli tezlikda siljiydi;
+- niqob bilan ochilish: clip-path: inset(0 100% 0 0) → inset(0 0 0 0);
+- so'zma-so'z chiqadigan sarlavha (stagger), oltin chiziqning chizilishi (scaleX 0→1);
+- «oldin/keyin» pardasi (ikki rasm, yuqoridagisi clip-path bilan siljiydi) — mos rasmlar bo'lsa;
+- detal kartochkasi: rasmning bir qismi yumaloq/to'rtburchak ramkada kattalashadi + yonida 2–3 so'zli izoh (material, furnitura nomi);
+- afzalliklar ro'yxati: 3 ta qator ketma-ket chiqadi (oltin nuqta/chiziq bilan);
+- outro: logotip o'rnida brend nomi (harflar orasi keng), katta chaqiriq, ostida kichik izoh; fon — oxirgi rasm qorong'ilashtirilgan.
+Sahna oxirida elementlarni yo'qotma — sahnalar orasida montaj o'zi silliq o'tish qiladi.
+
+Har sahna uchun zaxira maydonlar ham to'ldir: photo (asosiy rasm raqami) va caption (asosiy matn) — kod render bo'lmasa shular ishlatiladi.`;
+
+const codeMotionSchema = (n) => ({
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'scenes', 'voiceover', 'post', 'music_brief'],
+  properties: {
+    music_brief: MUSIC_BRIEF,
+    title: { type: 'string', description: 'Video nomi' },
+    scenes: {
+      type: 'array',
+      description: 'Sahnalar tartibda: intro, 3–6 ta scene, outro',
+      items: {
+        type: 'object', additionalProperties: false,
+        required: ['kind', 'duration', 'photo', 'caption', 'html', 'css', 'js'],
+        properties: {
+          kind: { type: 'string', enum: ['intro', 'scene', 'outro'] },
+          duration: { type: 'number', description: '2.5–6 soniya' },
+          photo: { type: 'integer', description: `Asosiy rasm (1–${n}) — zaxira uchun` },
+          caption: { type: 'string', description: 'Asosiy matn (zaxira uchun), 1–5 so‘z' },
+          html: { type: 'string', description: '#root ichidagi HTML' },
+          css: { type: 'string', description: 'Sahna CSS' },
+          js: { type: 'string', description: 'GSAP: faqat tl ga qo‘shish' },
+        },
+      },
+    },
+    voiceover: VOICE_PROP,
+    post: { type: 'string', description: 'Instagram/Telegram post matni va 5–8 xeshteg' },
+  },
+});
+
+async function imageSize(file) {
+  try {
+    const { stdout } = await run(FFPROBE, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0:s=x', file], { timeout: 20_000 });
+    return stdout.trim();
+  } catch { return '?'; }
+}
+
+async function motionJob(args) {
+  const st = await toolsStatus();
+  if (st.hyperframes && gsapFile()) return motionCodeJob(args);
+  await say(args.chatId, 'ℹ️ HyperFrames o‘rnatilmagan — oddiy motion usuli ishlatiladi (sudo bash deploy/install-video-tools.sh).');
+  return motionSimpleJob(args);
+}
+
+async function motionCodeJob({ chatId, photos, topic, music, voice, dir }) {
+  await say(chatId, `📥 ${photos.length} ta rasm yuklanmoqda…`);
+  const pics = await loadPhotos(photos, dir);
+  for (const p of pics) p.size = await imageSize(p.file);
+  const { file: userMusic } = await resolveMusic(music, dir);
+  const brand = await brandName();
+
+  await say(chatId, '🎨 Claude Opus 5.5 animatsiya ssenariysini va har sahnaning kodini yozmoqda (bir necha daqiqa)…');
+  const content = [{
+    type: 'text',
+    text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun premium Instagram Reels'}\n\n`
+      + `Brend nomi (outro va intro uchun): ${brand}\n`
+      + `${pics.length} ta rasm (fayl nomi va o‘lchami): ${pics.map((p, i) => `p${i + 1}.jpg — ${p.size}`).join(', ')}\n`
+      + (voice ? 'DIKTOR yoqilgan: pastdagi subtitr uchun y=1250…1460 oralig‘ini matnsiz qoldir.' : ''),
+  }];
+  pics.forEach((p, i) => {
+    content.push({ type: 'text', text: `p${i + 1}.jpg:` });
+    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.preview } });
+  });
+  const plan = await opusCall({
+    system: [MOTION_GUIDE, voiceRule(voice, 28), MUSIC_RULE].join('\n\n'),
+    content,
+    schema: codeMotionSchema(pics.length),
+    effort: 'high',
+    maxTokens: 32000,
+    purpose: 'bot:motion-code',
+  });
+
+  const pic = (k) => pics[Math.min(pics.length, Math.max(1, Number(k) || 1)) - 1].file;
+  const scenes = [];
+  let total = 0;
+  for (const s of plan.scenes || []) {
+    const duration = Math.round(Math.max(2.5, Math.min(6, Number(s.duration) || 4)) * 10) / 10;
+    if (scenes.length >= 9 || total + duration > 50) break;
+    scenes.push({ ...s, kind: ['intro', 'scene', 'outro'].includes(s.kind) ? s.kind : 'scene', duration, html: String(s.html || ''), css: String(s.css || ''), js: String(s.js || '') });
+    total += duration;
+  }
+  if (!scenes.length) throw new Error('Claude sahnalarni bermadi — ko‘rsatmani aniqroq yozib qayta urinib ko‘ring');
+
+  const parts = [], flex = [];
+  let fallback = 0;
+  for (const [i, s] of scenes.entries()) {
+    await say(chatId, `🎞 ${i + 1}/${scenes.length}-sahna render qilinmoqda…`);
+    let out = await renderCodeScene(s, pics, dir, i);
+    if (!out) {
+      fallback++;
+      out = s.kind === 'scene'
+        ? await renderStill({ file: pic(s.photo), dur: s.duration, move: MOVES[i % MOVES.length], caption: voice ? '' : s.caption }, dir, `f${i}`)
+        : await renderCard({ title: s.caption || (s.kind === 'outro' ? 'Bepul o‘lchov' : plan.title), sub: '', bg: pic(s.photo), dur: s.duration, kind: s.kind }, dir, `f${i}`);
+    }
+    parts.push(out);
+    flex.push(s.kind === 'scene');
+  }
+  const notes = fallback ? [`ℹ️ ${fallback} ta sahna kodi render bo‘lmadi — ular oddiy usulda chizildi.`] : [];
+  const introLen = scenes[0].kind === 'intro' ? scenes[0].duration : 0;
+  const extra = await voiceAndSubs(chatId, plan.voiceover, voice, dir, Math.max(0.3, introLen - XFADE + 0.2));
+  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief, notes }, userMusic, { mode: 'motion', flex, ...extra });
+}
+
+async function motionSimpleJob({ chatId, photos, topic, music, voice, dir }) {
   await say(chatId, `📥 ${photos.length} ta rasm yuklanmoqda…`);
   const pics = await loadPhotos(photos, dir);
   const { file: userMusic } = await resolveMusic(music, dir);

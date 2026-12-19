@@ -173,7 +173,7 @@ export function createBossBot({ token, apiRoot }) {
   const MODE_INFO = {
     clips: `✂️ Gapirmasdan olingan kliplardan premium montaj (Claude Opus 5.5)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha (ishlab chiqarish, mahsulot, interyer).\n2️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, mos musiqa namunalarini yuboraman — eshitib tanlaysiz, kesishlar shu musiqa ritmiga moslanadi.\n3️⃣ Ko‘rsatma yozing («Ishlab chiqarish tarixi kabi obzor») — bir necha xabar bo‘lsa ham hammasi saqlanadi.\n4️⃣ Xohlasangiz «🎙 Diktor» tugmasi bilan o‘zbekcha diktor ovozini yoqing.\n5️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude har sahnani ko‘rib eng yaxshi kadrlarni tanlaydi va jarayon tartibida joylaydi. Titroq kadrlar barqarorlashtiriladi, brend rangi beriladi, animatsiyali intro va chaqiriq kartochkasi qo‘shiladi.`,
     talk: `🗣 Gapirib olingan video (Claude Opus 5.5)\n\n1️⃣ Gapirayotgan videoni yuboring (usta, menejer, mijoz fikri) — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ Xohlasangiz qo‘shimcha kadrlar (mahsulot, jarayon) ham yuboring — gap mavzusiga mos joylarga qo‘yiladi.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy, aks holda namunalar yuboraman.\n4️⃣ Ko‘rsatma yozing («30 soniyalik, oshxona afzalliklari haqida»).\n5️⃣ «✅ Montaj qilish» ni bosing.\n\nNutq so‘zma-so‘z o‘qiladi: pauzalar, «ee»lar va qayta aytilgan joylar kesiladi, ovoz shovqindan tozalanadi, karaoke-subtitr va chaqiriq kartochkasi qo‘yiladi.`,
-    motion: `✨ Motion video — rasmlardan (Claude Opus 5.5)\n\n1️⃣ Mebel/interyer rasmlarini yuboring — ${MAX_PHOTOS} tagacha.\n2️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, video tayyorlangach mos musiqa namunalarini yuboraman — eshitib tanlaysiz.\n3️⃣ Ko‘rsatma yozing («Oq oshxona, premium uslub, Instagram uchun»).\n4️⃣ «✅ Video yasash» ni bosing.\n\nClaude har bir rasmga kamera harakatini (zoom, panorama) tanlaydi, intro sarlavha, yozuvlar va chaqiriq kartochkasini qo‘yadi.`,
+    motion: `✨ Animatsion video — rasmlardan (Claude Opus 5.5 animatsiyani o‘zi yozadi)\n\n1️⃣ Mebel/interyer rasmlarini yuboring — ${MAX_PHOTOS} tagacha (sifatli, yorug‘; umumiy ko‘rinish va detallar).\n2️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, mos musiqa namunalarini yuboraman — eshitib tanlaysiz.\n3️⃣ Ko‘rsatma yozing («Oq oshxona, premium uslub, afzalliklari: MDF fasad, Blum furnitura, 3 yil kafolat»).\n4️⃣ Xohlasangiz «🎙 Diktor» ni yoqing.\n5️⃣ «✅ Video yasash» ni bosing.\n\nClaude har bir sahnani o‘zi chizadi: harakatlanuvchi sarlavhalar, parallaks, niqob bilan ochilish, detal kartochkalari, afzalliklar ro‘yxati, oldin/keyin pardasi va chaqiriq. Bepul — Gemini ishlatilmaydi.`,
     ai: `🤖 AI video generatsiya (Claude Opus 5.5 + Gemini Omni)\n\n1️⃣ Nima kerakligini yozing («Oq zamonaviy oshxona, ertalabki quyosh nuri, kamera sekin yaqinlashadi»).\n2️⃣ Xohlasangiz mahsulot rasmlarini yuboring — AI aynan shu mebelni jonlantiradi.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, video tayyorlangach mos musiqa namunalarini yuboraman — eshitib tanlaysiz.\n4️⃣ «✅ Video yasash» ni bosing.\n\nClaude ssenariy va promptlarni yozadi, Gemini Omni ${3} tagacha kadrni yaratadi (har kadr pullik, bir necha daqiqa oladi).`,
   };
   bot.hears(B.video, async (ctx) => {
@@ -182,7 +182,7 @@ export function createBossBot({ token, apiRoot }) {
       reply_markup: new InlineKeyboard()
         .text('✂️ Kliplardan montaj (gapirmasdan)', 'vmode:clips').row()
         .text('🗣 Gapirib olingan video', 'vmode:talk').row()
-        .text('✨ Rasmlardan motion video', 'vmode:motion').row()
+        .text('✨ Animatsion video (rasmlardan)', 'vmode:motion').row()
         .text('🤖 AI video generatsiya', 'vmode:ai'),
     });
   });
@@ -272,7 +272,7 @@ export function createBossBot({ token, apiRoot }) {
     audit(ctx.boss, 'ai.video', 'ai', null, `${what}${voice ? ', diktor' : ''} (rahbar boti)`);
     dialogs.delete(ctx.chat.id);
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
-    const label = mode === 'ai' ? 'AI video yaratish' : mode === 'motion' ? 'Motion video' : mode === 'talk' ? 'Gapirilgan video montaji' : 'Montaj';
+    const label = mode === 'ai' ? 'AI video yaratish' : mode === 'motion' ? 'Animatsion video' : mode === 'talk' ? 'Gapirilgan video montaji' : 'Montaj';
     await ctx.reply(`🎬 ${label} boshlandi${position > 1 ? ` (navbatda ${position}-o‘rin)` : ''}. ${mode === 'ai' || mode === 'talk' ? 'Bu 5–15 daqiqa olishi mumkin' : 'Bir necha daqiqada'} — tayyor video shu yerga keladi.`);
   }));
 
