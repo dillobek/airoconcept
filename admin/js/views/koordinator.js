@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, icons, tone, toast, openModal, act, fmtDT, mln, ic } from '../ui.js';
+import { esc, icons, toast, openModal, act, fmtDT, mln, ic, pct } from '../ui.js';
 import { tBoard, tList, tCard, bindBoard } from '../trello.js';
 
 export const coordMeta = { label: 'Koordinator', sub: ['Bugungi nazorat', 'Xodimlar', 'Kunlik hisobotlar', 'Kalendar'], current: () => TABS.findIndex((t) => t[0] === tab) };
@@ -7,12 +7,19 @@ export const coordMeta = { label: 'Koordinator', sub: ['Bugungi nazorat', 'Xodim
 const DUE = { ok: 'p-ok', today: 'p-today', late: 'p-late' };
 const DAYS = ['Yakshanba', 'Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba'];
 const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+const pad = (n) => String(n).padStart(2, '0');
+const hm = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+const loadTone = (l) => (l >= 90 ? 'hi' : l >= 70 ? 'mid' : 'ok');
 
 // Vazifalar ro'yxati alohida «Vazifalar» bo'limida (my-tasks.js → «Barcha xodimlar»)
-const TABS = [['today', 'Bugungi nazorat'], ['team', 'Xodimlar'], ['reports', 'Kunlik hisobotlar'], ['calendar', 'Kalendar']];
+const TABS = [['today', 'Bugungi nazorat', 'dashboard'], ['team', 'Xodimlar', 'users'], ['reports', 'Kunlik hisobotlar', 'chart'], ['calendar', 'Kalendar', 'calendarCheck']];
 let tab = 'today';
-const tabsHtml = () => `<div class="seg coord-tabs" role="tablist">${TABS.map(([k, l]) => `<button type="button" role="tab" class="${tab === k ? 'on' : ''}" aria-selected="${tab === k}" data-ctab="${k}">${l}</button>`).join('')}</div>`;
+const tabsHtml = () => `<div class="crm-tabs" role="tablist" aria-label="Koordinator bo‘limlari">${TABS.map(([k, l, i]) => `<button type="button" role="tab" class="${tab === k ? 'on' : ''}" aria-selected="${tab === k}" data-ctab="${k}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
 function bindTabs(root, ctx) { root.querySelectorAll('[data-ctab]').forEach((b) => (b.onclick = () => { tab = b.dataset.ctab; ctx.refresh(); })); }
+const head = (ctx, title, sub, actions = '') => `${ctx.topbar()}
+  <div class="crm-head"><div class="crm-title"><h1>${title}</h1><span class="crm-sub">${sub}</span></div>${actions ? `<div class="crm-actions">${actions}</div>` : ''}</div>
+  ${tabsHtml()}`;
 
 export async function renderCoord(root, ctx) {
   const sub = sessionStorage.getItem('sub:koordinator');
@@ -21,82 +28,78 @@ export async function renderCoord(root, ctx) {
   if (tab === 'reports') return renderReports(root, ctx);
   if (tab === 'calendar') return renderCalendar(root, ctx);
   const [d, tips] = await Promise.all([api.get('/coord/overview'), api.get('/agent/suggestions?scope=coord')]);
-  const done = d.tasks.filter((t) => t.done).length;
   const now = new Date();
+  const late = d.tasks.filter((t) => !t.done && t.status === 'late');
+  const todo = d.tasks.filter((t) => !t.done && t.status !== 'late');
+  const done = d.tasks.filter((t) => t.done);
+  const avgLoad = d.team.length ? Math.round(d.team.reduce((a, m) => a + m.load, 0) / d.team.length) : 0;
+  const busy = d.team.filter((m) => m.load >= 90).length;
+  const lateStages = d.stages.filter((s) => s.tone === 'red').length;
+
+  const taskRow = (t) => `<div class="co-task ${t.done ? 'done' : ''} ${!t.done && t.status === 'late' ? 'late' : ''}">
+    <button class="co-check ${t.done ? 'on' : ''}" data-task="${t.id}" data-done="${t.done ? 1 : 0}" aria-pressed="${t.done}" aria-label="${esc(t.title)} — ${t.done ? 'qayta ochish' : 'bajarildi deb belgilash'}">${ic('check')}</button>
+    <div class="co-task-b"><b>${esc(t.title)}</b><small>${t.order_number ? `${esc(t.order_number)} · ${esc(t.client_name || '')}` : t.lead_name ? `Lid: ${esc(t.lead_name)}` : 'Buyurtmasiz vazifa'}${t.hours ? ` · ${t.hours} soat` : ''}</small></div>
+    <span class="co-who" title="${esc(t.assignee_title || '')}">${t.assignee_name ? `<span class="avatar xs">${esc(initials(t.assignee_name))}</span>${esc(t.assignee_name)}` : '<span class="muted">Mas’ul yo‘q</span>'}</span>
+    <span class="pill ${t.done ? 'p-ok' : DUE[t.status]}">${t.done ? 'Bajarildi' : esc(t.dueText)}</span>
+    <button class="icon-btn co-edit" data-edit="${t.id}" aria-label="Tahrirlash">${ic('edit')}</button>
+  </div>`;
+  const group = (title, list, cls = '') => (list.length ? `<div class="co-group ${cls}"><h3>${title}<span>${list.length}</span></h3>${list.map(taskRow).join('')}</div>` : '');
 
   root.innerHTML = `
-  ${ctx.topbar()}
-  <div class="page-head">
-    <div><h1>Bugungi nazorat</h1><p>${DAYS[now.getDay()]}, ${now.getDate()}-${MONTHS[now.getMonth()]} · ${d.activeOrders} ta faol buyurtma, ${d.staffCount} xodim</p></div>
-    <button class="btn primary" id="add-task">+ Vazifa berish</button>
-  </div>
-  ${tabsHtml()}
+  ${head(ctx, 'Bugungi nazorat', `${DAYS[now.getDay()]}, ${now.getDate()}-${MONTHS[now.getMonth()]} · ${d.activeOrders} ta faol buyurtma · ${d.staffCount} xodim`,
+    `<button class="btn primary" id="add-task" type="button">${ic('plus')}<span>Vazifa berish</span></button>`)}
 
-  <section class="card" aria-label="Buyurtma bosqichlari">
-    <h2 style="font-size:18px">Buyurtmalar qaysi bosqichda</h2>
-    <div class="stages">
-      ${d.stages.map((st, i) => `
-        <div class="stage ${st.tone === 'red' ? 'alert' : ''}">
-          <span>${i + 1}-bosqich</span><b>${esc(st.name)}</b>
-          <strong>${st.count}</strong>
-          <small style="color:${tone(st.tone)}">${esc(st.note)}</small>
-        </div>`).join('')}
-    </div>
+  <div class="ws-kpis">
+    <div class="ws-kpi"><span>Faol buyurtmalar</span><b>${d.activeOrders}</b><small>${lateStages ? `<span class="text-red">${lateStages} bosqichda kechikish</span>` : 'hammasi o‘z vaqtida'}</small></div>
+    <div class="ws-kpi"><span>Bugungi vazifalar</span><b>${done.length}<em> / ${d.tasks.length}</em></b><div class="pl-bar"><i style="width:${pct(done.length, d.tasks.length)}%"></i></div></div>
+    <div class="ws-kpi ${late.length ? 'warn' : ''}"><span>Kechikkan ishlar</span><b>${late.length}</b><small>${late.length ? 'birinchi navbatda hal qiling' : 'kechikish yo‘q'}</small></div>
+    <div class="ws-kpi"><span>Jamoa yuklamasi</span><b>${avgLoad}%</b><small>${busy ? `<span class="text-red">${busy} kishi to‘lib ketgan</span>` : 'o‘rtacha, bugun uchun'}</small></div>
+  </div>
+
+  <section class="card co-flow-card" aria-label="Buyurtma bosqichlari">
+    <div class="card-head"><h2>Ishlab chiqarish oqimi</h2><span class="muted" style="font-size:13px">Buyurtmalar qaysi bosqichda turibdi</span></div>
+    <div class="co-flow">${d.stages.map((st, i) => `
+      <a class="co-stage t-${st.tone}" href="#/erp" title="${esc(st.name)}: ${st.count} ta buyurtma">
+        <span class="co-stage-n">${i + 1}</span>
+        <span class="co-stage-name">${esc(st.name)}</span>
+        <strong>${st.count}</strong>
+        <small><i></i>${esc(st.note)}</small>
+      </a>`).join('')}</div>
   </section>
 
-  <div class="split">
-    <section class="card main" style="gap:6px">
-      <div class="card-head" style="padding-bottom:8px"><h2>Bugungi vazifalar</h2><span class="muted" style="font-size:13px">${done} / ${d.tasks.length} bajarildi</span></div>
-      <div class="bar" style="margin-bottom:6px"><i style="width:${d.tasks.length ? (done / d.tasks.length) * 100 : 0}%"></i></div>
-      ${d.tasks.map((t) => `
-        <div class="task ${t.done ? 'done' : ''}">
-          <button class="check ${t.done ? 'on' : ''}" data-task="${t.id}" data-done="${t.done ? 1 : 0}" aria-pressed="${t.done}" aria-label="${esc(t.title)} — bajarildi deb belgilash">${t.done ? icons.check : ''}</button>
-          <div class="task-body"><b>${esc(t.title)}</b><small>${t.order_number ? `${esc(t.order_number)} · ${esc(t.client_name)}` : 'Buyurtmasiz vazifa'}</small></div>
-          <span class="task-who">${esc(t.assignee_name || 'Mas’ul yo‘q')}${t.assignee_title ? ` <span class="muted">(${esc(t.assignee_title.toLowerCase())})</span>` : ''}</span>
-          <span class="pill ${t.done ? 'p-ok' : DUE[t.status]}">${t.done ? 'Bajarildi' : esc(t.dueText)}</span>
-        </div>`).join('') || '<p class="muted">Bugun uchun vazifa yo‘q</p>'}
+  <div class="co-split">
+    <section class="card co-tasks">
+      <div class="card-head"><h2>Bugungi vazifalar</h2><span class="muted" style="font-size:13px">${done.length} / ${d.tasks.length} bajarildi</span></div>
+      ${d.tasks.length ? `${group('Kechikkan', late, 'g-late')}${group('Bugun', todo)}${group('Bajarildi', done, 'g-done')}`
+        : `<div class="ws-empty">${ic('checkCircle')}<b>Bugun uchun vazifa yo‘q</b><p>Xodimlarga vazifa bering — ular Telegram orqali xabar oladi.</p></div>`}
     </section>
 
-    <div class="side">
-      <section class="card dark">
-        <div style="display:flex;align-items:center;gap:10px;color:#7EE0CF">${icons.spark}<h2 class="sm" style="color:#fff">Agent xulosasi</h2></div>
-        <p>${esc(d.summary.text)}</p>
-        ${tips.map((t) => `
-          <div style="border-top:1px solid #2E5A55;padding-top:12px;display:flex;flex-direction:column;gap:10px">
-            <span class="eyebrow" style="color:#FDA29B">${esc(t.kind)}</span>
-            <p>${esc(t.text)}</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn brand sm" data-tip="${t.id}">${esc(t.action_label)}</button><button class="btn ghost-dark sm" data-later="${t.id}">Keyinroq</button></div>
-          </div>`).join('')}
-        ${d.summary.purchasesPending && ctx.me.permissions.includes('erp') ? '<a class="btn ghost-dark sm" href="#/erp" style="align-self:flex-start">ERP’ga o‘tish</a>' : ''}
+    <div class="co-side">
+      <section class="co-ai">
+        <span class="li-k">${ic('sparkles')}Agent xulosasi</span>
+        <p class="co-ai-sum">${esc(d.summary.text)}</p>
+        ${tips.map((t) => `<div class="co-tip"><span class="co-tip-k">${esc(t.kind)}</span><p>${esc(t.text)}</p>
+          <div class="co-tip-a"><button class="btn sm co-tip-go" data-tip="${t.id}">${esc(t.action_label)}</button><button class="btn sm co-tip-later" data-later="${t.id}">Keyinroq</button></div></div>`).join('')}
+        ${d.summary.purchasesPending && ctx.me.permissions.includes('erp') ? `<a class="btn sm co-tip-later" href="#/erp">${ic('arrowRight')}ERP’ga o‘tish</a>` : ''}
       </section>
-
       <section class="card">
-        <h2 class="sm">Xodimlar yuklamasi (bugun)</h2>
-        ${d.team.map((m) => {
-          const color = m.load >= 90 ? '#D9480F' : m.load >= 70 ? '#E8A33D' : 'var(--brand)';
-          return `<div class="member">
-            <span class="avatar sm">${esc(m.initials)}</span>
-            <div class="member-body">
-              <div><span>${esc(m.name)} <span class="muted">· ${esc(m.title)}</span></span><b>${m.load}%</b></div>
-              <div class="bar"><i style="width:${m.load}%;background:${color}"></i></div>
-            </div></div>`;
-        }).join('')}
+        <div class="card-head"><h2>Xodimlar yuklamasi</h2><button type="button" class="card-link" data-ctab="team">Hammasi</button></div>
+        <div class="co-load">${d.team.map((m) => `<div class="co-load-row l-${loadTone(m.load)}">
+          <span class="avatar sm">${esc(m.initials || initials(m.name))}</span>
+          <div class="co-load-b"><div><b>${esc(m.name)}</b><span>${m.load}%</span></div><small>${esc(m.title || '')}</small><div class="pl-bar"><i style="width:${m.load}%"></i></div></div>
+        </div>`).join('') || '<p class="muted">Ishchi xodim yo‘q</p>'}</div>
       </section>
     </div>
   </div>`;
 
-  bind(root, ctx);
-}
-
-function bind(root, ctx) {
   bindTabs(root, ctx);
   root.querySelectorAll('[data-task]').forEach((b) => (b.onclick = () => act(b, async () => {
-    const done = b.dataset.done !== '1';
-    await api.patch(`/coord/tasks/${b.dataset.task}`, { done });
-    if (done) toast('Bajarildi. Agent kunlik hisobotga qo‘shdi');
+    const isDone = b.dataset.done !== '1';
+    await api.patch(`/coord/tasks/${b.dataset.task}`, { done: isDone });
+    if (isDone) toast('Bajarildi. Agent kunlik hisobotga qo‘shdi');
     ctx.refresh();
   })));
-
+  root.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => taskForm(b, ctx, d.tasks.find((t) => t.id === Number(b.dataset.edit)))));
   root.querySelectorAll('[data-tip]').forEach((b) => (b.onclick = () => act(b, async () => {
     const r = await api.post(`/agent/suggestions/${b.dataset.tip}/execute`);
     toast(r.message); ctx.refresh();
@@ -105,23 +108,7 @@ function bind(root, ctx) {
     await api.post(`/agent/suggestions/${b.dataset.later}/dismiss`);
     ctx.refresh();
   })));
-
   root.querySelector('#add-task').onclick = (e) => taskForm(e.currentTarget, ctx);
-  root.querySelectorAll('[data-tv]').forEach((b) => (b.onclick = () => { tview = b.dataset.tv; localStorage.setItem('coord:tview', tview); ctx.refresh(); }));
-  const byId = (id) => d.tasks.find((t) => t.id === Number(id));
-  bindBoard(root, {
-    onOpen: (id) => { const t = byId(id); if (t) taskForm(null, ctx, t); },
-    onMove: (id, from, to) => {
-      const t = byId(id);
-      if (!t) return;
-      const u = opt.users.find((x) => String(x.id) === to);
-      act(null, async () => {
-        await api.put(`/coord/tasks/${t.id}`, { assigneeId: u ? u.id : null });
-        toast(u ? `«${t.title}» → ${u.name}. Telegram’ga xabar yuborildi` : `«${t.title}» — mas’ul olib tashlandi`);
-        ctx.refresh();
-      });
-    },
-  });
 }
 
 /** Yangi vazifa yoki tahrirlash oynasi */
@@ -238,29 +225,35 @@ function teamBoard(tasks, users) {
 // Xodimlar: yuklama, ochiq/kechikkan ishlar, bajarilganlar
 // =====================================================================================
 async function renderTeam(root, ctx) {
-  const team = await api.get('/coord/team');
+  const team = (await api.get('/coord/team')).sort((a, b) => b.late - a.late || b.load - a.load);
+  const sum = (k) => team.reduce((a, u) => a + (u[k] || 0), 0);
+  const ring = (l) => `<span class="co-ring l-${loadTone(l)}" style="--p:${l}"><b>${l}%</b></span>`;
   root.innerHTML = `
-  ${ctx.topbar()}
-  <div class="page-head"><div><h1>Xodimlar</h1><p>${team.length} faol xodim · bugungi yuklama va natijalar</p></div></div>
-  ${tabsHtml()}
-  <div class="team-grid">${team.map((u) => {
-    const color = u.load >= 90 ? 'var(--red)' : u.load >= 70 ? 'var(--orange)' : 'var(--brand)';
-    return `<article class="card team-card">
-      <div class="team-top"><span class="avatar">${esc(u.initials || u.name.slice(0, 2))}</span>
-        <div><b>${esc(u.name)}</b><small>${esc(u.positionName || u.title || '')}${u.is_demo ? ' · demo' : ''}</small></div>
-        ${u.tg ? '<span class="chip-sm ok" title="Telegram ulangan">TG</span>' : ''}</div>
-      <div class="team-load"><span>Yuklama</span><b style="color:${color}">${u.load}%</b></div>
-      <div class="bar"><i style="width:${u.load}%;background:${color}"></i></div>
-      <div class="team-stats">
-        <div><b>${u.open}</b><small>ochiq</small></div>
-        <div><b class="${u.late ? 'text-red' : ''}">${u.late}</b><small>kechikkan</small></div>
-        <div><b>${u.doneToday}</b><small>bugun</small></div>
-        <div><b>${u.doneWeek}</b><small>7 kun</small></div>
-      </div>
-      ${u.orders ? `<small class="muted">${u.orders} ta buyurtma bosqichiga mas’ul</small>` : ''}
-      <button class="btn sm" type="button" data-give="${u.id}">+ Vazifa berish</button>
-    </article>`;
-  }).join('')}</div>`;
+  ${head(ctx, 'Xodimlar', `${team.length} faol xodim · bugungi yuklama va natijalar`)}
+  <div class="ws-kpis">
+    <div class="ws-kpi"><span>Ochiq vazifalar</span><b>${sum('open')}</b><small>barcha xodimlarda</small></div>
+    <div class="ws-kpi ${sum('late') ? 'warn' : ''}"><span>Kechikkan</span><b>${sum('late')}</b><small>${team.filter((u) => u.late).length} xodimda</small></div>
+    <div class="ws-kpi"><span>Bugun bajarildi</span><b class="text-green">${sum('doneToday')}</b><small>7 kunda ${sum('doneWeek')} ta</small></div>
+    <div class="ws-kpi"><span>Telegram ulangan</span><b>${team.filter((u) => u.tg).length}<em> / ${team.length}</em></b><small>vazifa xabarini oladi</small></div>
+  </div>
+  <div class="co-team">${team.map((u) => `<article class="co-member ${u.late ? 'has-late' : ''}">
+    <div class="co-member-h">
+      <span class="avatar">${esc(u.initials || initials(u.name))}</span>
+      <div class="co-member-n"><b>${esc(u.name)}</b><small>${esc(u.positionName || u.title || '')}${u.is_demo ? ' · demo' : ''}</small></div>
+      ${ring(u.load)}
+    </div>
+    <div class="co-member-s">
+      <div><b>${u.open}</b><small>ochiq</small></div>
+      <div class="${u.late ? 'bad' : ''}"><b>${u.late}</b><small>kechikkan</small></div>
+      <div><b>${u.doneToday}</b><small>bugun</small></div>
+      <div><b>${u.doneWeek}</b><small>7 kun</small></div>
+    </div>
+    <div class="co-member-f">
+      <span class="co-tg ${u.tg ? 'on' : ''}">${ic('send')}${u.tg ? 'Telegram ulangan' : 'Telegram yo‘q'}</span>
+      ${u.orders ? `<span class="muted">${u.orders} ta bosqichga mas’ul</span>` : ''}
+      <button class="btn sm" type="button" data-give="${u.id}">${ic('plus')}Vazifa</button>
+    </div>
+  </article>`).join('') || '<p class="muted">Xodim yo‘q</p>'}</div>`;
   bindTabs(root, ctx);
   root.querySelectorAll('[data-give]').forEach((b) => (b.onclick = () => taskForm(b, ctx, null).then(() => {
     const sel = document.querySelector('#modal select[name=assigneeId]'); if (sel) sel.value = b.dataset.give;
@@ -276,31 +269,34 @@ async function renderReports(root, ctx) {
   repDate = d.date;
   const max = Math.max(1, ...d.days.map((x) => Math.max(x.planned, x.done)));
   const dname = (k) => { const x = new Date(`${k}T12:00`); return `${x.getDate()}-${MONTHS[x.getMonth()].slice(0, 3)}`; };
+  const wd = (k) => ['Ya', 'Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh'][new Date(`${k}T12:00`).getDay()];
   const sel = d.days.find((x) => x.date === d.date) || d.days[d.days.length - 1];
+  const tot = d.days.reduce((a, x) => ({ planned: a.planned + x.planned, done: a.done + x.done }), { planned: 0, done: 0 });
+  const topP = Math.max(1, d.people[0]?.c || 1);
   root.innerHTML = `
-  ${ctx.topbar()}
-  <div class="page-head"><div><h1>Kunlik hisobotlar</h1><p>Oxirgi 14 kun: rejalashtirilgan va bajarilgan ishlar, bosqich tasdiqlari, sotuv va kassa</p></div>
-    <button class="btn" id="rep-send" type="button">${ic('send')}Bugungi hisobotni Telegram’ga yuborish</button></div>
-  ${tabsHtml()}
-  <section class="card">
-    <div class="card-head"><h2 class="sm">Vazifalar: reja va bajarilish</h2><span class="legend"><i class="lg-a"></i>Reja <i class="lg-b"></i>Bajarildi</span></div>
-    <div class="rep-chart" role="list">${d.days.map((x) => `<button type="button" role="listitem" class="rep-day ${x.date === d.date ? 'on' : ''}" data-day="${x.date}" title="${x.date}: reja ${x.planned}, bajarildi ${x.done}">
-      <div class="rep-bars"><i class="a" style="height:${(x.planned / max) * 100}%"></i><i class="b" style="height:${(x.done / max) * 100}%"></i></div>
-      <span>${dname(x.date)}</span></button>`).join('')}</div>
+  ${head(ctx, 'Kunlik hisobotlar', `Oxirgi 14 kun: ${tot.done} ta ish bajarildi (${pct(tot.done, tot.planned)}% reja) · kunni tanlang`,
+    `<button class="btn" id="rep-send" type="button">${ic('send')}<span>Hisobotni Telegram’ga yuborish</span></button>`)}
+  <section class="card co-rep">
+    <div class="card-head"><h2>Reja va bajarilish</h2><span class="co-legend"><i class="a"></i>Reja <i class="b"></i>Bajarildi</span></div>
+    <div class="co-chart" role="list">${d.days.map((x) => `<button type="button" role="listitem" class="co-day ${x.date === d.date ? 'on' : ''}" data-day="${x.date}" title="${x.date}: reja ${x.planned}, bajarildi ${x.done}">
+      <span class="co-day-v">${x.done || ''}</span>
+      <div class="co-bars"><i class="a" style="height:${(x.planned / max) * 100}%"></i><i class="b" style="height:${(x.done / max) * 100}%"></i></div>
+      <span class="co-day-l"><b>${new Date(`${x.date}T12:00`).getDate()}</b>${wd(x.date)}</span></button>`).join('')}</div>
   </section>
-  <div class="kpis">
-    <div class="kpi"><span>${dname(sel.date)}: bajarildi</span><strong>${sel.done}</strong><small>${sel.planned} ta reja · ${sel.doneLate} tasi kechikib</small></div>
-    <div class="kpi"><span>Bosqich tasdiqlari</span><strong>${sel.stages}</strong><small>ishlab chiqarishda</small></div>
-    <div class="kpi"><span>Yangi lid / sotuv</span><strong>${sel.leads} / ${sel.won}</strong><small>${sel.wonSum ? `${mln(sel.wonSum)} so‘mlik shartnoma` : 'sotuv yo‘q'}</small></div>
-    <div class="kpi"><span>Kassa</span><strong>+${mln(sel.income)}</strong><small>chiqim ${mln(sel.expense)}</small></div>
+  <div class="ws-kpis">
+    <div class="ws-kpi"><span>${dname(sel.date)}: bajarildi</span><b>${sel.done}<em> / ${sel.planned}</em></b><small>${sel.doneLate ? `<span class="text-red">${sel.doneLate} tasi kechikib</span>` : 'hammasi o‘z vaqtida'}</small></div>
+    <div class="ws-kpi"><span>Bosqich tasdiqlari</span><b>${sel.stages}</b><small>ishlab chiqarishda</small></div>
+    <div class="ws-kpi"><span>Yangi lid / sotuv</span><b>${sel.leads}<em> / ${sel.won}</em></b><small>${sel.wonSum ? `${mln(sel.wonSum)} so‘mlik shartnoma` : 'sotuv yo‘q'}</small></div>
+    <div class="ws-kpi"><span>Kassa</span><b class="text-green">+${mln(sel.income)}</b><small>chiqim ${mln(sel.expense)}</small></div>
   </div>
-  <div class="split">
-    <section class="card main"><h2 class="sm">Bajarilgan ishlar — ${dname(sel.date)}</h2>
-      <ul class="lp-tasks">${d.detail.map((t) => `<li class="done"><span>${ic('check')}</span><div>${esc(t.title)}<small>${esc(t.assignee || '—')} · ${fmtDT(t.done_at)}${new Date(t.done_at) > new Date(t.due_at) ? ' · <b class="text-red">kechikib</b>' : ''}</small></div></li>`).join('') || '<li class="muted">Bu kunda bajarilgan ish yo‘q</li>'}</ul>
+  <div class="co-split">
+    <section class="card"><div class="card-head"><h2>Bajarilgan ishlar — ${dname(sel.date)}</h2><span class="muted" style="font-size:13px">${d.detail.length} ta</span></div>
+      <ul class="co-timeline">${d.detail.map((t) => { const isLate = new Date(t.done_at) > new Date(t.due_at); return `<li class="${isLate ? 'late' : ''}">
+        <time>${hm(t.done_at)}</time><div><b>${esc(t.title)}</b><small>${esc(t.assignee || '—')}${isLate ? ' · <span class="text-red">kechikib</span>' : ''}</small></div></li>`; }).join('') || `<li class="empty muted">Bu kunda bajarilgan ish yo‘q</li>`}</ul>
     </section>
-    <aside class="side"><section class="card"><h2 class="sm">Xodimlar bo‘yicha</h2>
-      ${d.people.map((p) => `<div class="hbar"><span class="hl">${esc(p.name)}</span><span class="ht"><i style="width:${(p.c / Math.max(1, d.people[0].c)) * 100}%"></i></span><span class="hv">${p.c}</span></div>`).join('') || '<p class="muted">—</p>'}
-    </section></aside>
+    <section class="card"><div class="card-head"><h2>Xodimlar bo‘yicha</h2></div>
+      <div class="co-people">${d.people.map((p, i) => `<div class="co-person"><span class="pl-rank ${i < 3 ? `r${i + 1}` : ''}">${i + 1}</span><div><div><b>${esc(p.name)}</b><span>${p.c}</span></div><small>${esc(p.positionName || '')}</small><div class="pl-bar"><i style="width:${(p.c / topP) * 100}%"></i></div></div></div>`).join('') || '<p class="muted">Bu kunda bajarilgan ish yo‘q</p>'}</div>
+    </section>
   </div>`;
   bindTabs(root, ctx);
   root.querySelectorAll('[data-day]').forEach((b) => (b.onclick = () => { repDate = b.dataset.day; ctx.refresh(); }));
@@ -313,6 +309,8 @@ async function renderReports(root, ctx) {
 // =====================================================================================
 // Kalendar: oy ko'rinishi — vazifalar, o'lchovlar, yetkazish/montaj, topshirish muddatlari
 // =====================================================================================
+const CTYPE = { task: ['Vazifa', 'ev-task'], measure: ['O‘lchov', 'ev-measure'], delivery: ['Yetkazish', 'ev-action'], install: ['Montaj', 'ev-install'], due: ['Topshirish muddati', 'ev-due'] };
+const cleanTitle = (s) => String(s || '').replace(/^[^\p{L}\p{N}]+/u, '');
 let calMonth = null;
 let calDay = null;
 async function renderCalendar(root, ctx) {
@@ -330,32 +328,40 @@ async function renderCalendar(root, ctx) {
   for (let i = 0; i < 42; i++) { const x = new Date(startGrid); x.setDate(startGrid.getDate() + i); cells.push(x); }
   const dayEvents = byDay[calDay] || [];
   const [cy, cm, cd] = calDay.split('-').map(Number);
+  const lateN = d.events.filter((e) => e.late && !e.done).length;
+  const ct = (e) => CTYPE[e.type] || CTYPE.task;
   root.innerHTML = `
-  ${ctx.topbar()}
-  <div class="page-head"><div><h1>Kalendar</h1><p>Vazifalar, o‘lchovlar, yetkazish va montaj, topshirish muddatlari</p></div>
-    <div class="cal-nav"><button class="round-btn" id="cal-prev" aria-label="Oldingi oy">‹</button><b>${MONTHS[first.getMonth()][0].toUpperCase()}${MONTHS[first.getMonth()].slice(1)} ${first.getFullYear()}</b><button class="round-btn" id="cal-next" aria-label="Keyingi oy">›</button><button class="btn sm" id="cal-today">Bugun</button></div></div>
-  ${tabsHtml()}
-  <div class="split">
-    <section class="card main cal-card">
-      <div class="cal-grid cal-head">${['Du', 'Se', 'Cho', 'Pa', 'Ju', 'Sha', 'Ya'].map((x) => `<span>${x}</span>`).join('')}</div>
-      <div class="cal-grid">${cells.map((x) => {
-        const k = key(x); const ev = byDay[k] || [];
-        const types = [...new Set(ev.map((e) => e.type))];
-        return `<button type="button" class="cal-cell ${x.getMonth() !== first.getMonth() ? 'out' : ''} ${k === key(now) ? 'today' : ''} ${k === calDay ? 'sel' : ''}" data-cday="${k}">
-          <span class="cal-n">${x.getDate()}</span>
-          ${ev.length ? `<span class="cal-dots">${types.slice(0, 4).map((t) => `<i class="ev-${t}"></i>`).join('')}</span><small>${ev.length}</small>` : ''}
-        </button>`;
-      }).join('')}</div>
-      <div class="cal-legend"><span><i class="ev-task"></i>Vazifa</span><span><i class="ev-measure"></i>O‘lchov</span><span><i class="ev-delivery"></i>Yetkazish</span><span><i class="ev-install"></i>Montaj</span><span><i class="ev-due"></i>Topshirish muddati</span></div>
+  ${head(ctx, 'Kalendar', `Vazifalar, o‘lchovlar, yetkazish va montaj, topshirish muddatlari${lateN ? ` · <b class="text-red">${lateN} ta muddati o‘tgan</b>` : ''}`)}
+  <div class="co-split co-cal-split">
+    <section class="card ws-card crm-cal">
+      <div class="ws-toolbar">
+        <div class="cal-nav"><button class="icon-btn" id="cal-prev" aria-label="Oldingi oy">‹</button><button class="btn sm" id="cal-today">Bugun</button><button class="icon-btn" id="cal-next" aria-label="Keyingi oy">›</button>
+          <b class="cal-label">${MONTHS[first.getMonth()][0].toUpperCase()}${MONTHS[first.getMonth()].slice(1)} ${first.getFullYear()}</b></div>
+        <div class="cal-legend">${Object.values(CTYPE).map(([l, c]) => `<span class="lg ${c}">${l}</span>`).join('')}</div>
+      </div>
+      <div class="cal-month"><div class="cal-mh">${['Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh', 'Ya'].map((x) => `<span>${x}</span>`).join('')}</div>
+        <div class="cal-grid">${cells.map((x) => {
+          const k = key(x); const ev = byDay[k] || [];
+          return `<div class="cal-cell co-cell ${x.getMonth() !== first.getMonth() ? 'other' : ''} ${k === key(now) ? 'today' : ''} ${k === calDay ? 'sel' : ''}" data-cday="${k}" role="button" tabindex="0">
+            <span class="cal-dn">${x.getDate()}</span>${ev.length ? `<i class="co-cnt">${ev.length}</i>` : ''}
+            ${ev.slice(0, 3).map((e) => `<span class="ev ${ct(e)[1]} ${e.late && !e.done ? 'late' : ''} ${e.done ? 'done' : ''}"><span class="ev-t">${hm(e.at)}</span><span class="ev-n">${esc(cleanTitle(e.title))}</span></span>`).join('')}
+            ${ev.length > 3 ? `<span class="cal-more">+${ev.length - 3} ta</span>` : ''}
+          </div>`;
+        }).join('')}</div></div>
     </section>
-    <aside class="side"><section class="card"><h2 class="sm">${cd}-${MONTHS[cm]} ${cy}</h2>
-      <ul class="cal-list">${dayEvents.map((e) => `<li class="ev-row ev-${e.type} ${e.done ? 'done' : ''} ${e.late ? 'late' : ''}">
-        <time>${new Date(e.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</time>
-        <div><b>${esc(e.title)}</b><small>${[e.who, e.sub, e.type === 'measure' ? (e.confirmed ? 'tasdiqlangan' : 'tasdiqlanmagan') : ''].filter(Boolean).map(esc).join(' · ')}</small></div></li>`).join('') || '<li class="muted">Bu kunda reja yo‘q</li>'}</ul>
-    </section></aside>
+    <aside class="card co-agenda">
+      <div class="card-head"><h2>${cd}-${MONTHS[cm]}, ${DAYS[new Date(cy, cm, cd).getDay()].toLowerCase()}</h2><span class="muted" style="font-size:13px">${dayEvents.length} ta</span></div>
+      <ul class="co-ag">${dayEvents.map((e) => `<li class="crm-cal"><span class="ev ${ct(e)[1]} ${e.done ? 'done' : ''} ${e.late && !e.done ? 'late' : ''}">
+        <span class="ev-t">${hm(e.at)} · ${ct(e)[0]}</span><span class="ev-n">${esc(cleanTitle(e.title))}</span>
+        <span class="ev-s">${[e.who, e.sub, e.type === 'measure' ? (e.confirmed ? 'tasdiqlangan' : 'tasdiqlanmagan') : ''].filter(Boolean).map(esc).join(' · ')}</span></span></li>`).join('')
+        || `<li class="ws-empty">${ic('calendarCheck')}<b>Bu kunda reja yo‘q</b></li>`}</ul>
+    </aside>
   </div>`;
   bindTabs(root, ctx);
-  root.querySelectorAll('[data-cday]').forEach((b) => (b.onclick = () => { calDay = b.dataset.cday; ctx.refresh(); }));
+  root.querySelectorAll('[data-cday]').forEach((b) => {
+    b.onclick = () => { calDay = b.dataset.cday; ctx.refresh(); };
+    b.onkeydown = (e) => { if (e.key === 'Enter') b.onclick(); };
+  });
   root.querySelector('#cal-prev').onclick = () => { calMonth = new Date(first.getFullYear(), first.getMonth() - 1, 1); ctx.refresh(); };
   root.querySelector('#cal-next').onclick = () => { calMonth = new Date(first.getFullYear(), first.getMonth() + 1, 1); ctx.refresh(); };
   root.querySelector('#cal-today').onclick = () => { calMonth = null; calDay = null; ctx.refresh(); };

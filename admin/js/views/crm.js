@@ -5,12 +5,12 @@ import { api } from '../api.js';
 import { renderFunnel } from './crm-analytics.js';
 import { ic, srcIc } from '../ui.js';
 import { tBoard, tList, tCard, tAdd, bindBoard } from '../trello.js';
-import { renderClients, renderCalendar, renderOffers, renderPlan } from './crm-workspace.js';
+import { renderClients, renderCalendar, renderOffers, renderPlan, renderLost } from './crm-workspace.js';
 import { esc, mln, money, pct, icons, tone, toast, openModal, act, openDrawer, toLocalInput, toDateInput, fromLocalInput, fmtDT } from '../ui.js';
 
 const VIEWS = ['board', 'list', 'funnel', 'clients', 'calendar', 'offers', 'plan'];
-const WS_VIEWS = { clients: renderClients, calendar: renderCalendar, offers: renderOffers, plan: renderPlan };
-export const crmMeta = { label: 'CRM', sub: ['Kanban', 'Ro‘yxat', 'Analitika', 'Mijozlar', 'Kalendar', 'Tijoriy takliflar', 'Reja va reyting', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'], current: () => overlaySub ?? VIEWS.indexOf(view) };
+const WS_VIEWS = { clients: renderClients, calendar: renderCalendar, offers: renderOffers, plan: renderPlan, lost: renderLost };
+export const crmMeta = { label: 'CRM', sub: ['Kanban', 'Ro‘yxat', 'Analitika', 'Mijozlar', 'Kalendar', 'Tijoriy takliflar', 'Reja va reyting', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'], current: () => overlaySub ?? (view === 'lost' ? 8 : VIEWS.indexOf(view)) };
 
 const TEMP = { hot: ['Issiq', 't-hot'], warm: ['Iliq', 't-warm'], cold: ['Sovuq', 't-cold'] };
 export const STAGE_COLORS = {
@@ -41,11 +41,11 @@ export async function renderCrm(root, ctx) {
   me = ctx.me;
   lastCtx = ctx;
   const sub = sessionStorage.getItem('sub:crm');
-  overlaySub = sub === '7' || sub === '8' ? Number(sub) : null;
+  overlaySub = sub === '7' ? 7 : null;
   if (overlaySub !== null && view !== 'board' && view !== 'list') view = 'board';
   if (sub !== null) {
     sessionStorage.removeItem('sub:crm');
-    const v = VIEWS[Number(sub)];
+    const v = sub === '8' ? 'lost' : VIEWS[Number(sub)];
     if (v) view = v;
   }
   if (view === 'funnel') {
@@ -69,7 +69,6 @@ export async function renderCrm(root, ctx) {
   applyStageColors(data.stages);
   draw(root, ctx);
   if (sub === '7') openGuide();
-  if (sub === '8') openLost();
   // bot xabaridan: #/crm?lead=12 — lid kartasi darhol ochiladi
   const deep = Number(ctx.params?.get('lead'));
   if (deep) openLead(deep, ctx);
@@ -765,24 +764,6 @@ function openGuide() {
         <ul class="playbook"><li><b>Yangi lid</b> → 10 daqiqa ichida qo‘ng‘iroq</li><li><b>O‘lchov</b> → 1 kun oldin mijozga tasdiqlash</li>
         <li><b>Taklifdan keyin</b> → follow-up ${data.followupDays.join('/')} kun</li><li><b>Shartnoma</b> → 70% avans 1–2 kunda</li>
         <li><b>Ko‘tarmasa</b> → 3–4 urinish + xabar</li><li><b>Remont tayyor emas</b> → ${data.postponeDays.join('/')} kundan keyin aloqa</li></ul></section>`;
-    },
-  });
-}
-
-function openLost() {
-  openDrawer({
-    title: 'Yo‘qotilgan lidlar (90 kun)',
-    render: async (el) => {
-      const x = await api.get('/crm/lost');
-      const max = Math.max(1, ...x.reasons.map((y) => y.count));
-      el.innerHTML = `
-      <section class="lp-sec"><h3>Sabablar</h3>
-        <div class="hbars">${x.reasons.map((y) => `<div class="hbar"><span class="hl">${esc(y.name)}</span><span class="ht"><i style="width:${(y.count / max) * 100}%;background:var(--c-expense)"></i></span><span class="hv">${y.count}</span></div>`).join('') || '<p class="muted">Yo‘q</p>'}</div>
-      </section>
-      <section class="lp-sec"><h3>So‘nggi yo‘qotilganlar</h3>
-        <ul class="lp-tasks">${x.leads.map((y) => `<li><span>${ic('x')}</span><div><a href="#" data-open-lost="${y.id}">${esc(y.name)}</a> — ${esc(y.item)}<small>${esc(data.lostReasons[y.lost_reason] || 'sabab yo‘q')}${y.lost_note ? ` · ${esc(y.lost_note)}` : ''} · ${fmtDT(y.updated_at)}</small></div></li>`).join('')}</ul>
-      </section>`;
-      el.querySelectorAll('[data-open-lost]').forEach((a) => (a.onclick = (e) => { e.preventDefault(); document.querySelector('dialog.drawer')?.close(); openLead(Number(a.dataset.openLost), lastCtx); }));
     },
   });
 }

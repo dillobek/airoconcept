@@ -205,12 +205,24 @@ r.post('/leads/:id/payment', wrap(async (req, res) => {
   res.json(leadView(await get(`${LEAD_SQL} WHERE l.id = ?`, req.params.id)));
 }));
 
-// Yo'qotilgan lidlar: sabablar bo'yicha
+// Yo'qotilgan lidlar: davr bo'yicha sabablar, summa va ro'yxat (?days=30|90|365|0 — 0 = hammasi)
 r.get('/lost', wrap(async (req, res) => {
-  const since = new Date(Date.now() - 90 * 86_400_000).toISOString();
-  const rows = await all(`SELECT lost_reason, COUNT(*) c FROM leads WHERE stage = 'lost' AND updated_at >= ? GROUP BY lost_reason ORDER BY c DESC`, since);
-  const leads = await all(`SELECT id, name, item, lost_reason, lost_note, updated_at FROM leads WHERE stage = 'lost' ORDER BY updated_at DESC LIMIT 50`);
-  res.json({ reasons: rows.map((x) => ({ id: x.lost_reason || 'other', name: LOST_REASONS[x.lost_reason] || 'Sabab ko‘rsatilmagan', count: Number(x.c) })), leads });
+  const days = [30, 90, 365, 0].includes(Number(req.query.days)) ? Number(req.query.days) : 90;
+  const since = days ? new Date(Date.now() - days * 86_400_000).toISOString() : '1970-01-01T00:00:00.000Z';
+  const rows = await all(`SELECT lost_reason, COUNT(*) c, COALESCE(SUM(sum), 0) s FROM leads WHERE stage = 'lost' AND updated_at >= ? GROUP BY lost_reason ORDER BY c DESC`, since);
+  const leads = await all(`SELECT l.id, l.name, l.phone, l.item, l.sum, l.source, l.region, l.temp, l.lost_reason, l.lost_note, l.updated_at, l.created_at,
+      l.manager_id, u.name AS manager_name
+    FROM leads l LEFT JOIN users u ON u.id = l.manager_id
+    WHERE l.stage = 'lost' AND l.updated_at >= ? ORDER BY l.updated_at DESC LIMIT 300`, since);
+  const total = rows.reduce((t, x) => t + Number(x.c), 0);
+  res.json({
+    days,
+    total,
+    sum: rows.reduce((t, x) => t + Number(x.s), 0),
+    reasons: rows.map((x) => ({ id: x.lost_reason || 'other', name: LOST_REASONS[x.lost_reason] || 'Sabab ko‘rsatilmagan', count: Number(x.c), sum: Number(x.s) })),
+    reasonNames: LOST_REASONS,
+    leads: leads.map((l) => ({ ...l, sum: Number(l.sum) || 0 })),
+  });
 }));
 
 

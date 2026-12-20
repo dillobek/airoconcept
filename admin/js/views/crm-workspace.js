@@ -520,3 +520,114 @@ export async function renderPlan(root, ctx, head) {
     });
   });
 }
+
+// =====================================================================================
+// 5. Yo'qotilgan lidlar — sabablar tahlili va qaytarish ro'yxati
+// =====================================================================================
+const LOST_COLOR = { price: '#D92D20', budget: '#E8912D', competitor: '#8B5CF6', not_ready: '#0E7C72', timing: '#2F6FD0', design: '#DB2777', no_answer: '#64748B', price_only: '#B45309', region: '#0891B2', other: '#94A3B8' };
+// Bu sabablar bilan ketgan mijozni keyinroq qaytarish mumkin
+const RECOVERABLE = new Set(['not_ready', 'timing', 'budget', 'no_answer']);
+const LOST_TIP = {
+  price: 'Arzonroq material (LDSP/plyonkali MDF) yoki bo‘lib to‘lash variantini taklif qiling.',
+  budget: 'Loyihani bosqichlarga bo‘ling: avval asosiy qism, keyin qolgani.',
+  competitor: 'Raqobatchi taklifini so‘rang — sifat, kafolat va muddatda farqni ko‘rsating.',
+  not_ready: 'Remont tugashiga yaqin qayta qo‘ng‘iroq qiling — bu eng issiq qaytuvchi mijozlar.',
+  timing: 'Muddatni qayta kelishing yoki tezkor ishlab chiqarish variantini ayting.',
+  design: 'Dizaynerga 2-variantni tayyorlatib, qayta taqdimot qiling.',
+  no_answer: 'Boshqa kanal orqali yozing: Telegram, SMS, boshqa vaqtda qo‘ng‘iroq.',
+  price_only: 'Narx so‘raganlar uchun tayyor katalog va narxlar oralig‘ini yuboring.',
+  region: 'Hudud bo‘yicha yetkazib berish shartlarini qayta ko‘rib chiqing.',
+  other: 'Sababni aniq yozish menejerlarga keyingi tahlilda yordam beradi.',
+};
+const ls = { days: 90, reason: '', q: '', mgr: '', onlyBack: false };
+let lostData = null;
+const ago = (iso) => {
+  const d = Math.floor((Date.now() - new Date(iso)) / 86_400_000);
+  return d <= 0 ? 'bugun' : d === 1 ? 'kecha' : d < 30 ? `${d} kun oldin` : d < 365 ? `${Math.floor(d / 30)} oy oldin` : `${Math.floor(d / 365)} yil oldin`;
+};
+
+export async function renderLost(root, ctx, head) {
+  lostData = await api.get(`/crm/lost?days=${ls.days}`);
+  drawLost(root, ctx, head);
+}
+
+function drawLost(root, ctx, head) {
+  const d = lostData;
+  const names = d.reasonNames || {};
+  const rName = (id) => names[id] || 'Sabab ko‘rsatilmagan';
+  const mgrs = [...new Map(d.leads.filter((l) => l.manager_id).map((l) => [String(l.manager_id), l.manager_name])).entries()];
+  const q = ls.q.trim().toLowerCase();
+  let list = d.leads;
+  if (ls.reason) list = list.filter((l) => (l.lost_reason || 'other') === ls.reason);
+  if (ls.mgr) list = list.filter((l) => String(l.manager_id) === ls.mgr);
+  if (ls.onlyBack) list = list.filter((l) => RECOVERABLE.has(l.lost_reason));
+  if (q) list = list.filter((l) => [l.name, l.phone, l.item, l.lost_note, l.source, l.region].join(' ').toLowerCase().includes(q));
+  const back = d.leads.filter((l) => RECOVERABLE.has(l.lost_reason));
+  const top = d.reasons[0];
+  const max = Math.max(1, ...d.reasons.map((r) => r.count));
+  const period = { 30: '30 kun', 90: '90 kun', 365: '1 yil', 0: 'butun davr' }[ls.days];
+
+  root.innerHTML = `
+  ${head('Yo‘qotilgan lidlar', d.total ? `${period} ichida <b>${d.total}</b> ta lid · <b>${mln(d.sum)}</b> so‘m potensial sotuv` : `${period} ichida yo‘qotilgan lid yo‘q`,
+    `<div class="seg">${[[30, '30 kun'], [90, '90 kun'], [365, '1 yil'], [0, 'Hammasi']].map(([k, l]) => `<button type="button" class="${ls.days === k ? 'on' : ''}" data-ldays="${k}">${l}</button>`).join('')}</div>`)}
+  ${d.total ? `
+  <div class="lost-top">
+    <section class="card lost-why">
+      <div class="card-head"><h2>Nega yo‘qotyapmiz?</h2>${ls.reason ? '<button type="button" class="card-link" data-lreason="">Filtrni tozalash</button>' : '<span class="muted" style="font-size:13px">Sababni bosing — ro‘yxat filtrlanadi</span>'}</div>
+      <div class="lost-bars">${d.reasons.map((r) => `<button type="button" class="lost-bar ${ls.reason === r.id ? 'on' : ''} ${ls.reason && ls.reason !== r.id ? 'dim' : ''}" data-lreason="${esc(r.id)}" style="--c:${LOST_COLOR[r.id] || '#94A3B8'}">
+        <span class="lb-name"><i></i>${esc(r.name)}${RECOVERABLE.has(r.id) ? '<em>qaytarsa bo‘ladi</em>' : ''}</span>
+        <span class="lb-track"><b style="width:${(r.count / max) * 100}%"></b></span>
+        <span class="lb-val"><b>${r.count}</b><small>${pct(r.count, d.total)}%${r.sum ? ` · ${mln(r.sum)}` : ''}</small></span></button>`).join('')}</div>
+    </section>
+    <section class="lost-insight">
+      <span class="li-k">${ic('sparkles')}Asosiy xulosa</span>
+      <h3>${esc(top.name)} — ${pct(top.count, d.total)}%</h3>
+      <p>${esc(LOST_TIP[top.id] || LOST_TIP.other)}</p>
+      <div class="li-stats">
+        <div><small>Yo‘qotilgan</small><b>${d.total}</b></div>
+        <div><small>Potensial summa</small><b>${mln(d.sum)}</b></div>
+        <div><small>Qaytarish mumkin</small><b class="ok">${back.length}</b></div>
+      </div>
+      ${back.length ? `<button type="button" class="btn li-btn" data-lback>${ic('refresh')}Qaytarish mumkin bo‘lgan ${back.length} ta lidni ko‘rsatish</button>` : ''}
+    </section>
+  </div>` : ''}
+  <section class="card ws-card">
+    <div class="ws-toolbar">
+      <label class="search sm">${ic('search')}<span class="sr-only">Qidiruv</span><input id="ll-q" placeholder="Ism, telefon, mahsulot, izoh…" value="${esc(ls.q)}"></label>
+      ${mgrs.length > 1 ? `<select class="fsel" id="ll-mgr" aria-label="Menejer"><option value="">Barcha menejerlar</option>${mgrs.map(([id, n]) => `<option value="${id}" ${ls.mgr === id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}
+      <button type="button" class="fchip ${ls.onlyBack ? 'on' : ''}" data-lback>${ic('refresh')}Qaytarish mumkin</button>
+      ${ls.reason ? `<button type="button" class="fchip on" data-lreason="">${esc(rName(ls.reason))} ✕</button>` : ''}
+      <span class="muted ws-count">${list.length} ta</span>
+    </div>
+    ${list.length ? `<div class="lost-list">${list.map((l) => {
+      const rid = l.lost_reason || 'other';
+      return `<article class="lost-row" data-lopen="${l.id}" tabindex="0" style="--c:${LOST_COLOR[rid] || '#94A3B8'}">
+        <div class="lr-who"><span class="avatar sm">${esc(initials(l.name))}</span><div><b>${esc(l.name)}</b><small>${esc(l.phone || 'telefon yo‘q')}${l.region ? ` · ${esc(l.region)}` : ''}</small></div></div>
+        <div class="lr-item"><b>${esc(l.item)}</b><small>${l.sum ? `${mln(l.sum)} so‘m` : 'summa yo‘q'}${l.source ? ` · ${esc(l.source)}` : ''}</small></div>
+        <div class="lr-why"><span class="lr-tags"><span class="lr-reason"><i></i>${esc(rName(rid))}</span>${RECOVERABLE.has(rid) ? '<span class="lr-back">qaytarsa bo‘ladi</span>' : ''}</span>${l.lost_note ? `<q>${esc(l.lost_note)}</q>` : ''}</div>
+        <div class="lr-meta"><span>${ago(l.updated_at)}</span><small>${esc(l.manager_name || 'menejer yo‘q')}</small></div>
+        <div class="lr-act">
+          <button type="button" class="btn sm" data-lrestore="${l.id}" title="Lidni «Yangi lid» bosqichiga qaytarish">${ic('refresh')}<span>Qayta ochish</span></button></div>
+      </article>`; }).join('')}</div>`
+      : `<div class="ws-empty">${ic('checkCircle')}<b>${d.total ? 'Filtr bo‘yicha lid topilmadi' : 'Yo‘qotilgan lid yo‘q'}</b><p>${d.total ? 'Filtrlarni o‘zgartirib ko‘ring.' : 'Zo‘r natija — bu davrda birorta ham lid yo‘qotilmagan.'}</p></div>`}
+  </section>`;
+
+  ctx.bindTabs?.();
+  const redraw = () => drawLost(root, ctx, head);
+  root.querySelectorAll('[data-ldays]').forEach((b) => (b.onclick = () => { ls.days = Number(b.dataset.ldays); ctx.refresh(); }));
+  root.querySelectorAll('[data-lreason]').forEach((b) => (b.onclick = () => { const id = b.dataset.lreason; ls.reason = ls.reason === id ? '' : id; redraw(); }));
+  root.querySelectorAll('[data-lback]').forEach((b) => (b.onclick = () => { ls.onlyBack = !ls.onlyBack; redraw(); }));
+  const mg = root.querySelector('#ll-mgr'); if (mg) mg.onchange = () => { ls.mgr = mg.value; redraw(); };
+  const qi = root.querySelector('#ll-q');
+  qi.oninput = debounce(() => { ls.q = qi.value; const pos = qi.selectionStart; redraw(); const n = root.querySelector('#ll-q'); n.focus(); n.setSelectionRange(pos, pos); }, 250);
+  root.querySelectorAll('[data-lopen]').forEach((el) => {
+    el.onclick = (e) => { if (!e.target.closest('button')) ctx.openLead(Number(el.dataset.lopen)); };
+    el.onkeydown = (e) => { if (e.key === 'Enter' && e.target === el) ctx.openLead(Number(el.dataset.lopen)); };
+  });
+  root.querySelectorAll('[data-lrestore]').forEach((b) => (b.onclick = () => act(b, async () => {
+    const id = Number(b.dataset.lrestore);
+    await api.patch(`/crm/leads/${id}`, { stage: 'new' });
+    toast('Lid «Yangi lid» bosqichiga qaytarildi');
+    await ctx.refresh();
+  })));
+}
