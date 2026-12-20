@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, money, mln, icons, ic, act, toast, openModal } from '../ui.js';
+import { esc, money, mln, ic, act, toast, openModal } from '../ui.js';
 
 export const canSeeBossConnections = (user) => user?.role === 'owner' || user?.permissions?.includes('superadmin');
 export const dashboardMeta = { label: 'Dashboard', sub: ['Umumiy ko‘rinish'] };
@@ -21,9 +21,16 @@ const ACTION_LABELS = {
   'ai.config': 'AI sozlamalarini o‘zgartirdi', 'demo.filled': 'demo ma’lumotlarni qo‘shdi',
 };
 const CAT = { xomashyo: 'Xomashyo', ish_haqi: 'Ish haqi', reklama: 'Reklama', xizmat: 'Xizmatlar', ijara: 'Ijara', boshqa: 'Boshqa' };
+const CAT_COLORS = ['#0E7C72', '#F2B266', '#2F6FD0', '#8B5CF6', '#DB2777', '#94A3B8'];
+const SRC_COLORS = { Instagram: '#C13584', Telegram: '#229ED9', Facebook: '#1877F2', Sayt: '#0E7C72', Tavsiya: '#F2B266', 'Qo‘ng‘iroq': '#8B5CF6' };
 
 const initials = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+const WEEK = ['yakshanba', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba'];
+const pad = (n) => String(n).padStart(2, '0');
+const hm = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const dm = (iso) => { const d = new Date(iso); return `${d.getDate()}-${MONTHS[d.getMonth()].slice(0, 3)}`; };
+const pc = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const ago = (iso) => {
   const m = Math.round((Date.now() - new Date(iso)) / 60000);
   if (m < 1) return 'hozirgina'; if (m < 60) return `${m} daq oldin`; if (m < 1440) return `${Math.round(m / 60)} soat oldin`;
@@ -34,9 +41,11 @@ const delta = (cur, prev) => {
   const p = Math.round(((cur - prev) / prev) * 100);
   return `<em class="delta ${p >= 0 ? 'up' : 'down'}">${ic(p >= 0 ? 'up' : 'down')}${Math.abs(p)}%</em>`;
 };
+const greet = () => { const h = new Date().getHours(); return h < 5 ? 'Xayrli tun' : h < 11 ? 'Xayrli tong' : h < 18 ? 'Xayrli kun' : 'Xayrli kech'; };
 
 let data = null;
 let resizeT;
+let clockT;
 
 export async function renderDashboard(root, ctx) {
   data = await api.get('/dashboard');
@@ -46,32 +55,155 @@ export async function renderDashboard(root, ctx) {
   function onResize() { clearTimeout(resizeT); resizeT = setTimeout(() => { if (document.getElementById('chart-monthly')) drawMonthly(); }, 150); }
 }
 
+/** 30 kunlik tushum — yumshoq chiziqli maydon grafigi (SVG, viewBox bo'yicha cho'ziladi) */
+function sparkArea(points, { w = 600, h = 120, cls = 'spark' } = {}) {
+  if (!points.length) return '';
+  const max = Math.max(1, ...points);
+  const step = w / Math.max(1, points.length - 1);
+  const xy = points.map((v, i) => [i * step, h - 8 - (v / max) * (h - 20)]);
+  let d = `M${xy[0][0]},${xy[0][1]}`;
+  for (let i = 1; i < xy.length; i++) {
+    const [x0, y0] = xy[i - 1]; const [x1, y1] = xy[i]; const cx = (x0 + x1) / 2;
+    d += ` C${cx},${y0} ${cx},${y1} ${x1},${y1}`;
+  }
+  const last = xy[xy.length - 1];
+  return `<svg class="${cls}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="${cls}-g" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".38"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+    <path d="${d} L${w},${h} L0,${h} Z" fill="url(#${cls}-g)"/>
+    <path d="${d}" fill="none" stroke="currentColor" stroke-width="2.4" vector-effect="non-scaling-stroke" stroke-linecap="round"/>
+    <circle cx="${last[0]}" cy="${last[1]}" r="4" fill="currentColor" vector-effect="non-scaling-stroke"/>
+  </svg>`;
+}
+
+const ring = (p, size = 132, stroke = 12) => {
+  const r = (size - stroke) / 2; const c = 2 * Math.PI * r; const v = Math.min(100, Math.max(0, p));
+  return `<svg class="dh-ring" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
+    <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="${stroke}"/>
+    <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="url(#dh-ring-g)" stroke-width="${stroke}" stroke-linecap="round"
+      stroke-dasharray="${(c * v) / 100} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
+    <defs><linearGradient id="dh-ring-g" x1="0" x2="1"><stop offset="0" stop-color="#22B5A5"/><stop offset="1" stop-color="#9BF0E0"/></linearGradient></defs>
+  </svg>`;
+};
+
 function draw(root, ctx) {
   const k = data.kpis;
-  const planPct = k.plan ? Math.round((k.monthIncome / k.plan) * 100) : 0;
+  const now = new Date();
+  const planPct = pc(k.monthIncome, k.plan);
+  const dayOfMonth = now.getDate();
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const elapsed = Math.round((dayOfMonth / daysInMonth) * 100);
+  const forecast = dayOfMonth > 2 ? Math.round((k.monthIncome / dayOfMonth) * daysInMonth) : k.monthIncome;
+  const daily = data.daily || [];
+  const inc30 = daily.reduce((a, d) => a + d.income, 0);
+  const todayInc = daily[daily.length - 1]?.income || 0;
+  const cashSplit = data.cashSplit || { naqd: 0, karta: 0 };
+  const crm = data.crm || {};
+  const inbox = data.inbox || { unread: 0, open: 0, newToday: 0 };
+  const purchases = data.purchases || { count: 0, sum: 0 };
+  const today = data.today || { measures: [], actions: [], ship: [], tasksDue: 0 };
   const seesAi = ctx.me.permissions.includes('ai');
+  const go = (hash, sub) => `data-go="${hash}"${sub !== undefined ? ` data-gosub="${sub}"` : ''}`;
+
+  // Diqqat talab qiladiganlar — muhimlik tartibida
+  const alerts = [
+    k.lateTasks && { tone: 'red', icon: 'clock', t: `${k.lateTasks} ta vazifa kechikmoqda`, s: 'Koordinator → bugungi nazorat', go: go('#/koordinator', 0) },
+    crm.late && { tone: 'red', icon: 'phone', t: `${crm.late} ta lid bilan aloqa muddati o‘tgan`, s: 'Mijoz sovib qolmasin — bugun qo‘ng‘iroq qiling', go: go('#/crm', 0) },
+    (data.riskOrders || []).length && { tone: 'orange', icon: 'alert', t: `${data.riskOrders.length} ta buyurtmada kechikish yoki qarz`, s: data.riskOrders.slice(0, 2).map((o) => o.number).join(', '), go: go('#/erp') },
+    k.overdue && { tone: 'orange', icon: 'cart', t: `${k.overdue} ta qarzning muddati o‘tgan`, s: `Jami qarz ${mln(k.debt)} so‘m`, go: go('#/erp') },
+    purchases.count && { tone: 'blue', icon: 'checkCircle', t: `${purchases.count} ta xarid tasdiq kutmoqda`, s: `${mln(purchases.sum)} so‘m`, go: go('#/erp') },
+    inbox.unread && { tone: 'blue', icon: 'chat', t: `${inbox.unread} ta o‘qilmagan xabar`, s: `${inbox.open} ta ochiq suhbat`, go: go('#/yozishmalar') },
+    (data.lowStock || []).length && { tone: 'orange', icon: 'layers', t: `${data.lowStock.length} ta material tugab bormoqda`, s: data.lowStock.slice(0, 2).map((x) => x.name).join(', '), go: go('#/erp') },
+    data.agent?.pending && { tone: 'teal', icon: 'sparkles', t: `AI agent ${data.agent.pending} ta tavsiya tayyorladi`, s: 'Tasdiqlasangiz o‘zi bajaradi', go: go('#/ai') },
+  ].filter(Boolean);
+
+  const agenda = [
+    ...today.measures.map((x) => ({ at: x.at, cls: 'measure', icon: 'ruler', t: `O‘lchov: ${x.name}`, s: [x.sub, x.who].filter(Boolean).join(' · '), tag: x.ok ? 'tasdiqlangan' : 'tasdiqlanmagan', tagCls: x.ok ? 'ok' : 'warn' })),
+    ...today.ship.map((x) => ({ at: x.at, cls: x.kind, icon: x.kind === 'install' ? 'zap' : 'plane', t: `${x.kind === 'install' ? 'Montaj' : 'Yetkazish'}: ${x.number}`, s: x.name })),
+    ...today.actions.map((x) => ({ at: x.at, cls: 'action', icon: 'phone', t: x.name, s: [x.sub, x.who].filter(Boolean).join(' · '), late: new Date(x.at) < now })),
+  ].sort((a, b) => (a.at < b.at ? -1 : 1));
+
+  const funnel = data.funnel || [];
+  const fTop = Math.max(1, funnel[0]?.count || 1);
+  const exp = data.expenseByCat || [];
+  const expTotal = exp.reduce((a, c) => a + Number(c.s), 0);
+  let accDeg = 0;
+  const donut = exp.map((c, i) => { const from = accDeg; accDeg += (Number(c.s) / Math.max(1, expTotal)) * 360; return `${CAT_COLORS[i % CAT_COLORS.length]} ${from}deg ${accDeg}deg`; }).join(', ');
+  const srcMax = Math.max(1, ...(data.sources || []).map((s) => s.count));
+  const stMax = Math.max(1, ...data.ordersByStage.map((s) => s.count));
+  const topMgr = Math.max(1, ...data.managers.map((m) => m.wonSum));
 
   root.innerHTML = `
   ${ctx.topbar()}
-  <div class="page-head">
-    <div><h1>${(() => { const h = new Date().getHours(); return h < 5 ? 'Xayrli tun' : h < 11 ? 'Xayrli tong' : h < 18 ? 'Xayrli kun' : 'Xayrli kech'; })()}, ${esc(String(ctx.me.name || '').split(' ')[0])}</h1><p>Biznesning bugungi holati · ${new Date().getDate()}-${MONTHS[new Date().getMonth()]}, ${['yakshanba', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba'][new Date().getDay()]}</p></div>
+  <section class="dh-hero">
+    <div class="dh-hero-main">
+      <div class="dh-hello">
+        <span class="dh-date">${WEEK[now.getDay()]}, ${now.getDate()}-${MONTHS[now.getMonth()]} ${now.getFullYear()} · <b id="dh-clock">${pad(now.getHours())}:${pad(now.getMinutes())}</b></span>
+        <h1>${greet()}, ${esc(String(ctx.me.name || '').split(' ')[0])}</h1>
+        <p>${k.lateTasks || crm.late ? `Bugun e’tibor talab qiladigan <b>${alerts.length}</b> ta masala bor.` : 'Hammasi nazorat ostida — kechikishlar yo‘q.'} ${today.measures.length + today.ship.length ? `Bugun ${today.measures.length} ta o‘lchov va ${today.ship.length} ta yetkazish/montaj.` : ''}</p>
+      </div>
+      <div class="dh-money">
+        <div class="dh-ring-wrap">${ring(planPct)}<div class="dh-ring-c"><b>${planPct}%</b><small>oylik reja</small></div></div>
+        <div class="dh-money-n">
+          <span>Oy kirimi</span>
+          <strong>${mln(k.monthIncome)} <small>so‘m</small></strong>
+          <div class="dh-money-s">${delta(k.monthIncome, k.prevMonthIncome)}<span>o‘tgan oy ${mln(k.prevMonthIncome)} · reja ${mln(k.plan)}</span></div>
+          <div class="dh-plan"><i style="width:${Math.min(100, planPct)}%"></i><em style="left:${elapsed}%" title="Oyning ${elapsed}% o‘tdi"></em></div>
+          <small class="dh-plan-l">Oyning ${elapsed}% o‘tdi · prognoz <b class="${forecast >= k.plan ? 'ok' : 'bad'}">${mln(forecast)}</b></small>
+        </div>
+      </div>
+    </div>
+    <div class="dh-hero-side">
+      <div class="dh-spark-card">
+        <div class="dh-spark-h"><span>Tushum · 30 kun</span><b>${mln(inc30)}</b></div>
+        ${sparkArea(daily.map((d) => d.income), { cls: 'dh-spark' })}
+        <div class="dh-spark-f"><span>${daily[0] ? dm(daily[0].date) : ''}</span><span>bugun +${mln(todayInc)}</span></div>
+      </div>
+      <div class="dh-mini">
+        <div><small>Kassa qoldig‘i</small><b>${mln(k.cash)}</b><span>naqd ${mln(cashSplit.naqd)} · karta ${mln(cashSplit.karta)}</span></div>
+        <div><small>Oy natijasi</small><b class="${k.monthProfit < 0 ? 'bad' : 'ok'}">${k.monthProfit < 0 ? '−' : '+'}${mln(Math.abs(k.monthProfit))}</b><span>chiqim ${mln(k.monthExpense)}</span></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="dh-kpis">
+    <button type="button" class="dh-kpi" ${go('#/crm', 0)}><span class="dh-ki t-teal">${ic('userPlus')}</span><small>Yangi lidlar · 30 kun</small><b>${k.leads30}${delta(k.leads30, k.leadsPrev30)}</b><span class="dh-ks">bugun ${crm.newToday ?? 0} · faol ${crm.active ?? 0}</span></button>
+    <button type="button" class="dh-kpi" ${go('#/crm', 2)}><span class="dh-ki t-violet">${ic('funnel')}</span><small>Konversiya · 90 kun</small><b>${String(k.conversion).replace('.', ',')}%</b><span class="dh-ks">o‘rtacha chek ${mln(k.avgCheck)}</span></button>
+    <button type="button" class="dh-kpi" ${go('#/crm', 0)}><span class="dh-ki t-amber">${ic('flame')}</span><small>Voronkada</small><b>${mln(crm.pipeline || 0)}</b><span class="dh-ks">${crm.hot ?? 0} ta issiq lid</span></button>
+    <button type="button" class="dh-kpi" ${go('#/erp')}><span class="dh-ki t-blue">${ic('layers')}</span><small>Faol buyurtmalar</small><b>${k.activeOrders}</b><span class="dh-ks ${(data.riskOrders || []).length ? 'bad' : ''}">${(data.riskOrders || []).length ? `${data.riskOrders.length} tasida xavf` : 'hammasi jadvalda'}</span></button>
+    <button type="button" class="dh-kpi" ${go('#/erp')}><span class="dh-ki t-red">${ic('cart')}</span><small>Mijozlar qarzi</small><b>${mln(k.debt)}</b><span class="dh-ks ${k.overdue ? 'bad' : ''}">${k.overdue ? `${k.overdue} ta muddati o‘tgan` : 'muddati o‘tgan yo‘q'}</span></button>
+    <button type="button" class="dh-kpi" ${go('#/koordinator', 0)}><span class="dh-ki t-green">${ic('tasks')}</span><small>Vazifalar</small><b>${k.openTasks}</b><span class="dh-ks ${k.lateTasks ? 'bad' : ''}">${k.lateTasks ? `${k.lateTasks} kechikkan` : 'kechikish yo‘q'} · bugun ✓${k.doneToday}</span></button>
+    <button type="button" class="dh-kpi" ${go('#/yozishmalar')}><span class="dh-ki t-pink">${ic('chat')}</span><small>Yozishmalar</small><b>${inbox.unread}</b><span class="dh-ks">o‘qilmagan · bugun ${inbox.newToday} yangi</span></button>
   </div>
 
-  <div class="kpis kpis-8">
-    <div class="kpi"><span>Oy kirimi</span><strong>${mln(k.monthIncome)}</strong><small>Reja ${planPct}% · o‘tgan oy ${mln(k.prevMonthIncome)}</small><div class="bar"><i style="width:${Math.min(100, planPct)}%"></i></div></div>
-    <div class="kpi"><span>Oy natijasi (kirim − chiqim)</span><strong class="${k.monthProfit < 0 ? 'text-red' : ''}">${mln(k.monthProfit)}</strong><small class="muted">Chiqim ${mln(k.monthExpense)}</small></div>
-    <div class="kpi"><span>Kassa qoldig‘i</span><strong>${mln(k.cash)}</strong><small class="muted">Naqd + karta</small></div>
-    <div class="kpi"><span>Mijozlar qarzi</span><strong>${mln(k.debt)}</strong><small class="${k.overdue ? 'text-red' : 'muted'}">${k.overdue ? `${k.overdue} ta muddati o‘tgan` : 'Muddati o‘tgan yo‘q'}</small></div>
-    <div class="kpi"><span>Yangi lidlar (30 kun)</span><strong>${k.leads30} ${delta(k.leads30, k.leadsPrev30)}</strong><small class="muted">Oldingi 30 kun: ${k.leadsPrev30}</small></div>
-    <div class="kpi"><span>Konversiya (90 kun)</span><strong>${String(k.conversion).replace('.', ',')}%</strong><small class="muted">Yopilgan lidlardan 70% avansli sotuvga</small></div>
-    <div class="kpi"><span>Faol buyurtmalar</span><strong>${k.activeOrders}</strong><small class="muted">O‘rtacha chek ${mln(k.avgCheck)}</small></div>
-    <div class="kpi"><span>Vazifalar</span><strong>${k.openTasks}</strong><small class="${k.lateTasks ? 'text-red' : 'muted'}">${k.lateTasks ? `${k.lateTasks} ta kechikkan` : 'Kechikish yo‘q'} · bugun ${k.doneToday} ta bajarildi</small></div>
+  <div class="dh-row dh-row-today">
+    <section class="card dh-card dh-alerts">
+      <div class="card-head"><h2>${ic('alert')}Diqqat talab qiladi</h2><span class="dh-count ${alerts.length ? 'bad' : 'ok'}">${alerts.length}</span></div>
+      ${alerts.length ? `<div class="dh-alist">${alerts.map((a, i) => `<button type="button" class="dh-alert a-${a.tone}${i > 4 ? ' dh-more' : ''}" ${a.go}>
+        <span class="dh-ai">${ic(a.icon)}</span><span class="dh-at"><b>${esc(a.t)}</b><small>${esc(a.s || '')}</small></span>${ic('arrowRight')}</button>`).join('')}</div>${alerts.length > 5 ? `<button type="button" class="card-link dh-alist-more" data-amore>Yana ${alerts.length - 5} ta ko‘rsatish</button>` : ''}`
+        : `<div class="dh-allgood">${ic('checkCircle')}<b>Hammasi joyida</b><small>Kechikish, qarz yoki tasdiq kutayotgan ish yo‘q</small></div>`}
+    </section>
+    <section class="card dh-card dh-agenda">
+      <div class="card-head"><h2>${ic('calendarCheck')}Bugungi reja</h2><span class="muted dh-hint">${agenda.length} ta · vazifalar ${today.tasksDue}</span></div>
+      ${agenda.length ? `<ul class="dh-tl">${agenda.slice(0, 7).map((e) => `<li class="tl-${e.cls} ${e.late ? 'late' : ''}">
+        <time>${hm(e.at)}</time><span class="dh-tl-dot">${ic(e.icon)}</span>
+        <div><b>${esc(e.t)}</b>${e.s ? `<small>${esc(e.s)}</small>` : ''}</div>${e.tag ? `<span class="dh-tag ${e.tagCls}">${e.tag}</span>` : e.late ? '<span class="dh-tag bad">o‘tdi</span>' : ''}</li>`).join('')}</ul>
+        ${agenda.length > 7 ? `<button type="button" class="card-link" ${go('#/crm', 4)}>Yana ${agenda.length - 7} ta — kalendarda</button>` : ''}`
+        : `<div class="dh-allgood muted">${ic('calendarCheck')}<b>Bugun uchun reja yo‘q</b><small>O‘lchov, qo‘ng‘iroq va montajlar shu yerda ko‘rinadi</small></div>`}
+    </section>
+    <section class="card dh-card dh-due">
+      <div class="card-head"><h2>${ic('contract')}Topshirish muddatlari</h2><span class="muted dh-hint">7 kun ichida</span></div>
+      ${(data.dueWeek || []).length ? `<ul class="dh-due-l">${data.dueWeek.map((o) => `<li class="${o.late ? 'late' : ''}"><a href="#/erp?order=${o.id}">
+        <span class="dh-due-d"><b>${new Date(o.due).getDate()}</b>${MONTHS[new Date(o.due).getMonth()].slice(0, 3)}</span>
+        <span class="dh-due-b"><b>${esc(o.number)} · ${esc(o.name || '')}</b><small>${esc(o.item || '')} · ${esc(o.stageName)}</small></span>
+        <span class="dh-due-r">${o.late ? '<span class="dh-tag bad">kechikdi</span>' : ''}${o.rest > 0 ? `<small>qarz ${mln(o.rest)}</small>` : ''}</span></a></li>`).join('')}</ul>`
+        : `<div class="dh-allgood muted">${ic('contract')}<b>Yaqin kunlarda topshirish yo‘q</b></div>`}
+    </section>
   </div>
 
-  <div class="dash-grid">
-    <section class="card span-2">
-      <div class="card-head"><h2>Kirim va chiqim (6 oy)</h2>
-        <div class="legend"><span><i style="background:var(--c-income)"></i>Kirim (sotuv)</span><span><i style="background:var(--c-expense)"></i>Chiqim</span></div>
+  <div class="dh-row dh-row-charts">
+    <section class="card dh-card dh-chart-card">
+      <div class="card-head"><div><h2>Kirim va chiqim</h2><span class="muted dh-hint">oxirgi 6 oy, mln so‘m</span></div>
+        <div class="legend"><span><i style="background:var(--c-income)"></i>Kirim</span><span><i style="background:var(--c-expense)"></i>Chiqim</span></div>
       </div>
       <div class="chart" id="chart-monthly" role="img" aria-label="Oxirgi 6 oy kirim va chiqim"></div>
       <details class="table-toggle"><summary>Jadval ko‘rinishi</summary>
@@ -79,50 +211,78 @@ function draw(root, ctx) {
         <tbody>${data.monthly.map((m) => `<tr><td>${m.label}</td><td class="num">${money(m.income)}</td><td class="num">${money(m.expense)}</td><td class="num ${m.income - m.expense < 0 ? 'text-red' : ''}">${money(m.income - m.expense)}</td></tr>`).join('')}</tbody></table>
       </details>
     </section>
+    <section class="card dh-card dh-funnel">
+      <div class="card-head"><div><h2>Sotuv voronkasi</h2><span class="muted dh-hint">90 kunlik lidlar</span></div><button class="btn sm" type="button" ${go('#/crm', 2)}>${ic('chart')}<span>Tahlil</span></button></div>
+      <div class="dh-fn">${funnel.map((f, i) => `<div class="dh-fn-row" style="--w:${Math.max(8, (f.count / fTop) * 100)}%;--i:${i}">
+        <span class="dh-fn-bar"><b>${f.count}</b></span><span class="dh-fn-l">${esc(f.name)}</span><em>${i ? `${pc(f.count, fTop)}%` : ''}</em></div>`).join('')}</div>
+      ${(data.lostReasonsTop || data.lostReasons || []).length ? `<div class="dh-lost"><span>Yo‘qotildi: <b>${data.lost}</b></span>${(data.lostReasonsTop || data.lostReasons).slice(0, 3).map((r) => `<span class="dh-chip">${esc(r.name)} · ${r.count}</span>`).join('')}<button type="button" class="card-link" ${go('#/crm', 8)}>Batafsil</button></div>` : ''}
+    </section>
+  </div>
 
-    <section class="card">
-      <div class="card-head"><h2>AI agent</h2>${seesAi ? '<a class="card-link" href="#/ai">Ochish →</a>' : ''}</div>
-      <div class="ai-mini">
-        <div class="ai-orb">${icons.spark}</div>
-        <div><b>${data.agent.done7}</b><small>7 kunda bajarilgan ish</small></div>
-        <div><b>${data.agent.auto7}</b><small>shundan avtomatik</small></div>
-        <div><b>${data.agent.pending}</b><small>tasdiq kutmoqda</small></div>
+  <div class="dh-row dh-row-3">
+    <section class="card dh-card">
+      <div class="card-head"><h2>Ishlab chiqarish</h2><button type="button" class="card-link" ${go('#/erp')}>ERP →</button></div>
+      <div class="dh-prod">${data.ordersByStage.map((s) => `<div class="dh-prod-r ${s.late ? 'late' : ''} ${s.count ? '' : 'zero'}">
+        <span class="dh-prod-l">${esc(s.name)}</span><span class="dh-prod-t"><i style="width:${(s.count / stMax) * 100}%"></i></span>
+        <b>${s.count}</b>${s.late ? `<em>${s.late} kech</em>` : '<em></em>'}</div>`).join('')}</div>
+      ${(data.lowStock || []).length ? `<div class="dh-stock">${ic('layers')}<span>Tugayapti: ${data.lowStock.map((x) => `<b>${esc(x.name)}</b> (${x.qty} ${esc(x.unit)})`).join(', ')}</span></div>` : ''}
+    </section>
+    <section class="card dh-card">
+      <div class="card-head"><h2>Xarajatlar tarkibi</h2><span class="muted dh-hint">shu oy</span></div>
+      ${exp.length ? `<div class="dh-donut-w"><div class="dh-donut" style="background:conic-gradient(${donut})"><div><b>${mln(expTotal)}</b><small>jami chiqim</small></div></div>
+        <ul class="dh-legend">${exp.map((c, i) => `<li><i style="background:${CAT_COLORS[i % CAT_COLORS.length]}"></i><span>${esc(CAT[c.category] || c.category)}</span><b>${mln(c.s)}</b><em>${pc(Number(c.s), expTotal)}%</em></li>`).join('')}</ul></div>`
+        : '<p class="muted">Bu oy xarajat yo‘q</p>'}
+    </section>
+    <section class="card dh-card">
+      <div class="card-head"><h2>Lid manbalari</h2><span class="muted dh-hint">90 kun</span></div>
+      <div class="dh-src">${(data.sources || []).slice(0, 7).map((s) => `<div class="dh-src-r" style="--c:${SRC_COLORS[s.source] || '#94A3B8'}">
+        <span class="dh-src-l"><i></i>${esc(s.source || 'Noma’lum')}</span><span class="dh-src-t"><b style="width:${(s.count / srcMax) * 100}%"></b></span>
+        <span class="dh-src-v"><b>${s.count}</b><small>${s.won} sotuv · ${pc(s.won, s.count)}%</small></span></div>`).join('') || '<p class="muted">Ma’lumot yo‘q</p>'}</div>
+    </section>
+  </div>
+
+  <div class="dh-row dh-row-3">
+    <section class="card dh-card">
+      <div class="card-head"><h2>${ic('trophy')}Menejerlar reytingi</h2><button type="button" class="card-link" ${go('#/crm', 6)}>Reja →</button></div>
+      <div class="dh-mgr">${data.managers.map((m, i) => `<div class="dh-mgr-r">
+        <span class="pl-rank ${i < 3 ? `r${i + 1}` : ''}">${i + 1}</span><span class="avatar sm">${esc(initials(m.name))}</span>
+        <div class="dh-mgr-b"><div><b>${esc(m.name)}</b><span>${mln(m.wonSum)}</span></div><div class="pl-bar"><i style="width:${(m.wonSum / topMgr) * 100}%"></i></div><small>${m.leads} lid · ${m.won} sotuv · konv. ${pc(m.won, m.leads)}%</small></div>
+      </div>`).join('') || '<p class="muted">Sotuv menejeri yo‘q</p>'}</div>
+    </section>
+    <section class="dh-ai-card">
+      <div class="dh-ai-h"><span class="dh-orb">${ic('sparkles')}</span><div><b>AI agent</b><small>avtomatik nazorat va tavsiyalar</small></div>${seesAi ? `<a class="dh-ai-link" href="#/ai">Ochish ${ic('arrowRight')}</a>` : ''}</div>
+      <div class="dh-ai-s">
+        <div><b>${data.agent.done7}</b><small>7 kunda bajardi</small></div>
+        <div><b>${data.agent.auto7}</b><small>avtomatik</small></div>
+        <div><b class="${data.agent.pending ? 'warn' : ''}">${data.agent.pending}</b><small>tasdiq kutmoqda</small></div>
       </div>
-      <h3 class="mini-h">Ishlab chiqarish bosqichlarida</h3>
-      ${hbars(data.ordersByStage.filter((s) => s.count).map((s) => ({ label: s.name, value: s.count, text: `${s.count}${s.late ? ` · ${s.late} kech` : ''}` })), 'var(--c-income)')}
+      <p>${data.agent.pending ? `${data.agent.pending} ta tavsiya tasdiqingizni kutmoqda — bir bosishda bajariladi.` : 'Barcha tavsiyalar ko‘rib chiqilgan. Agent lidlar, vazifalar va kassani kuzatib boradi.'}</p>
     </section>
-
-    <section class="card">
-      <div class="card-head"><h2>Sotuv (90 kun)</h2><button class="btn sm" type="button" id="to-funnel">${ic('chart')}<span>Batafsil tahlil</span></button></div>
-      ${funnelMini()}
-      <p class="muted dash-note">Manbalar, yo‘qotish sabablari, menejer va reklama kesimlari — CRM → Analitika bo‘limida.</p>
-    </section>
-
-    <section class="card">
-      <div class="card-head"><h2>Oy xarajatlari tarkibi</h2></div>
-      ${data.expenseByCat.length ? hbars(data.expenseByCat.map((c) => ({ label: CAT[c.category] || c.category, value: c.s, text: mln(c.s) })), 'var(--c-expense)') : '<p class="muted">Bu oy xarajat yo‘q</p>'}
-    </section>
-
-    <section class="card">
-      <div class="card-head"><h2>Sotuv menejerlari (90 kun)</h2></div>
-      <div class="table-wrap"><table class="compact">
-        <thead><tr><th>Menejer</th><th class="num">Lidlar</th><th class="num">Shartnoma</th><th class="num">Summa</th></tr></thead>
-        <tbody>${data.managers.map((m, i) => `<tr><td>${i === 0 ? ic('trophy', 'gold') : ''}${esc(m.name)}</td><td class="num">${m.leads}</td><td class="num">${m.won}</td><td class="num">${mln(m.wonSum)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Menejer yo‘q</td></tr>'}</tbody>
-      </table></div>
-    </section>
-
-    ${canSeeBossConnections(ctx.me) ? '<section class="card span-2 boss-conn" id="boss-conn"><div class="card-head"><h2>Rahbar boti ulanishlari</h2></div><p class="muted">Yuklanmoqda…</p></section>' : ''}
-
-    <section class="card span-2-md">
-      <div class="card-head"><h2>So‘nggi faoliyat</h2></div>
-      <ul class="feed">${data.activity.map((a) => `<li><span class="avatar sm ${/AI agent/i.test(a.actor_name || '') ? 'ai' : ''}">${/AI agent/i.test(a.actor_name || '') ? 'AI' : esc(initials(a.actor_name))}</span>
+    <section class="card dh-card dh-feed-card">
+      <div class="card-head"><h2>So‘nggi faoliyat</h2><span class="dh-live"><i></i>jonli</span></div>
+      <ul class="dh-feed">${data.activity.slice(0, 8).map((a) => { const isAi = /AI agent/i.test(a.actor_name || ''); return `<li><span class="avatar xs ${isAi ? 'ai' : ''}">${isAi ? 'AI' : esc(initials(a.actor_name))}</span>
         <div><b>${esc(a.actor_name || 'Tizim')}</b> ${esc(ACTION_LABELS[a.action] || a.action)}${a.details && a.action.startsWith('agent') ? `<small>${esc(String(a.details).split(': ').slice(1).join(': ') || a.details)}</small>` : ''}</div>
-        <time>${ago(a.created_at)}</time></li>`).join('') || '<li class="muted">Hozircha faoliyat yo‘q</li>'}</ul>
+        <time>${ago(a.created_at)}</time></li>`; }).join('') || '<li class="muted">Hozircha faoliyat yo‘q</li>'}</ul>
     </section>
-  </div>`;
+  </div>
+
+  ${canSeeBossConnections(ctx.me) ? '<section class="card boss-conn" id="boss-conn"><div class="card-head"><h2>Rahbar boti ulanishlari</h2></div><p class="muted">Yuklanmoqda…</p></section>' : ''}`;
 
   drawMonthly();
-  root.querySelector('#to-funnel')?.addEventListener('click', () => { sessionStorage.setItem('sub:crm', '2'); location.hash = '#/crm'; });
+  root.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => {
+    if (b.dataset.gosub !== undefined) {
+      const route = b.dataset.go.replace('#/', '').split('?')[0];
+      sessionStorage.setItem(`sub:${route}`, b.dataset.gosub);
+    }
+    location.hash = b.dataset.go;
+  }));
+  root.querySelector('[data-amore]')?.addEventListener('click', (e) => { root.querySelector('.dh-alerts').classList.add('open'); e.currentTarget.remove(); });
+  clearInterval(clockT);
+  clockT = setInterval(() => {
+    const el = document.getElementById('dh-clock');
+    if (!el) { clearInterval(clockT); return; }
+    const d = new Date(); el.textContent = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }, 15000);
   const bc = root.querySelector('#boss-conn');
   if (bc) loadBossConn(bc);
 }
@@ -252,31 +412,13 @@ export async function loadBossConn(el) {
   }));
 }
 
-/** Gorizontal ustunlar (bitta qator — bitta rang, qiymat matn rangida) */
-function hbars(rows, color) {
-  const max = Math.max(1, ...rows.map((r) => r.value));
-  return `<div class="hbars">${rows.map((r) => `
-    <div class="hbar" title="${esc(r.label)}: ${esc(r.text)}">
-      <span class="hl">${esc(r.label)}</span>
-      <span class="ht"><i style="width:${Math.max(2, (r.value / max) * 100)}%;background:${color}"></i></span>
-      <span class="hv">${esc(r.text)}</span>
-    </div>`).join('')}</div>`;
-}
-
-/** Qisqa voronka: asosiy 4 bosqich (to'liq tahlil — CRM → Analitika) */
-function funnelMini() {
-  const by = Object.fromEntries(data.funnel.map((f) => [f.id, f.count]));
-  const total = by.new || 0;
-  const steps = [['new', 'Lidlar'], ['measure', 'O‘lchov'], ['contract', 'Shartnoma'], ['won', 'Sotuv']];
-  return `<div class="fmini">${steps.map(([id, label], i) => `<div class="fmini-step"><b>${by[id] ?? 0}</b><span>${label}</span>${i ? `<em>${total ? Math.round(((by[id] ?? 0) / total) * 100) : 0}%</em>` : '<em>&nbsp;</em>'}</div>`).join(`<i class="fmini-ar">${ic('arrowRight')}</i>`)}</div>`;
-}
-
 /** 6 oylik guruhli ustunli grafik (SVG) + hover tooltip */
 function drawMonthly() {
   const el = document.getElementById('chart-monthly');
   if (!el) return;
+  el.innerHTML = '';
   const W = Math.max(280, el.clientWidth);
-  const H = 240;
+  const H = Math.max(240, Math.min(420, el.clientHeight - 4));
   const pad = { l: 44, r: 8, t: 26, b: 28 };
   const months = data.monthly;
   const max = Math.max(1, ...months.flatMap((m) => [m.income, m.expense]));
