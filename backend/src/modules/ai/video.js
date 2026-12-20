@@ -11,13 +11,15 @@
 //
 // Rejimlar: broll — gapirmasdan olingan kliplar (ishlab chiqarish, mahsulot, interyer);
 //           talk  — gapirib olingan video (usta, menejer, mijoz fikri) + ixtiyoriy qo'shimcha kadrlar (B-roll);
-//           motion — rasmlardan; ai — Gemini Omni generatsiya.
+//           motion — rasmlardan; ai — Gemini Omni generatsiya;
+//           story — «hikoya Reels»: rasm/videolar + diktor + so'zma-so'z serif subtitr + logotip (namuna uslubi).
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { config } from '../../core/config.js';
 // Kliplar rahbar botiga yuboriladi — file_id faqat o'sha botda ishlaydi, natija ham o'sha botdan qaytadi
@@ -26,7 +28,7 @@ import { opusCall } from './ai.js';
 import { getSettingValue } from './ai-config.js';
 import { findCandidates, previewFile, trackFile, attribution, musicSources } from './music.js';
 import { detectScenes, detectBeats, transcribe, denoise, hyperframesRender, gsapFile, toolsStatus } from './video-tools.js';
-import { speak } from './tts.js';
+import { speak, ttsReady, cleanSpeech } from './tts.js';
 
 const run = promisify(execFile);
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -448,12 +450,13 @@ async function writeAss(words, file) {
  * opts.music: { file, start } — fon musiqasi; opts.voice: diktor yo'lagi fayli; opts.ass: subtitr fayli
  */
 async function assemble(parts, dir, opts = {}) {
-  const { music = null, mode = 'broll', flex = [], voice = null, ass = null } = opts;
+  const { music = null, mode = 'broll', flex = [], voice = null, ass = null, logo = null, fontsdir = FONT_DIR } = opts;
+  const story = mode === 'story';
   const talk = mode === 'talk';
   const durs = [];
   for (const p of parts) durs.push((await probe(p)).duration);
   const n = parts.length;
-  const D = !talk && n > 1 ? XFADE : 0;
+  const D = n < 2 ? 0 : opts.xfade ?? (talk ? 0 : XFADE);
   const est = durs.reduce((a, b) => a + b, 0);
   let musicFile = null;
   let use = [...durs];
@@ -514,6 +517,8 @@ async function assemble(parts, dir, opts = {}) {
     if (musicFile) args.push('-stream_loop', '-1', '-i', musicFile);
     const vIn = voice ? idx++ : -1;
     if (voice) args.push('-i', voice);
+    const lIn = logo?.file ? idx++ : -1;
+    if (logo?.file) args.push('-loop', '1', '-framerate', '30', '-t', total.toFixed(2), '-i', logo.file);
 
     const f = [
       `[0:v]trim=duration=${total.toFixed(3)},setpts=PTS-STARTPTS,fps=30,format=yuv420p[vc]`,
@@ -521,8 +526,21 @@ async function assemble(parts, dir, opts = {}) {
     ];
     const vl = 'vc', al = 'ac';
     const outFade = Math.max(0, total - 0.6).toFixed(2);
-    const subs = ass && (await toolsStatus()).libass ? `,ass=filename='${ass}'${FONT_DIR ? `:fontsdir='${FONT_DIR}'` : ''}` : '';
-    f.push(`[${vl}]fade=t=in:st=0:d=0.3,fade=t=out:st=${outFade}:d=0.6${subs}[vout]`);
+    const subs = ass && (await toolsStatus()).libass ? `,ass=filename='${ass}'${fontsdir ? `:fontsdir='${fontsdir}'` : ''}` : '';
+    // Hikoyada boshida qorayish yo'q — 0-kadr muqova bo'lib qoladi
+    f.push(`[${vl}]${story ? '' : 'fade=t=in:st=0:d=0.3,'}fade=t=out:st=${outFade}:d=0.6${subs}[${lIn > 0 ? 'vs' : 'vout'}]`);
+    if (lIn > 0) {
+      // Yuqori chapda kichik oq logotip + oxirida markazda katta logotip iliq yorug'lik bilan paydo bo'ladi
+      const rv = Math.max(0, Math.min(total - 1.2, logo.revealAt ?? total - 3)).toFixed(2);
+      const rv2 = (Number(rv) + 0.3).toFixed(2);
+      f.push(`[${lIn}:v]format=rgba,split=3[lw][lb][lg]`,
+        '[lw]scale=200:-1,colorchannelmixer=aa=0.92[wm]',
+        `[lb]scale=600:-1,fade=t=in:st=${rv}:d=1.1:alpha=1[big]`,
+        `[lg]scale=600:-1,pad=iw+160:ih+160:80:80:color=black@0,boxblur=22:2,colorchannelmixer=rr=1:gg=0.86:bb=0.55:aa=1,fade=t=in:st=${rv2}:d=1.3:alpha=1[glow]`,
+        '[vs][wm]overlay=44:58[v1]',
+        `[v1][glow]overlay=(W-w)/2:H*0.4-h/2:enable='gte(t,${rv})'[v2]`,
+        `[v2][big]overlay=(W-w)/2:H*0.4-h/2:enable='gte(t,${rv})',format=yuv420p[vout]`);
+    }
     // Ovoz: talk — nutq asosiy; broll — dastgoh shovqini fonda juda past; diktor bo'lsa musiqa pasayadi
     const mix = [];
     f.push(`[${al}]volume=${talk ? 1 : voice ? 0.06 : 0.12}[o]`);
@@ -1015,6 +1033,18 @@ async function sendResult(chatId, out, plan, music, sessionId = null, withPost =
   }
   form.append('video', new Blob([await readFile(out)], { type: 'video/mp4' }), 'video.mp4');
   await tg('sendVideo', form);
+  if (withPost && plan.coverAt != null) { // muqova kadri — Instagram «cover» uchun alohida rasm
+    try {
+      const jpg = join(dirname(out), `cover_${Date.now()}.jpg`);
+      await frameAt(out, plan.coverAt, jpg, 1080);
+      const pf = new FormData();
+      pf.append('chat_id', String(chatId));
+      pf.append('caption', '🖼 Muqova — Reels/TikTok yuklashda «cover» sifatida tanlang');
+      pf.append('photo', new Blob([await readFile(jpg)], { type: 'image/jpeg' }), 'cover.jpg');
+      await tg('sendPhoto', pf);
+      await rm(jpg, { force: true }).catch(() => {});
+    } catch (e) { console.error('[cover]', e.message); }
+  }
   const credit = attribution(music);
   if (withPost && plan.post) await say(chatId, `📝 <b>Post matni</b>\n\n${escHtml(plan.post).slice(0, 3700)}${credit ? `\n\n${escHtml(credit)}` : ''}`);
   else if (credit) await say(chatId, `ℹ️ Postga qo‘shing (litsenziya talabi): ${escHtml(credit)}`);
@@ -1548,6 +1578,293 @@ async function aiVideoJob({ chatId, photos, topic, music, dir }) {
     parts.push(await renderShot({ start: 0, end: Math.max(MIN_SEG, p.duration - 0.05), caption: s.caption }, { file, ...p }, dir, i));
   }
   return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief }, userMusic, { mode: 'ai', flex: parts.map(() => false) });
+}
+
+// ---------------------------------------------------------------- 5) Hikoya Reels (diktor + so'zma-so'z subtitr)
+// Namuna uslubi: 0-kadrda muqova (poster), so'ng har gapga yangi premium kadr (sekin yaqinlashish, keskin kesish),
+// markazda katta serif subtitr — so'zlar diktor aytgan sari paydo bo'ladi, aytilayotgan so'z oltin-sariq va yorqin,
+// yuqori chapda oq logotip, oxirida logotip devorda yorishib paydo bo'ladi + chaqiriq.
+const SERIF = pick([process.env.VIDEO_SERIF_FONT, '/usr/share/fonts/truetype/dmserif/DMSerifDisplay-Regular.ttf',
+  '/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf', '/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf']);
+const SERIF_NAME = SERIF && /DMSerif/i.test(SERIF) ? 'DM Serif Display' : 'DejaVu Serif';
+const STORY_GOLD = '&H005AE1F7&'; // #F7E15A → &HBBGGRR
+const COVER_SEC = 0.55; // muqova faqat birinchi lahzada (Reels/Telegram oldindan ko'rinishi uchun)
+const STORY_TAIL = 2.6; // oxirgi gapdan keyin logotip uchun vaqt
+const STORY_MAX_PHOTOS = 12;
+const REPO_LOGO = fileURLToPath(new URL('../../../../admin/assets/logo.png', import.meta.url));
+
+/** Oq, shaffof fonli logotip: VIDEO_LOGO (tayyor PNG) yoki adminkadagi logotipdan (yashil fon olib tashlanadi) */
+async function prepLogo(dir) {
+  const own = process.env.VIDEO_LOGO;
+  if (own && existsSync(own)) return own;
+  if (!existsSync(REPO_LOGO)) return null;
+  const out = join(dir, 'logo_w.png');
+  try {
+    await run(FFMPEG, ['-y', '-v', 'error', '-i', REPO_LOGO, '-frames:v', '1', '-vf',
+      "crop=iw*0.84:ih*0.37:iw*0.08:ih*0.305,format=rgba,geq=r='255':g='255':b='255':a='clip((r(X,Y)+g(X,Y)+b(X,Y))*0.75-270,0,255)'",
+      out], { timeout: 60_000 });
+    return existsSync(out) ? out : null;
+  } catch (e) { console.error('[logo]', e.message); return null; }
+}
+
+/** Sekin, nozik kamera harakati (namunadagidek: 6–8% yaqinlashish yoki yon tomonga siljish) */
+function storyMove(move, N) {
+  const p = `(on/${N})`;
+  const cx = 'iw/2-(iw/zoom/2)', cy = 'ih/2-(ih/zoom/2)';
+  switch (move) {
+    case 'zoom_out': return { z: `1.09-0.08*${p}`, x: cx, y: cy };
+    case 'pan_left': return { z: '1.09', x: `(iw-iw/zoom)*(1-${p})`, y: cy };
+    case 'pan_right': return { z: '1.09', x: `(iw-iw/zoom)*${p}`, y: cy };
+    case 'pan_up': return { z: '1.09', x: cx, y: `(ih-ih/zoom)*(1-${p})` };
+    case 'pan_down': return { z: '1.09', x: cx, y: `(ih-ih/zoom)*${p}` };
+    default: return { z: `1.01+0.08*${p}`, x: cx, y: cy };
+  }
+}
+
+/** Rasm → to'liq ekran (kesib), sekin harakat, iliq rang */
+async function renderStoryStill(file, dur, move, dir, i) {
+  const out = join(dir, `story${i}.mp4`);
+  const N = Math.round(dur * 30) + 2;
+  const m = storyMove(move, N);
+  const BW = W * 2, BH = H * 2;
+  const fc = `[0:v]scale=${BW}:${BH}:force_original_aspect_ratio=increase,crop=${BW}:${BH},setsar=1,format=yuv420p,`
+    + `zoompan=z='${m.z}':x='${m.x}':y='${m.y}':d=${N}:s=${W}x${H}:fps=30,${grade()}[v]`;
+  await run(FFMPEG, ['-y', '-v', 'error', '-i', file,
+    '-f', 'lavfi', '-t', dur.toFixed(2), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+    '-filter_complex', fc, '-map', '[v]', '-map', '1:a:0',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-r', '30',
+    '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-t', dur.toFixed(2), out], { timeout: 5 * 60_000 });
+  return out;
+}
+
+/** Video klip → kerakli uzunlikdagi bo'lak (qisqa bo'lsa — sekinlashtiriladi), ovozsiz */
+async function renderStoryClip(clip, from, dur, dir, i) {
+  const out = join(dir, `story${i}.mp4`);
+  const avail = Math.max(0.3, clip.duration - 0.05);
+  let start = Math.max(0, Math.min(Number(from) || 0, avail - dur));
+  let speed = 1;
+  if (avail < dur) { start = 0; speed = Math.min(2.5, dur / avail); }
+  const vf = `${speed > 1 ? `setpts=${speed.toFixed(3)}*PTS,` : ''}${FIT},${grade()},tpad=stop_mode=clone:stop_duration=3`;
+  await run(FFMPEG, ['-y', '-v', 'error', '-ss', start.toFixed(2), '-i', clip.file,
+    '-f', 'lavfi', '-t', dur.toFixed(2), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+    '-map', '0:v:0', '-map', '1:a:0', '-vf', vf,
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-r', '30',
+    '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-t', dur.toFixed(2), out], { timeout: 8 * 60_000 });
+  return out;
+}
+
+const coverText = (s) => assText(s).toUpperCase();
+
+/**
+ * Hikoya subtitri: 2 qatorgacha ibora, so'zlar aytilgan sari paydo bo'ladi (oldingilari oq, joriysi sariq + kichik «pop»),
+ * yumshoq yorug'lik (glow). Boshida — muqova (qoraytirilgan fon, katta sarlavha, sariq urg'u, belgi).
+ */
+async function writeStoryAss(words, cover, file) {
+  const chunks = [];
+  let cur = [];
+  for (const [k, w] of words.entries()) {
+    cur.push(w);
+    const next = words[k + 1];
+    const chars = cur.reduce((a, x) => a + x[2].length + 1, 0);
+    if (cur.length >= 5 || !next || /[.!?…]$/.test(w[2]) || next[0] - w[1] > 0.45 || chars > 26) { chunks.push(cur); cur = []; }
+  }
+  const Y = Math.round(H * 0.6);
+  const ev = [];
+  for (const [ci, ch] of chunks.entries()) {
+    const texts = ch.map((w) => assText(w[2]).replace(/[.,…;:]+$/, '')); // savol/undov belgisi qoladi
+    const total = texts.reduce((a, t) => a + t.length + 1, 0);
+    let brk = -1; // shu so'zdan keyin yangi qator
+    if (total > 15 && texts.length > 1) {
+      let acc = 0;
+      for (let k = 0; k < texts.length - 1; k++) { acc += texts[k].length + 1; if (acc >= total / 2) { brk = k; break; } }
+      if (brk < 0) brk = texts.length - 2;
+    }
+    const nextChunk = chunks[ci + 1]?.[0]?.[0] ?? Infinity;
+    ch.forEach((w, j) => {
+      const s = w[0];
+      const e = j < ch.length - 1 ? ch[j + 1][0] : Math.min(w[1] + 0.4, nextChunk);
+      if (e - s < 0.04) return;
+      let line = '';
+      for (let k = 0; k <= j; k++) {
+        const t = k === j
+          ? `{\\c${STORY_GOLD}\\3c${STORY_GOLD}\\fscx114\\fscy114\\t(0,150,\\fscx100\\fscy100)}${texts[k]}{\\c&HFFFFFF&\\3c&HFFFFFF&\\fscx100\\fscy100}`
+          : texts[k];
+        line += t + (k === brk && k < j ? '\\N' : k < j ? ' ' : '');
+      }
+      ev.push(`Dialogue: 1,${assTime(s)},${assTime(e)},Story,,0,0,0,,{\\pos(540,${Y})\\blur7${j === 0 ? '\\fad(120,0)' : ''}}${line}`);
+    });
+  }
+  const c = cover || {};
+  const top = coverText(c.top), accent = coverText(c.accent), badge = coverText(c.badge), bottom = coverText(c.bottom);
+  if (top || accent) {
+    const end = assTime(COVER_SEC);
+    const fs = (t) => (t.length > 14 ? 92 : t.length > 10 ? 108 : 124);
+    ev.push(`Dialogue: 0,0:00:00.00,${end},Cover,,0,0,0,,{\\an7\\pos(0,0)\\p1\\c&H000000&\\alpha&H6A&\\bord0\\shad0}m 0 0 l ${W} 0 ${W} ${H} 0 ${H}{\\p0}`);
+    if (top) ev.push(`Dialogue: 1,0:00:00.00,${end},Cover,,0,0,0,,{\\an2\\pos(540,800)\\fs${fs(top)}}${top}`);
+    if (accent) ev.push(`Dialogue: 1,0:00:00.00,${end},Cover,,0,0,0,,{\\an8\\pos(540,812)\\fs${fs(accent)}\\c${STORY_GOLD}}${accent}`);
+    if (badge) ev.push(`Dialogue: 1,0:00:00.00,${end},Badge,,0,0,0,,{\\an8\\pos(540,1000)}${badge}`);
+    if (bottom) ev.push(`Dialogue: 1,0:00:00.00,${end},Cover,,0,0,0,,{\\an8\\pos(540,1150)\\fs50\\bord0}${bottom}`);
+  }
+  const bold = SERIF_NAME === 'DejaVu Serif' ? -1 : 0;
+  await writeFile(file, [
+    '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${W}`, `PlayResY: ${H}`, 'ScaledBorderAndShadow: yes', 'WrapStyle: 2', '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    `Style: Story,${SERIF_NAME},84,&H00FFFFFF,&H00FFFFFF,&H90FFFFFF,&H70000000,${bold},0,0,0,100,100,0,0,1,5,2,8,60,60,0,1`,
+    `Style: Cover,${FONT_NAME},120,&H00FFFFFF,&H00FFFFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,0,5,5,50,50,0,1`,
+    `Style: Badge,${FONT_NAME},78,&H00141414,&H00141414,${STORY_GOLD.replace(/&$/, '')},&H00000000,-1,0,0,0,100,100,2,0,3,16,0,8,50,50,0,1`, '',
+    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ...ev, '',
+  ].join('\n'));
+  return file;
+}
+
+const storySchema = (n) => ({
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'cover', 'lines', 'logo_from_line', 'post', 'music_brief'],
+  properties: {
+    music_brief: MUSIC_BRIEF,
+    title: { type: 'string', description: 'Video nomi' },
+    cover: {
+      type: 'object', additionalProperties: false, required: ['top', 'accent', 'badge', 'bottom'],
+      description: 'Muqova (poster) — videoning 0-kadri, Reels oldindan ko‘rinishi',
+      properties: {
+        top: { type: 'string', description: '1–2 so‘z (oq), masalan «Mebelning»' },
+        accent: { type: 'string', description: '1–2 so‘z (oltin rangda), masalan «sifatini»' },
+        badge: { type: 'string', description: '1–3 so‘z sariq plashkada, masalan «3 soniyada» yoki bo‘sh' },
+        bottom: { type: 'string', description: '2–4 so‘zli savol, masalan «qanday bilish mumkin?» yoki bo‘sh' },
+      },
+    },
+    lines: {
+      type: 'array',
+      description: 'Diktor gaplari ketma-ketligi; har gap ostida 1–3 kadr',
+      items: {
+        type: 'object', additionalProperties: false, required: ['text', 'shots'],
+        properties: {
+          text: { type: 'string', description: 'Gap: 3–9 so‘z, o‘zbek LOTIN, raqamlar so‘z bilan' },
+          shots: {
+            type: 'array',
+            items: {
+              type: 'object', additionalProperties: false, required: ['media', 'from', 'move'],
+              properties: {
+                media: { type: 'integer', description: `Material raqami (1–${n})` },
+                from: { type: 'number', description: 'Video bo‘lsa — eng chiroyli lahzaning boshlanishi, soniya; rasm bo‘lsa 0' },
+                move: { type: 'string', enum: MOVES, description: 'Rasm uchun kamera harakati' },
+              },
+            },
+          },
+        },
+      },
+    },
+    logo_from_line: { type: 'integer', description: 'Logotip qaysi gapdan (1 dan) paydo bo‘ladi — odatda brend nomi aytilgan gap' },
+    post: { type: 'string', description: 'Instagram/Telegram post matni va 5–8 xeshteg' },
+  },
+});
+
+async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, dir }) {
+  if (!(await ttsReady())) throw new Error('Diktor o‘rnatilmagan — serverda: sudo bash deploy/install-video-tools.sh');
+  await say(chatId, `📥 Materiallar yuklanmoqda (${clips.length} ta video, ${photos.length} ta rasm)…`);
+  const info = clips.length ? await loadClips(clips, dir) : [];
+  for (const [i, c] of info.entries()) Object.assign(c, await sceneFrames(c, dir, i, 3));
+  const pics = photos.length ? await loadPhotos(photos.slice(0, STORY_MAX_PHOTOS), dir) : [];
+  const media = [...info.map((c) => ({ kind: 'video', clip: c })), ...pics.map((p) => ({ kind: 'photo', file: p.file, preview: p.preview }))];
+  if (media.length < 2) throw new Error('Kamida 2 ta material (rasm yoki video) yuboring — namunadagidek video uchun 6–12 ta yaxshi');
+  const { file: userMusic } = await resolveMusic(music, dir);
+  const brand = await brandName();
+
+  await say(chatId, '🧠 Claude Opus 5.5 hikoya ssenariysi, diktor matni va kadrlar tartibini tuzmoqda…');
+  const content = [{
+    type: 'text',
+    text: `RAHBAR KO‘RSATMASI (albatta bajar):\n${topic || 'Mebel sifati haqida premium Reels'}\n\nBrend: ${brand}\n\nMateriallar (${media.length} ta):\n`
+      + media.map((m, i) => `M${i + 1}: ${m.kind === 'video' ? `video, ${m.clip.duration.toFixed(1)} s` : 'rasm'}`).join('\n'),
+  }];
+  media.forEach((m, i) => {
+    if (m.kind === 'photo') {
+      content.push({ type: 'text', text: `M${i + 1} (rasm):` });
+      content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: m.preview } });
+    } else {
+      for (const f of m.clip.frames) {
+        content.push({ type: 'text', text: `M${i + 1} (video), ${f.t} s:` });
+        content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.data } });
+      }
+    }
+  });
+  const plan = await opusCall({
+    system: [
+      `Sen ${brand} (buyurtma mebel) brendining premium Reels rejissyori va kopirayterisan. Format: «hikoya Reels» — diktor gapiradi, ekranda so‘zma-so‘z subtitr, har gapda yangi chiroyli kadr.`,
+      'TUZILMA (25–40 soniya, 8–13 gap): 1) hook-savol yoki qiziqtiruvchi fikr («Mukammallik tasodifmi?»); 2) javob/sir («Aslida hammasi materialdan boshlanadi»);',
+      '3) 4–7 gap — detallar va afzalliklar: material, furnitura, har harakat silliqligi, aniq chiziqlar, ichki qulaylik, dizayn yaxlitligi (har gap — bitta fikr, kadrdagi narsaga mos);',
+      '4) natija («Natijada bu shunchaki mebel emas…»); 5) brend gapi («AIROCONCEPT — loyihangizni birgalikda yaratamiz»); 6) chaqiriq («Batafsil ma’lumot uchun profilga o‘ting»).',
+      'Gaplar qisqa (3–9 so‘z), ritmik, ilhomlantiruvchi; o‘zbek LOTIN, apostrof: o‘ g‘; emoji va qisqartma yo‘q; raqamlar so‘z bilan («uch soniyada»).',
+      'Agar rahbar diktor matnini to‘liq yozgan bo‘lsa — aynan o‘sha matnni o‘zgartirmasdan gaplarga bo‘lib ishlat.',
+      'KADRLAR: har gapga 1–2 kadr (gap 6 so‘zdan uzun bo‘lsa — 2 ta). Kadr gap ma’nosiga mos bo‘lsin (material haqida — faktura yaqin plani, furnitura — mexanizm, natija — umumiy interyer).',
+      'Barcha materiallardan foydalan, bir xil materialni ketma-ket qo‘yma; eng chiroyli umumiy interyer — oxirgi gaplar uchun (unda logotip paydo bo‘ladi). Video uchun from — eng chiroyli harakat boshlanishi.',
+      'Rasm uchun harakat: detal/faktura — zoom_in; keng interyer — pan_left yoki pan_right; baland shkaf — pan_up; ketma-ket kadrlarda almashtir.',
+      'MUQOVA: qisqa, kuchli va’da yoki savol (masalan top «Mebelning», accent «sifatini», badge «3 soniyada», bottom «qanday bilish mumkin?»).',
+      MUSIC_RULE + ' Bu formatga — sokin, premium, kinematik fon (piano/ambient/cinematic), diktorga xalal bermasin.',
+    ].join('\n'),
+    content,
+    schema: storySchema(media.length),
+    effort: 'high',
+    maxTokens: 10000,
+    purpose: 'bot:story',
+  });
+
+  const lines = (plan.lines || []).filter((l) => cleanSpeech(l.text)).slice(0, 14);
+  if (lines.length < 2) throw new Error('Claude ssenariyni bermadi — ko‘rsatmani aniqroq yozib qayta urinib ko‘ring');
+  await say(chatId, '🎙 Diktor ovozi yozilmoqda…');
+  const vo = await buildVoice(lines.map((l) => l.text), dir, voice, COVER_SEC + 0.05);
+  if (!vo) throw new Error('Diktor ovozi yaratilmadi (edge-tts o‘rnatilmagan va Gemini kaliti yo‘q)');
+  // Ovozlangan gaplarni reja gaplariga bog'lash (biror gap ovozlanmagan bo'lsa ham tartib saqlanadi)
+  const timed = [];
+  let cursor = 0;
+  for (const t of vo.lines) {
+    const k = lines.findIndex((l, idx) => idx >= cursor && l.text === t.text);
+    const idx = k >= 0 ? k : Math.min(cursor, lines.length - 1);
+    timed.push({ ...t, shots: lines[idx].shots || [], idx });
+    cursor = idx + 1;
+  }
+  const total = timed[timed.length - 1].end + STORY_TAIL;
+  const pickMedia = (n, fallback) => media[Math.min(media.length, Math.max(1, Number(n) || fallback)) - 1];
+
+  await say(chatId, `🎞 Kadrlar tayyorlanmoqda (${timed.length} ta gap)…`);
+  const parts = [];
+  let used = 0;
+  for (const [k, t] of timed.entries()) {
+    const from = k === 0 ? 0 : Math.max(0, t.start - 0.12);
+    const to = k === timed.length - 1 ? total : Math.max(from + 0.9, timed[k + 1].start - 0.12);
+    const shots = (t.shots.length ? t.shots : [{ media: (k % media.length) + 1, from: 0, move: MOVES[k % MOVES.length] }]).slice(0, 3);
+    const n = Math.max(1, Math.min(shots.length, Math.floor((to - from) / 1.1)));
+    const each = (to - from) / n;
+    for (let j = 0; j < n; j++) {
+      const s = shots[j];
+      const m = pickMedia(s.media, (used % media.length) + 1);
+      const dur = Math.round(each * 1000) / 1000;
+      parts.push(m.kind === 'video'
+        ? await renderStoryClip(m.clip, s.from, dur, dir, used)
+        : await renderStoryStill(m.file, dur, MOVES.includes(s.move) ? s.move : 'zoom_in', dir, used));
+      used++;
+    }
+  }
+
+  const words = timed.flatMap((l) => wordsFromLine(l.text, l.start, l.end));
+  const ass = await writeStoryAss(words, plan.cover, join(dir, 'story.ass'));
+  const logoLine = timed.find((t) => t.idx >= (Number(plan.logo_from_line) || lines.length) - 1) || timed[timed.length - 1];
+  const logoFile = await prepLogo(dir);
+  const notes = [];
+  if (!SERIF || SERIF_NAME !== 'DM Serif Display') notes.push('ℹ️ Namunadagi serif shrift (DM Serif Display) serverda yo‘q — o‘xshash DejaVu Serif ishlatildi. To‘liq uslub uchun: sudo bash deploy/install-video-tools.sh');
+  if (!(await toolsStatus()).libass) notes.push('ℹ️ Serverda libass yo‘q — subtitr qo‘yilmadi (sudo bash deploy/install-video-tools.sh).');
+  return finish(chatId, dir, parts, { title: plan.title, post: plan.post, musicBrief: plan.music_brief, notes, coverAt: plan.cover?.top || plan.cover?.accent ? 0.2 : null }, userMusic, {
+    mode: 'story', flex: parts.map(() => false), xfade: 0, voice: vo.file, ass,
+    logo: logoFile ? { file: logoFile, revealAt: Math.max(1, logoLine.start - 0.1) } : null,
+    fontsdir: SERIF ? dirname(SERIF) : FONT_DIR,
+  });
+}
+
+/** Hikoya Reels: rasmlar va/yoki videolar + ko'rsatma → diktorli, subtitrli premium video */
+export function enqueueStory({ chatId, clips = [], photos = [], topic, music = null, voice = null }) {
+  return enqueue(() => withJob(chatId, (dir) => storyJob({ chatId, clips, photos, topic, music, voice, dir })));
 }
 
 // ---------------------------------------------------------------- Fon musiqasi: namunalar → tanlov → yakuniy video

@@ -4,7 +4,7 @@
 #
 # Nimalar o'rnatiladi (hammasi bepul, ochiq litsenziyali):
 #   ffmpeg (+ vidstab, libass)       — montaj, barqarorlashtirish, subtitr
-#   Montserrat / DejaVu shriftlari   — premium yozuvlar
+#   Montserrat / DejaVu / DM Serif   — premium yozuvlar va hikoya subtitri
 #   Python venv: PySceneDetect, librosa, faster-whisper, DeepFilterNet, edge-tts
 #   HyperFrames (+ GSAP, headless Chrome) — animatsiyali intro/outro
 # Hammasi /var/lib/airoconcept ichiga qo'yiladi (xizmat faqat shu papkaga yoza oladi).
@@ -34,6 +34,15 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg fonts-dejavu-core f
 
 ffmpeg -hide_banner -filters 2>/dev/null | grep -q vidstabdetect && echo "    vidstab: bor" || echo "    vidstab: YO'Q (barqarorlashtirish o'tkazib yuboriladi)"
 ffmpeg -hide_banner -filters 2>/dev/null | grep -qE '^ ... ass ' && echo "    libass: bor" || echo "    libass: YO'Q (karaoke subtitr o'rniga oddiy yozuv)"
+
+# Hikoya Reels subtitri uchun serif shrift (DM Serif Display, SIL OFL — bepul)
+SERIF_DIR=/usr/share/fonts/truetype/dmserif
+if [[ ! -s "$SERIF_DIR/DMSerifDisplay-Regular.ttf" ]]; then
+  mkdir -p "$SERIF_DIR"
+  curl -fsSL -o "$SERIF_DIR/DMSerifDisplay-Regular.ttf" "https://github.com/google/fonts/raw/main/ofl/dmserifdisplay/DMSerifDisplay-Regular.ttf" \
+    && fc-cache -f >/dev/null 2>&1 && echo "    DM Serif Display: o'rnatildi" \
+    || echo "    DM Serif Display yuklanmadi — DejaVu Serif ishlatiladi"
+fi
 
 mkdir -p "$BASE" "$CACHE/home" "$TOOLS" "$BASE/music" "$BASE/video"
 chown -R "$SVC_USER:$SVC_USER" "$BASE"
