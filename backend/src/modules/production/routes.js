@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { all, get, run, nowIso } from '../../db/index.js';
+import { all, get, run, tx, nowIso } from '../../db/index.js';
 import { hasPerm, requireSection, requirePerm } from '../../core/auth.js';
 import { emit } from '../../core/events.js';
 import { approvePurchase, rejectPurchase } from './purchases.js';
@@ -92,6 +92,84 @@ r.patch('/orders/:id', wrap(async (req, res) => {
   res.json(orderView(await get(`${ORDER_SQL} WHERE o.id = ?`, req.params.id)));
 }));
 
+// Buyurtma ma'lumotlarini tahrirlash: mijoz, telefon, mahsulot, summa, topshirish muddati
+r.put('/orders/:id/info', wrap(async (req, res) => {
+  const o = await get('SELECT * FROM orders WHERE id = ?', req.params.id);
+  if (!o) return res.status(404).json({ error: 'Buyurtma topilmadi' });
+  const b = req.body || {};
+  const name = b.client_name !== undefined ? String(b.client_name).trim() : o.client_name;
+  const item = b.item !== undefined ? String(b.item).trim() : o.item;
+  if (!name || !item) return res.status(400).json({ error: 'Mijoz va mahsulot bo‘sh bo‘lmasin' });
+  const total = b.total !== undefined ? Math.round(Number(b.total)) : Number(o.total);
+  if (!(total > 0)) return res.status(400).json({ error: 'Shartnoma summasi noto‘g‘ri' });
+  let due = o.due_date;
+  if (b.due_date !== undefined) {
+    if (!b.due_date) due = null;
+    else { const d = new Date(b.due_date); if (isNaN(d)) return res.status(400).json({ error: 'Sana noto‘g‘ri' }); due = d.toISOString(); }
+  }
+  const phone = b.client_phone !== undefined ? (String(b.client_phone).trim() || null) : o.client_phone;
+  await run('UPDATE orders SET client_name = ?, client_phone = ?, item = ?, total = ?, due_date = ? WHERE id = ?', name.slice(0, 300), phone, item.slice(0, 500), total, due, o.id);
+  if (o.lead_id) await run('UPDATE leads SET sum = ?, updated_at = ? WHERE id = ?', total, nowIso(), o.lead_id);
+  emit('order.updated', { actor: req.user, entity: 'order', entityId: o.id, scope: 'erp', details: `${o.number}: ${name}, ${total}` });
+  res.json(orderView(await get(`${ORDER_SQL} WHERE o.id = ?`, o.id)));
+}));
+
+// Buyurtmani o'chirish (xato yaratilgan). To'lovi bo'lsa — avval kassadagi to'lovlar o'chiriladi.
+r.delete('/orders/:id', wrap(async (req, res) => {
+  if (!hasPerm(req.user, 'records.delete')) return res.status(403).json({ error: 'O‘chirish uchun «Yozuvlarni o‘chirish» ruxsati kerak' });
+  const o = await get('SELECT * FROM orders WHERE id = ?', req.params.id);
+  if (!o) return res.status(404).json({ error: 'Buyurtma topilmadi' });
+  if (Number(o.paid) > 0) return res.status(400).json({ error: `Buyurtmaga ${Number(o.paid).toLocaleString('ru-RU')} so‘m to‘langan. Avval Kassa bo‘limida uning to‘lovlarini o‘chiring.` });
+  await tx(async () => {
+    await run('DELETE FROM order_stage_log WHERE order_id = ?', o.id);
+    await run('DELETE FROM tasks WHERE order_id = ?', o.id);
+    await run('UPDATE transactions SET order_id = NULL WHERE order_id = ?', o.id);
+    await run('DELETE FROM orders WHERE id = ?', o.id);
+  });
+  emit('order.deleted', { actor: req.user, entity: 'order', entityId: o.id, scope: 'erp', details: `${o.number} ${o.client_name}` });
+  res.json({ ok: true });
+}));
+
+// Kassa yozuvini tahrirlash. Buyurtma to'lovi bo'lsa — buyurtmaning «to'langan» summasi ham to'g'rilanadi.
+r.patch('/transactions/:id', wrap(async (req, res) => {
+  const t = await get('SELECT * FROM transactions WHERE id = ?', req.params.id);
+  if (!t) return res.status(404).json({ error: 'Yozuv topilmadi' });
+  const b = req.body || {};
+  const amount = b.amount !== undefined ? Math.round(Number(b.amount)) : Number(t.amount);
+  if (!amount) return res.status(400).json({ error: 'Summa noto‘g‘ri' });
+  if (t.order_id && amount < 0) return res.status(400).json({ error: 'Buyurtma to‘lovi kirim bo‘lishi kerak' });
+  const method = b.method !== undefined ? b.method : t.method;
+  if (!METHODS.includes(method)) return res.status(400).json({ error: 'To‘lov turi noto‘g‘ri' });
+  const category = b.category !== undefined && CATEGORIES.includes(b.category) ? b.category : t.category;
+  const title = b.title !== undefined ? String(b.title).trim() : t.title;
+  if (!title) return res.status(400).json({ error: 'Izoh bo‘sh bo‘lmasin' });
+  let date = t.date;
+  if (b.date) { const d = new Date(b.date); if (isNaN(d)) return res.status(400).json({ error: 'Sana noto‘g‘ri' }); date = d.toISOString(); }
+  await tx(async () => {
+    if (t.order_id) {
+      const diff = amount - Number(t.amount);
+      const o = await get('SELECT paid FROM orders WHERE id = ?', t.order_id);
+      if (o && Number(o.paid) + diff < 0) throw Object.assign(new Error('Buyurtmaning to‘langan summasi manfiy bo‘lib qoladi'), { status: 400 });
+      if (diff) await run('UPDATE orders SET paid = paid + ? WHERE id = ?', diff, t.order_id);
+    }
+    await run('UPDATE transactions SET title = ?, amount = ?, method = ?, category = ?, date = ? WHERE id = ?', title.slice(0, 500), amount, method, category, date, t.id);
+  });
+  emit('cash.updated', { actor: req.user, entity: 'transaction', entityId: t.id, scope: 'erp', details: `${t.amount} → ${amount} ${method}` });
+  res.json({ ok: true });
+}));
+
+r.delete('/transactions/:id', wrap(async (req, res) => {
+  if (!hasPerm(req.user, 'records.delete')) return res.status(403).json({ error: 'O‘chirish uchun «Yozuvlarni o‘chirish» ruxsati kerak' });
+  const t = await get('SELECT * FROM transactions WHERE id = ?', req.params.id);
+  if (!t) return res.status(404).json({ error: 'Yozuv topilmadi' });
+  await tx(async () => {
+    if (t.order_id && Number(t.amount) > 0) await run('UPDATE orders SET paid = GREATEST(0, paid - ?) WHERE id = ?', Number(t.amount), t.order_id);
+    await run('DELETE FROM transactions WHERE id = ?', t.id);
+  });
+  emit('cash.deleted', { actor: req.user, entity: 'transaction', entityId: t.id, scope: 'erp', details: `${t.title}: ${t.amount} ${t.method}` });
+  res.json({ ok: true });
+}));
+
 // Xarid so'rovi: faqat rahbar tasdiqlaydi (pul chiqimi)
 r.post('/purchases/:id/approve', requirePerm('purchases.approve'), async (req, res) => {
   if (!(await approvePurchase(Number(req.params.id), req.user, req.body?.method))) return res.status(404).json({ error: 'So‘rov topilmadi yoki hal qilingan' });
@@ -148,6 +226,46 @@ r.patch('/stock/:id', wrap(async (req, res) => {
   emit(delta ? 'stock.moved' : 'stock.updated', { actor: req.user, entity: 'stock', entityId: it.id, scope: 'erp',
     details: delta ? `${it.name}: ${delta > 0 ? '+' : ''}${delta} ${it.unit}${b.reason ? ` — ${b.reason}` : ''}` : it.name });
   res.json(await get('SELECT * FROM stock_items WHERE id = ?', it.id));
+}));
+
+r.delete('/stock/:id', wrap(async (req, res) => {
+  if (!hasPerm(req.user, 'records.delete')) return res.status(403).json({ error: 'O‘chirish uchun «Yozuvlarni o‘chirish» ruxsati kerak' });
+  const it = await get('SELECT * FROM stock_items WHERE id = ?', req.params.id);
+  if (!it) return res.status(404).json({ error: 'Material topilmadi' });
+  await tx(async () => {
+    await run('UPDATE purchase_requests SET stock_item_id = NULL WHERE stock_item_id = ?', it.id);
+    await run('DELETE FROM stock_items WHERE id = ?', it.id);
+  });
+  emit('stock.deleted', { actor: req.user, entity: 'stock', entityId: it.id, scope: 'erp', details: it.name });
+  res.json({ ok: true });
+}));
+
+// Kutilayotgan xarid so'rovini tahrirlash / bekor qilish (tasdiqlangani — kassaga yozilgan, o'zgarmaydi)
+const pendingPurchase = async (req, res) => {
+  const p = await get('SELECT * FROM purchase_requests WHERE id = ?', req.params.id);
+  if (!p) { res.status(404).json({ error: 'So‘rov topilmadi' }); return null; }
+  if (p.status !== 'pending') { res.status(400).json({ error: 'Hal qilingan so‘rovni o‘zgartirib bo‘lmaydi' }); return null; }
+  const own = p.created_by === req.user.id || hasPerm(req.user, 'purchases.approve') || hasPerm(req.user, 'records.delete');
+  if (!own) { res.status(403).json({ error: 'Faqat so‘rov muallifi yoki rahbar o‘zgartira oladi' }); return null; }
+  return p;
+};
+r.patch('/purchases/:id', wrap(async (req, res) => {
+  const p = await pendingPurchase(req, res); if (!p) return;
+  const b = req.body || {};
+  const title = b.title !== undefined ? String(b.title).trim() : p.title;
+  const qty = b.qty !== undefined ? Math.max(1, num(b.qty, 1)) : p.qty;
+  const sum = b.sum !== undefined ? Math.max(0, num(b.sum)) : Number(p.sum);
+  if (!title || !sum) return res.status(400).json({ error: 'Nomi va summa majburiy' });
+  await run('UPDATE purchase_requests SET title = ?, qty = ?, sum = ?, supplier = ?, text = ? WHERE id = ?', title.slice(0, 300), qty, sum,
+    b.supplier !== undefined ? (String(b.supplier).trim() || null) : p.supplier, b.note !== undefined ? (String(b.note).trim() || p.text) : p.text, p.id);
+  emit('purchase.updated', { actor: req.user, entity: 'purchase', entityId: p.id, scope: 'erp', details: `${title}: ${sum}` });
+  res.json({ ok: true });
+}));
+r.delete('/purchases/:id', wrap(async (req, res) => {
+  const p = await pendingPurchase(req, res); if (!p) return;
+  await run('DELETE FROM purchase_requests WHERE id = ?', p.id);
+  emit('purchase.deleted', { actor: req.user, entity: 'purchase', entityId: p.id, scope: 'erp', details: p.title });
+  res.json({ ok: true });
 }));
 
 // Xarid so'rovi (pul chiqimi — faqat rahbar tasdig'i bilan)

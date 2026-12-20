@@ -229,6 +229,32 @@ function txModal(sign, d, ctx) {
   });
 }
 
+function txEdit(t, categories, ctx) {
+  const cats = Object.entries(categories).filter(([k]) => k !== 'boshlangich');
+  openModal({
+    title: `Kassa yozuvi — ${t.amount > 0 ? 'kirim' : 'chiqim'}`,
+    fields: [
+      { name: 'title', label: 'Izoh', required: true, value: t.title },
+      ...(t.order_id ? [] : [{ name: 'sign', label: 'Turi', type: 'select', value: t.amount > 0 ? '1' : '-1', options: [{ value: '1', label: 'Kirim (+)' }, { value: '-1', label: 'Chiqim (−)' }] }]),
+      { name: 'amount', label: 'Summa (so‘m)', type: 'number', required: true, value: Math.abs(t.amount), half: true },
+      { name: 'method', label: 'Kassa', type: 'select', value: t.method, options: [{ value: 'karta', label: 'Karta' }, { value: 'naqd', label: 'Naqd' }], half: true },
+      { name: 'category', label: 'Toifa', type: 'select', value: t.category, options: cats.map(([value, label]) => ({ value, label })), half: true },
+      { name: 'date', label: 'Sana', type: 'datetime-local', value: toLocalInput(t.date), half: true },
+    ],
+    onSubmit: async (v) => {
+      const sign = t.order_id ? 1 : Number(v.sign);
+      await api.patch(`/erp/transactions/${t.id}`, { title: v.title, amount: Math.abs(Number(v.amount)) * sign, method: v.method, category: v.category, date: fromLocalInput(v.date) });
+      toast(t.order_id ? 'Saqlandi — buyurtma to‘lovi ham yangilandi' : 'Saqlandi');
+      ctx.refresh();
+    },
+    danger: ctx.me.permissions.includes('records.delete') ? {
+      text: 'O‘chirish',
+      confirm: `«${t.title}» yozuvi kassadan o‘chiriladi${t.order_id ? ' va buyurtmaning to‘langan summasidan ayriladi' : ''}. Davom etasizmi?`,
+      onClick: async () => { await api.del(`/erp/transactions/${t.id}`); toast('Yozuv o‘chirildi'); ctx.refresh(); },
+    } : null,
+  });
+}
+
 function erpTabs() {
   return `<div class="seg sm" role="tablist">${[['main', 'Buyurtmalar'], ['cash', 'Kassa'], ['stock', 'Ombor']].map(([k, l]) => `<button type="button" role="tab" class="${erpView === k ? 'on' : ''}" aria-selected="${erpView === k}" data-ev="${k}">${l}</button>`).join('')}</div>`;
 }
@@ -307,6 +333,7 @@ async function renderOrder(el, dr, id, ctx) {
       <p class="lead-hero-item">${esc(o.item)}</p>
       <span class="muted" style="font-size:13px">Topshirish muddati: ${o.due_date ? fmtDT(o.due_date).slice(0, 5) : '—'} · mijozga ko‘rinadi: «${esc(o.clientStepName)}»</span>
     </div>
+    <button class="btn sm" type="button" id="op-edit" style="align-self:flex-start">${ic('edit')}Tahrirlash</button>
   </div>
 
   <section class="lp-sec">
@@ -368,6 +395,22 @@ async function renderOrder(el, dr, id, ctx) {
   ${r.payments.length ? `<section class="lp-sec"><h3>To‘lovlar</h3><ul class="lp-tasks">${r.payments.map((p) => `<li class="done"><span>${ic('check')}</span><div>${money(p.amount)} so‘m · ${p.method === 'naqd' ? 'naqd' : 'karta'}<small>${esc(p.title)} · ${fmtDT(p.date)}</small></div></li>`).join('')}</ul></section>` : ''}`;
 
   const after = async (msg) => { if (msg) toast(msg); await ctx.refresh(); if (dr.isOpen()) await dr.rerender(); };
+  el.querySelector('#op-edit').onclick = () => openModal({
+    title: `${o.number} — tahrirlash`,
+    fields: [
+      { name: 'client_name', label: 'Mijoz', required: true, value: o.client_name },
+      { name: 'client_phone', label: 'Telefon', value: o.client_phone || '', placeholder: '+998' },
+      { name: 'item', label: 'Mahsulot', required: true, value: o.item },
+      { name: 'total', label: 'Shartnoma summasi (so‘m)', type: 'number', required: true, value: o.total, half: true },
+      { name: 'due_date', label: 'Topshirish muddati', type: 'date', value: o.due_date ? toLocalInput(o.due_date).slice(0, 10) : '', half: true },
+    ],
+    onSubmit: async (v) => { await api.put(`/erp/orders/${o.id}/info`, { ...v, total: Number(v.total), due_date: v.due_date || null }); await after('Buyurtma saqlandi'); },
+    danger: ctx.me.permissions.includes('records.delete') ? {
+      text: 'Buyurtmani o‘chirish',
+      confirm: `${o.number} buyurtmasi, bosqichlar tarixi va vazifalari o‘chiriladi. Qaytarib bo‘lmaydi. Davom etasizmi?`,
+      onClick: async () => { await api.del(`/erp/orders/${o.id}`); dr.close(); toast('Buyurtma o‘chirildi'); await ctx.refresh(); },
+    } : null,
+  });
   const pf = el.querySelector('#op-pay');
   if (pf) pf.onsubmit = (e) => { e.preventDefault(); act(pf.querySelector('[type=submit]'), async () => {
     const was = o.advanceOk;
@@ -417,16 +460,18 @@ async function renderCash(root, ctx) {
       <select id="c-method"><option value="">Naqd + karta</option><option value="naqd" ${cf.method === 'naqd' ? 'selected' : ''}>Faqat naqd</option><option value="karta" ${cf.method === 'karta' ? 'selected' : ''}>Faqat karta</option></select>
     </div>
     <div class="table-wrap"><table class="tbl">
-      <thead><tr><th>Sana</th><th>Izoh</th><th>Toifa</th><th>Kassa</th><th>Kim</th><th class="num">Summa</th></tr></thead>
+      <thead><tr><th>Sana</th><th>Izoh</th><th>Toifa</th><th>Kassa</th><th>Kim</th><th class="num">Summa</th><th></th></tr></thead>
       <tbody>${d.rows.map((t) => `<tr><td class="nowrap">${fmtDT(t.date)}</td><td>${esc(t.title)}</td><td><span class="chip-sm">${esc(d.categories[t.category] || t.category)}</span></td>
         <td>${t.method === 'naqd' ? 'Naqd' : 'Karta'}</td><td class="muted">${esc(t.created_by_name || '—')}</td>
-        <td class="num nowrap ${t.amount > 0 ? 'text-green' : 'text-red'}"><b>${t.amount > 0 ? '+' : '−'}${money(Math.abs(t.amount))}</b></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Harakat yo‘q</td></tr>'}</tbody>
+        <td class="num nowrap ${t.amount > 0 ? 'text-green' : 'text-red'}"><b>${t.amount > 0 ? '+' : '−'}${money(Math.abs(t.amount))}</b></td>
+        <td class="num"><button class="icon-btn" data-edit-tx="${t.id}" aria-label="Tahrirlash">${ic('edit')}</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Harakat yo‘q</td></tr>'}</tbody>
     </table></div>
   </section>`;
   bindEv(root, ctx);
   const ref = { categories: d.categories };
   root.querySelector('#income').onclick = () => txModal(1, ref, ctx);
   root.querySelector('#expense').onclick = () => txModal(-1, ref, ctx);
+  root.querySelectorAll('[data-edit-tx]').forEach((b) => (b.onclick = () => txEdit(d.rows.find((x) => x.id === Number(b.dataset.editTx)), d.categories, ctx)));
   root.querySelectorAll('[data-ct]').forEach((b) => (b.onclick = () => { cf.type = b.dataset.ct; ctx.refresh(); }));
   root.querySelectorAll('[data-cd]').forEach((b) => (b.onclick = () => { cf.days = Number(b.dataset.cd); ctx.refresh(); }));
   root.querySelector('#c-method').onchange = (e) => { cf.method = e.target.value; ctx.refresh(); };
@@ -468,7 +513,7 @@ async function renderStock(root, ctx) {
     <aside class="side"><section class="card"><h2 class="sm">Xarid so‘rovlari</h2>
       ${d.purchases.map((p) => `<div class="purchase-row ${p.status}">
         <div><b>${esc(p.title)}</b><small>${money(p.sum)} so‘m · ${esc(p.created_by_name || 'AI agent')} · ${fmtDT(p.created_at)}${p.supplier ? ` · ${esc(p.supplier)}` : ''}</small></div>
-        ${p.status === 'pending' ? (d.canApprove ? `<div class="row"><button class="btn primary sm" data-approve="${p.id}">Tasdiqlash</button><button class="btn sm" data-reject="${p.id}">Rad</button></div>` : '<span class="pill p-today">Kutmoqda</span>')
+        ${p.status === 'pending' ? (d.canApprove ? `<div class="row"><button class="btn primary sm" data-approve="${p.id}">Tasdiqlash</button><button class="btn sm" data-reject="${p.id}">Rad</button><button class="icon-btn" data-edit-pr="${p.id}" aria-label="Tahrirlash">${ic('edit')}</button></div>` : `<div class="row"><span class="pill p-today">Kutmoqda</span>${p.created_by === ctx.me.id ? `<button class="icon-btn" data-edit-pr="${p.id}" aria-label="Tahrirlash">${ic('edit')}</button>` : ''}</div>`)
           : `<span class="pill ${p.status === 'approved' ? 'p-ok' : 'p-late'}">${p.status === 'approved' ? 'Tasdiqlandi' : 'Rad etildi'}</span>`}
       </div>`).join('') || '<p class="muted">So‘rov yo‘q</p>'}
     </section></aside>
@@ -488,7 +533,8 @@ async function renderStock(root, ctx) {
   });
   root.querySelectorAll('[data-edit-st]').forEach((b) => (b.onclick = () => {
     const m = d.items.find((x) => x.id === Number(b.dataset.editSt));
-    openModal({ title: m.name, fields: itemFields(m), onSubmit: async (v) => { await api.patch(`/erp/stock/${m.id}`, v); toast('Saqlandi'); ctx.refresh(); } });
+    openModal({ title: m.name, fields: itemFields(m), onSubmit: async (v) => { await api.patch(`/erp/stock/${m.id}`, v); toast('Saqlandi'); ctx.refresh(); },
+      danger: ctx.me.permissions.includes('records.delete') ? { text: 'Materialni o‘chirish', confirm: `«${m.name}» ombordan o‘chiriladi. Davom etasizmi?`, onClick: async () => { await api.del(`/erp/stock/${m.id}`); toast('Material o‘chirildi'); ctx.refresh(); } } : null });
   }));
   root.querySelectorAll('[data-mv]').forEach((b) => (b.onclick = () => {
     const m = d.items.find((x) => x.id === Number(b.dataset.mv)); const sign = Number(b.dataset.sign);
@@ -514,4 +560,19 @@ async function renderStock(root, ctx) {
   });
   root.querySelectorAll('[data-approve]').forEach((b) => (b.onclick = () => act(b, async () => { await api.post(`/erp/purchases/${b.dataset.approve}/approve`); toast('Tasdiqlandi: kassadan chiqim yozildi, ombor to‘ldirildi'); ctx.refresh(); })));
   root.querySelectorAll('[data-reject]').forEach((b) => (b.onclick = () => act(b, async () => { await api.post(`/erp/purchases/${b.dataset.reject}/reject`); toast('Rad etildi'); ctx.refresh(); })));
+  root.querySelectorAll('[data-edit-pr]').forEach((b) => (b.onclick = () => {
+    const p = d.purchases.find((x) => x.id === Number(b.dataset.editPr));
+    openModal({
+      title: 'Xarid so‘rovini tahrirlash',
+      fields: [
+        { name: 'title', label: 'Nima xarid qilinadi', required: true, value: p.title },
+        { name: 'qty', label: 'Miqdor', type: 'number', required: true, value: p.qty, half: true },
+        { name: 'sum', label: 'Summa (so‘m)', type: 'number', required: true, value: p.sum, half: true },
+        { name: 'supplier', label: 'Ta’minotchi', value: p.supplier || '' },
+        { name: 'note', label: 'Izoh', type: 'textarea', value: p.text || '' },
+      ],
+      onSubmit: async (v) => { await api.patch(`/erp/purchases/${p.id}`, v); toast('So‘rov yangilandi'); ctx.refresh(); },
+      danger: { text: 'So‘rovni bekor qilish', confirm: `«${p.title}» so‘rovi o‘chiriladi. Davom etasizmi?`, onClick: async () => { await api.del(`/erp/purchases/${p.id}`); toast('So‘rov bekor qilindi'); ctx.refresh(); } },
+    });
+  }));
 }

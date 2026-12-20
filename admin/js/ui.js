@@ -38,7 +38,7 @@ export function toast(msg) {
  * Modal oyna. fields: [{name,label,type,options,required,value,half}]
  * onSubmit(values) qaytaradi.
  */
-export function openModal({ title, fields, submitText = 'Saqlash', onSubmit }) {
+export function openModal({ title, fields, submitText = 'Saqlash', onSubmit, danger }) {
   const dlg = document.getElementById('modal');
   const fieldHtml = (f) => {
     const id = `f-${f.name}`;
@@ -63,12 +63,19 @@ export function openModal({ title, fields, submitText = 'Saqlash', onSubmit }) {
     <h2>${esc(title)}</h2>
     ${rows.join('')}
     <div class="actions">
+      ${danger ? `<button class="btn danger" type="button" data-danger style="margin-right:auto">${esc(danger.text || 'O‘chirish')}</button>` : ''}
       <button class="btn" value="cancel" type="button" data-close>Bekor qilish</button>
       <button class="btn primary" type="submit">${esc(submitText)}</button>
     </div>
   </form>`;
   const form = dlg.querySelector('form');
   dlg.querySelector('[data-close]').onclick = () => dlg.close();
+  const dz = dlg.querySelector('[data-danger]');
+  if (dz) dz.onclick = async () => {
+    if (danger.confirm && !confirm(danger.confirm)) return;
+    dz.disabled = true;
+    try { await danger.onClick(); dlg.close(); } catch (err) { toast(err.message || 'Xatolik'); } finally { dz.disabled = false; }
+  };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const btn = form.querySelector('[type=submit]');

@@ -1,6 +1,6 @@
 // CRM: sotuv voronkasi (lid → 70% avans). Qoidalar: process.js, harakatlar: sales.js
 import { Router } from 'express';
-import { all, get, run, nowIso } from '../../db/index.js';
+import { all, get, run, tx, nowIso } from '../../db/index.js';
 import { requireSection } from '../../core/auth.js';
 import { emit } from '../../core/events.js';
 import { SOURCES, leadView, orderView, monthStats } from '../../rules/domain.js';
@@ -131,6 +131,23 @@ r.patch('/leads/:id', wrap(async (req, res) => {
     emit('lead.updated', { actor: req.user, entity: 'lead', entityId: lead.id, scope: 'crm', details: Object.keys(set).join(',') });
   }
   res.json(leadView(await get(`${LEAD_SQL} WHERE l.id = ?`, lead.id)));
+}));
+
+// Lidni butunlay o'chirish (xato kiritilgan, dubl). Buyurtmasi bo'lsa — avval buyurtma o'chiriladi (ERP).
+r.delete('/leads/:id', wrap(async (req, res) => {
+  if (!hasPerm(req.user, 'records.delete')) return res.status(403).json({ error: 'O‘chirish uchun «Yozuvlarni o‘chirish» ruxsati kerak' });
+  const lead = await get('SELECT id, name FROM leads WHERE id = ?', req.params.id);
+  if (!lead) return res.status(404).json({ error: 'Lid topilmadi' });
+  const o = await get('SELECT number FROM orders WHERE lead_id = ?', lead.id);
+  if (o) return res.status(400).json({ error: `Lidning ${o.number} buyurtmasi bor. Avval ERP’da buyurtmani o‘chiring yoki lidni «Yo‘qotildi»ga o‘tkazing.` });
+  await tx(async () => {
+    await run('DELETE FROM lead_activities WHERE lead_id = ?', lead.id);
+    await run('DELETE FROM tasks WHERE lead_id = ?', lead.id);
+    await run('UPDATE conversations SET lead_id = NULL WHERE lead_id = ?', lead.id);
+    await run('DELETE FROM leads WHERE id = ?', lead.id);
+  });
+  emit('lead.deleted', { actor: req.user, entity: 'lead', entityId: lead.id, details: lead.name, scope: 'crm' });
+  res.json({ ok: true });
 }));
 
 // Aloqa natijasini qayd qilish (qo'ng'iroq, xabar, keyinga qoldirish)

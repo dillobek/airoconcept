@@ -11,7 +11,7 @@ let me = null;
 const ctxPerms = () => me?.permissions || []; // { users, roles, permissions, defaults, meId }
 
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
-const SHORT = { crm: 'CRM', erp: 'ERP', coord: 'Koordinator', tasks: 'Vazifalar', 'purchases.approve': 'Xarid tasdig‘i', users: 'Xodimlar', settings: 'Sozlamalar', dashboard: 'Dashboard', ai: 'AI agent', inbox: 'Yozishmalar', ads: 'Reklama', superadmin: 'Super admin', 'boss.credentials': 'Botda login va parol' };
+const SHORT = { crm: 'CRM', erp: 'ERP', coord: 'Koordinator', tasks: 'Vazifalar', 'purchases.approve': 'Xarid tasdig‘i', users: 'Xodimlar', settings: 'Sozlamalar', dashboard: 'Dashboard', ai: 'AI agent', inbox: 'Yozishmalar', ads: 'Reklama', 'records.delete': 'O‘chirish', superadmin: 'Super admin', 'boss.credentials': 'Botda login va parol' };
 const UTABS = [['all', 'Barcha xodimlar'], ['roles', 'Rollar va ruxsatlar'], ['audit', 'Faoliyat tarixi']];
 const userTabs = (user) => canSeeBossConnections(user) ? [...UTABS, ['boss', 'Rahbar boti ulanishlari']] : UTABS;
 let utab = 'all';

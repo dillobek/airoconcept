@@ -19,6 +19,7 @@ export const PERMISSIONS = {
   ai: 'AI agent bo‘limi (suhbat, sozlamalar)',
   inbox: 'Yozishmalar — Instagram, Facebook, Telegram',
   ads: 'Reklama — Meta Ads va Telegram Ads',
+  'records.delete': 'Yozuvlarni o‘chirish — lid, buyurtma, kassa yozuvi, material',
   'boss.credentials': 'Login va parolni rahbar boti orqali o‘zgartirish (faqat rahbar beradi)',
   superadmin: 'Super admin — Telegram botda AI agentni boshqarish (faqat rahbar beradi)',
 };

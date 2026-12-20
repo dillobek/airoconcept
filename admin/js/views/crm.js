@@ -411,7 +411,10 @@ function cardHtml(r, hint, composer) {
           <div class="xc-actions"><button class="btn primary sm" type="submit">${o.advanceOk ? 'To‘lov qabul qilish' : 'Avans qabul qilish'}</button></div></form>` : ''}
       </section>` : ''}
 
-      ${!lost && !won ? `<section class="xc-sec xc-danger"><button class="btn sm danger" type="button" id="xc-lost">Lid yo‘qotildi…</button></section>` : ''}
+      ${(!lost && !won) || me.permissions.includes('records.delete') ? `<section class="xc-sec xc-danger" style="flex-direction:row;gap:8px;flex-wrap:wrap">
+        ${!lost && !won ? '<button class="btn sm danger" type="button" id="xc-lost">Lid yo‘qotildi…</button>' : ''}
+        ${me.permissions.includes('records.delete') ? `<button class="btn sm danger" type="button" id="xc-delete">${ic('trash')}Butunlay o‘chirish</button>` : ''}
+      </section>` : ''}
     </aside>
 
     <main class="xc-right">
@@ -550,6 +553,10 @@ function bindCard(dlg, r, ctx, hint, { setComposer, after }) {
     const x = await api.post(`/crm/leads/${l.id}/payment`, { amount: Number(pf.amount.value), method: pf.method.value });
     await after(x.stage === 'won' ? '70% avans tushdi — sotuv amalga oshdi, buyurtma ishlab chiqarishga topshirildi' : 'To‘lov qabul qilindi');
   }); };
+  dlg.querySelector('#xc-delete')?.addEventListener('click', (e) => {
+    if (!confirm(`«${l.name}» lidi va uning butun tarixi o‘chiriladi. Qaytarib bo‘lmaydi. Davom etasizmi?`)) return;
+    act(e.currentTarget, async () => { await api.del(`/crm/leads/${l.id}`); dlg.close(); toast('Lid o‘chirildi'); await ctx.refresh(); });
+  });
   dlg.querySelector('#xc-lost')?.addEventListener('click', () => openModal({
     title: `${l.name} — yo‘qotildi`,
     fields: [
