@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { esc, money, mln, pct, icons, tone, toast, openModal, act, openDrawer, toLocalInput, fromLocalInput, fmtDT, ic } from '../ui.js';
+import { tBoard, tList, tCard, bindBoard } from '../trello.js';
 
 let ordFilter = 'prod';
 let drawer = null;
@@ -7,6 +8,7 @@ let drawerOrder = null;
 
 export const erpMeta = { label: 'ERP', sub: ['Ishlab chiqarish', 'Avans kutilmoqda', 'Barcha buyurtmalar', 'Kassa harakatlari', 'Ombor va xaridlar'], current: () => (erpView === 'cash' ? 3 : erpView === 'stock' ? 4 : ['prod', 'advance', 'all'].indexOf(ordFilter)) };
 let erpView = 'main';
+let ordView = localStorage.getItem('erp:ordView') || 'board'; // board (Trello) | table
 
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 
@@ -49,10 +51,12 @@ export async function renderErp(root, ctx) {
     <div class="kpi"><span>Xarajatlar (oy)</span><strong>${mln(month.expense)}</strong><small class="muted">${esc(topCats || '—')}</small></div>
   </div>
 
+  ${ordView === 'board' ? orderBoard(d, inProd, waitingAdv, lateN) : ''}
+
   <div class="split">
     <div class="main" style="display:flex;flex-direction:column;gap:20px">
-      <section class="card">
-        <div class="card-head"><h2>Ishlab chiqarish — 13 bosqich</h2><span class="muted" style="font-size:13px">${inProd.length} ta buyurtma${lateN ? ` · <b class="text-red">${lateN} ta kechikmoqda</b>` : ''}</span></div>
+      ${ordView === 'board' ? '' : `<section class="card">
+        <div class="card-head"><h2>Ishlab chiqarish — 13 bosqich</h2><button class="btn sm" type="button" data-ov="board">${ic('kanban')}<span>Doska ko‘rinishi</span></button><span class="muted" style="font-size:13px">${inProd.length} ta buyurtma${lateN ? ` · <b class="text-red">${lateN} ta kechikmoqda</b>` : ''}</span></div>
         <div class="pipe" role="list">${d.orderStages.filter((s) => s.id !== 'closed').map((s) => {
           const list = inProd.filter((o) => o.stage === s.id);
           const late = list.filter((o) => o.stageLate).length;
@@ -81,7 +85,7 @@ export async function renderErp(root, ctx) {
           }).join('') || `<tr><td colspan="6" class="muted">${ordFilter === 'advance' ? 'Avans kutayotgan shartnoma yo‘q' : 'Buyurtma yo‘q'}</td></tr>`}
           </tbody>
         </table></div>
-      </section>
+      </section>`}
 
       <section class="card">
         <div class="card-head"><h2>So‘nggi kassa harakatlari</h2><button class="card-link" type="button" data-ev="cash">Hammasi →</button></div>
@@ -131,6 +135,82 @@ export async function renderErp(root, ctx) {
   bind(root, ctx, d);
 }
 
+// =====================================================================================
+// Ishlab chiqarish doskasi (Trello): har bosqich — ro'yxat, buyurtma — kartochka; keyingi bosqichga sudrab o'tkaziladi
+// =====================================================================================
+function orderBoard(d, inProd, waitingAdv, lateN) {
+  const stages = d.orderStages.filter((s) => s.id !== 'closed');
+  const closed = d.orders.filter((o) => o.stage === 'closed').slice(0, 12);
+  const lists = [
+    tList({ id: 'advance', title: '70% avans kutilmoqda', color: '#8590A2', count: waitingAdv.length, drop: false,
+      hint: 'Avans tushgach buyurtma o‘zi «1. Qabul qilish» ga o‘tadi',
+      cards: waitingAdv.map(orderCard).join(''), empty: 'Avans kutayotgan shartnoma yo‘q' }),
+    ...stages.map((s) => {
+      const list = inProd.filter((o) => o.stage === s.id);
+      const late = list.filter((o) => o.stageLate).length;
+      return tList({ id: s.id, title: `${s.n}. ${s.name}`, color: s.gate ? '#9F8FEF' : '#4BCE97', count: list.length,
+        hint: `${s.todo}${s.gate ? ' · Darvoza: shart bajarilmasa keyingisiga o‘tilmaydi' : ''}`,
+        meta: late ? `<em>${late} ta kechikmoqda</em>` : s.gate ? `${ic('lock')} darvoza` : '',
+        cards: list.map(orderCard).join(''), empty: 'Bo‘sh' });
+    }),
+    tList({ id: 'closed', title: 'Yopildi', color: '#1F845A', count: closed.length, cards: closed.map(orderCard).join(''), empty: 'Hali yopilgan buyurtma yo‘q' }),
+  ];
+  return `<section class="erp-board">
+    <div class="tb-wrap-head">
+      <h2>Ishlab chiqarish doskasi</h2>
+      <span class="muted">${inProd.length} ta buyurtma ishda${lateN ? ` · <b class="text-red">${lateN} ta kechikmoqda</b>` : ''} · kartochkani keyingi bosqichga sudrang</span>
+      <span style="flex:1"></span>
+      <div class="seg sm" role="tablist" aria-label="Ko‘rinish"><button type="button" class="on" data-ov="board">${ic('kanban')}<span>Doska</span></button><button type="button" data-ov="table">${ic('list')}<span>Jadval</span></button></div>
+    </div>
+    ${tBoard(lists, 'erp-tb')}
+  </section>`;
+}
+
+function orderCard(o) {
+  const labels = [];
+  if (o.stage !== 'closed' && o.advanceOk && o.stageLate) labels.push({ c: 'red', t: 'Kechikdi' });
+  if (o.overdue) labels.push({ c: 'orange', t: 'Qarz muddati o‘tgan' });
+  else if (o.rest === 0) labels.push({ c: 'green', t: 'To‘liq to‘langan' });
+  const pc = pct(o.paid, o.total);
+  const badges = [];
+  if (o.stage === 'closed') badges.push({ i: 'checkCircle', cls: 'ok', t: 'Yopildi' });
+  else if (o.advanceOk) {
+    badges.push({ i: 'stage', t: `${o.stageN}/13`, title: o.stageName });
+    if (o.stage_due_at) badges.push({ i: 'clock', cls: o.stageLate ? 'late' : '', t: fmtDT(o.stage_due_at), title: 'Bosqich muddati' });
+  }
+  badges.push({ cls: pc >= 70 ? 'soft-ok' : 'soft-warn', t: `${pc}%`, title: `To‘langan: ${money(o.paid)} / ${money(o.total)} so‘m` });
+  badges.push({ cls: 'sum', t: mln(o.total) });
+  const progress = o.advanceOk && o.stage !== 'closed' ? `<div class="tc-progress" title="${o.stageN}/13"><i style="width:${Math.round((o.stageN - 1) / 13 * 100)}%"></i></div>` : '';
+  return tCard({ id: o.id, attr: 'order', labels, title: `${o.number} · ${o.client_name}`, sub: o.item, badges, extra: progress,
+    members: o.owner_name && o.stage !== 'closed' ? [o.owner_name] : [], drag: o.stage !== 'closed' && o.advanceOk });
+}
+
+/** Sudrab o'tkazish: faqat keyingi bosqichga (bosqichlar ketma-ket va darvozali), bajarilgan ish izohi bilan */
+function moveOrder(id, from, to, d, ctx) {
+  const o = d.orders.find((x) => x.id === Number(id));
+  if (!o) return;
+  const ids = d.orderStages.map((s) => s.id);
+  const next = ids[ids.indexOf(o.stage) + 1];
+  if (to !== next) {
+    toast(next ? `Bosqichlar ketma-ket: ${o.number} faqat «${d.orderStages.find((s) => s.id === next).name}» ga o‘tadi` : 'Bu buyurtma yopilgan');
+    return;
+  }
+  const cur = d.orderStages.find((s) => s.id === o.stage);
+  if (cur.gate === 'qc' || cur.gate === 'final') { toast(`«${cur.name}» — darvoza: avval buyurtma kartasida tekshiruvni bajaring`); openOrder(o.id, ctx); return; }
+  openModal({
+    title: `«${cur.name}» bajarildi`,
+    fields: [{ name: 'note', label: `${o.number} · ${o.client_name} → ${to === 'closed' ? 'Yopish' : d.orderStages.find((s) => s.id === to).name}. Bajarilgan ish (izoh)`, type: 'textarea', placeholder: 'Masalan: 46 ta detal kesildi, raqamlandi' }],
+    submitText: 'Tasdiqlash',
+    onSubmit: async (v) => {
+      try {
+        const n = await api.post(`/erp/orders/${o.id}/advance`, { note: v.note });
+        toast(n.stage === 'closed' ? 'Buyurtma yopildi' : `Keyingi bosqich: ${n.stageName} — ${n.owner_name || 'mas’ul belgilanmagan'}`);
+        ctx.refresh();
+      } catch (e) { openOrder(o.id, ctx); throw e; }
+    },
+  });
+}
+
 function txModal(sign, d, ctx) {
   const cats = Object.entries(d.categories).filter(([k]) => k !== 'boshlangich' && (sign > 0 ? ['sotuv', 'boshqa'].includes(k) : k !== 'sotuv'));
   openModal({
@@ -165,6 +245,8 @@ function bind(root, ctx, d) {
   });
 
   root.querySelectorAll('[data-of]').forEach((b) => (b.onclick = () => { ordFilter = b.dataset.of; ctx.refresh(); }));
+  root.querySelectorAll('[data-ov]').forEach((b) => (b.onclick = () => { ordView = b.dataset.ov; localStorage.setItem('erp:ordView', ordView); ctx.refresh(); }));
+  bindBoard(root, { onOpen: (id) => openOrder(Number(id), ctx), onMove: (id, from, to) => moveOrder(id, from, to, d, ctx) });
   root.querySelectorAll('[data-open]').forEach((el) => {
     const open = (e) => { e.stopPropagation(); openOrder(Number(el.dataset.open), ctx); };
     el.addEventListener('click', open);

@@ -4,6 +4,7 @@
 import { api } from '../api.js';
 import { renderFunnel } from './crm-analytics.js';
 import { ic, srcIc } from '../ui.js';
+import { tBoard, tList, tCard, tAdd, bindBoard } from '../trello.js';
 import { esc, mln, money, pct, icons, tone, toast, openModal, act, openDrawer, toLocalInput, toDateInput, fromLocalInput, fmtDT } from '../ui.js';
 
 export const crmMeta = { label: 'CRM', sub: ['Kanban', 'Ro‘yxat', 'Analitika', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'], current: () => overlaySub ?? ['board', 'list', 'funnel'].indexOf(view) };
@@ -23,7 +24,6 @@ const selected = new Set(); // ro'yxatda belgilangan lidlar (ommaviy amallar)
 let query = '';
 const flt = { mine: false, late: false, manager: '', source: '' };
 let sort = { key: 'next_action_at', dir: 1 };
-let mStage = null;
 let data = null;
 let tips = [];
 let me = null;
@@ -117,72 +117,59 @@ function draw(root, ctx) {
     ${filtersOn ? `<button type="button" class="fchip clear" id="f-clear">${ic('x')}Tozalash</button>` : ''}
   </div>
 
-  ${view === 'list' ? listView(leads) : isMobile() ? mobileBoard(leads) : boardView(leads)}`;
+  ${view === 'list' ? listView(leads) : boardView(leads)}`;
 
   bind(root, ctx);
 }
 
 function boardView(leads) {
-  return `<div class="kb-wrap"><div class="kb">${data.stages.map((st, i) => {
+  const lists = data.stages.map((st, i) => {
     const items = leads.filter((l) => l.stage === st.id);
     const total = items.reduce((a, l) => a + l.sum, 0);
     const late = items.filter((l) => l.sla.state === 'late').length;
-    const col = STAGE_COLORS[st.id];
-    return `<section class="kb-col" data-stage="${st.id}" style="--sc:${col}" aria-label="${esc(st.name)}">
-      <header class="kb-head" title="${esc(st.steps)}-qadam · ${esc(st.goal)} · ${esc(st.slaText)}">
-        <div class="kb-ribbon"><span>${esc(st.name)}</span></div>
-        <div class="kb-meta"><b>${items.length}</b> ta${total ? ` · ${mln(total)}` : ''}${late ? ` · <em>${late} kech</em>` : ''}</div>
-      </header>
-      ${st.id === 'new' ? `<form class="kb-quick" id="quick-lead" autocomplete="off">
-        <input name="name" placeholder="+ Tezkor lid: ism" aria-label="Mijoz ismi" required>
-        <div class="kb-quick-more"><input name="phone" placeholder="Telefon" aria-label="Telefon"><input name="item" placeholder="Mebel turi" aria-label="Mebel" required>
-        <button class="btn primary sm" type="submit">Qo‘shish</button></div></form>` : ''}
-      <div class="kb-list">${items.map((l) => leadCard(l)).join('') || `<div class="kb-empty">${st.id === 'won' ? '70% avans tushgach o‘zi tushadi' : i === 0 ? 'Yangi lid yo‘q' : 'Bu yerga sudrang'}</div>`}</div>
-    </section>`;
-  }).join('')}</div></div>`;
-}
-
-function mobileBoard(leads) {
-  if (!mStage || !data.stages.some((s) => s.id === mStage)) mStage = (data.stages.find((s) => leads.some((l) => l.stage === s.id)) || data.stages[0]).id;
-  const items = leads.filter((l) => l.stage === mStage);
-  const st = stageOf(mStage);
-  return `<div class="m-board">
-    <div class="stage-tabs" role="tablist" aria-label="Voronka bosqichlari">
-      ${data.stages.map((s) => {
-        const n = leads.filter((l) => l.stage === s.id).length;
-        const late = leads.some((l) => l.stage === s.id && l.sla.state === 'late');
-        return `<button type="button" role="tab" class="stab ${s.id === mStage ? 'on' : ''}" style="--sc:${STAGE_COLORS[s.id]}" aria-selected="${s.id === mStage}" data-mstage="${s.id}"><span>${esc(s.name)}</span><b class="${late ? 'late' : ''}">${n}</b></button>`;
-      }).join('')}
-    </div>
-    <div class="m-stage-info" style="--sc:${STAGE_COLORS[mStage]}"><b>${esc(st.name)}</b> · ${st.steps}-qadam · ${esc(st.slaText)}${items.length ? ` · ${mln(items.reduce((a, l) => a + l.sum, 0))}` : ''}</div>
-    <div class="m-list">${items.map((l) => leadCard(l, true)).join('') || '<div class="kb-empty">Bu bosqichda lid yo‘q</div>'}</div>
-  </div>`;
+    const add = st.id === 'new' ? `<form class="tl-composer" id="quick-lead" autocomplete="off">
+        <input name="name" placeholder="Mijoz ismi" aria-label="Mijoz ismi" required>
+        <input name="phone" placeholder="Telefon" aria-label="Telefon">
+        <input name="item" placeholder="Mebel turi" aria-label="Mebel" required>
+        <div class="row"><button class="btn-t" type="submit">Lid qo‘shish</button><button class="btn-x" type="button" data-qclose aria-label="Yopish">${ic('x')}</button></div>
+      </form>${tAdd('Lid qo‘shish', 'data-qopen')}` : '';
+    return tList({
+      id: st.id, title: st.name, color: STAGE_COLORS[st.id], count: items.length,
+      hint: `${st.steps}-qadam · ${st.goal} · ${st.slaText}`,
+      meta: total || late ? `${total ? `<b>${mln(total)}</b> so‘m` : ''}${late ? `${total ? ' · ' : ''}<em>${late} ta kech</em>` : ''}` : '',
+      cards: items.map((l) => leadCard(l, isMobile())).join(''),
+      empty: st.id === 'won' ? '70% avans tushgach o‘zi tushadi' : i === 0 ? 'Yangi lid yo‘q' : 'Kartochkani shu yerga sudrang',
+      add,
+    });
+  });
+  return tBoard(lists, 'crm-tb');
 }
 
 function leadCard(l, mobile = false) {
-  const [tl, tc] = TEMP[l.temp] || TEMP.warm;
-  let extra = '';
-  if (l.stage === 'measure' && l.measure_at) extra = `<span class="lc-chip ${l.measure_confirmed ? 'ok' : 'warn'}">${ic('ruler')}${fmtDT(l.measure_at)}${l.measure_confirmed ? ic('check') : ''}</span>`;
-  else if (['offer', 'negotiation'].includes(l.stage)) extra = `<span class="lc-chip">FU ${Math.min(l.followups, 4)}/4</span>`;
-  else if (l.stage === 'contract' && l.order_total) { const p = pct(l.order_paid, l.order_total); extra = `<span class="lc-chip ${p >= 70 ? 'ok' : 'warn'}">Avans ${p}%</span>`; }
-  else if (l.stage === 'won' && l.order_number) extra = `<span class="lc-chip ok">${esc(l.order_number)} · ishlab chiqarishda</span>`;
-  else if (l.attempts) extra = `<span class="lc-chip">${ic('phoneOff')}${l.attempts}× javobsiz</span>`;
+  const [tl] = TEMP[l.temp] || TEMP.warm;
+  const labels = [{ c: { hot: 'red', warm: 'orange', cold: 'blue' }[l.temp] || 'orange', t: tl }];
+  if (l.source) labels.push({ c: 'gray', t: l.source });
+  const badges = [];
+  if (l.sum) badges.push({ cls: 'sum', t: mln(l.sum) });
+  if (l.stage === 'won') badges.push({ i: 'checkCircle', cls: 'ok', t: l.order_number ? `${l.order_number} · ishlab chiqarishda` : 'Sotuv' });
+  else if (l.next_action_at || l.next_action) {
+    badges.push({ i: 'clock', cls: { late: 'late', warn: 'warn' }[l.sla.state] || '', t: l.next_action_at ? fmtDT(l.next_action_at) : 'muddatsiz', title: l.sla.text || l.next_action || '' });
+  } else badges.push({ i: 'alert', cls: 'soft-warn', t: 'Harakat yo‘q' });
+  if (l.stage === 'measure' && l.measure_at) badges.push({ i: 'ruler', cls: l.measure_confirmed ? 'soft-ok' : 'soft-warn', t: l.measure_confirmed ? 'tasdiqlandi' : 'tasdiqlanmagan' });
+  else if (['offer', 'negotiation'].includes(l.stage)) badges.push({ i: 'phone', t: `${Math.min(l.followups, 4)}/4`, title: 'Follow-up' });
+  else if (l.stage === 'contract' && l.order_total) { const p = pct(l.order_paid, l.order_total); badges.push({ cls: p >= 70 ? 'soft-ok' : 'soft-warn', t: `Avans ${p}%` }); }
+  else if (l.attempts) badges.push({ i: 'phoneOff', t: `${l.attempts}×`, title: 'Javobsiz qo‘ng‘iroqlar' });
+  if (l.region) badges.push({ i: 'globe', t: l.region.split(',')[0] });
   const next = nextStage(l.stage);
-  return `<article class="lc ${l.sla.state !== 'ok' ? `sla-${l.sla.state}` : ''}" ${mobile ? '' : 'draggable="true"'} data-lead="${l.id}" tabindex="0" aria-label="${esc(l.name)}, ${esc(l.item)}">
-    <div class="lc-top"><b class="lc-name">${esc(l.name)}</b>${l.sum ? `<span class="lc-sum">${mln(l.sum)}</span>` : ''}</div>
-    <div class="lc-item">${esc(l.item)}</div>
-    <div class="lc-tags"><span class="tag ${tc}">${tl}</span><span class="lc-src" title="${esc(l.source)}">${SRC_ICON[l.source] || '•'} ${esc(l.source)}</span>${l.region ? `<span class="lc-region">${esc(l.region.split(',')[0])}</span>` : ''}</div>
-    ${extra}
-    <div class="lc-foot">
-      ${l.stage === 'won' ? `<span class="lc-task ok">${ic('checkCircle')}Sotuv</span>` : `<span class="lc-task ${l.sla.state}" title="${esc(l.sla.text || l.next_action || '')}">
-        ${ic('clock')}${l.next_action ? `${esc(l.next_action.length > 34 ? `${l.next_action.slice(0, 33)}…` : l.next_action)}` : '<em>Harakat yo‘q</em>'}${l.next_action_at ? ` · ${fmtDT(l.next_action_at)}` : ''}</span>`}
-      <span class="lc-av" title="Mas’ul: ${esc(l.manager_name || 'belgilanmagan')}">${esc(l.manager_name ? initials(l.manager_name) : '?')}</span>
-    </div>
-    ${mobile && (l.phone || (next && next.id !== 'won')) ? `<div class="lc-mact">
-      ${l.phone ? `<a class="lc-call" href="tel:${esc(l.phone.replace(/[^\d+]/g, ''))}" aria-label="${esc(l.name)} — qo‘ng‘iroq">${ic('phone')}</a>` : ''}
-      ${next && next.id !== 'won' ? `<button type="button" class="lc-next" data-next="${l.id}" data-to="${next.id}">Keyingi: ${esc(next.name)} ${ic('arrowRight')}</button>` : ''}
-    </div>` : ''}
-  </article>`;
+  const action = l.next_action && l.stage !== 'won' ? `<div class="tc-sub">→ ${esc(l.next_action)}</div>` : '';
+  const act = mobile && (l.phone || (next && next.id !== 'won')) ? `<div class="tc-act">
+      ${l.phone ? `<a href="tel:${esc(l.phone.replace(/[^\d+]/g, ''))}" aria-label="${esc(l.name)} — qo‘ng‘iroq">${ic('phone')}Qo‘ng‘iroq</a>` : ''}
+      ${next && next.id !== 'won' ? `<button type="button" data-next="${l.id}" data-to="${next.id}">${esc(next.name)} ${ic('arrowRight')}</button>` : ''}
+    </div>` : '';
+  return tCard({
+    id: l.id, attr: 'lead', labels, title: l.name, sub: l.item, badges, extra: action + act, drag: !mobile,
+    members: [l.manager_name || ''], aria: `${l.name}, ${l.item}`,
+  });
 }
 
 function listView(leads) {
@@ -267,7 +254,8 @@ function bind(root, ctx) {
   });
   const qf = root.querySelector('#quick-lead');
   if (qf) {
-    qf.name.onfocus = () => qf.classList.add('open');
+    root.querySelector('[data-qopen]').onclick = () => { qf.classList.add('open'); qf.name.focus(); };
+    qf.querySelector('[data-qclose]').onclick = () => qf.classList.remove('open');
     qf.onsubmit = (e) => {
       e.preventDefault();
       act(qf.querySelector('[type=submit]'), async () => {
@@ -277,28 +265,16 @@ function bind(root, ctx) {
       });
     };
   }
-
-  root.querySelectorAll('[data-mstage]').forEach((b) => (b.onclick = () => { mStage = b.dataset.mstage; draw(root, ctx); }));
-  root.querySelector('.stab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   root.querySelectorAll('[data-next]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); moveTo(Number(b.dataset.next), b.dataset.to, ctx, b); }));
 
-  root.querySelectorAll('[data-lead]').forEach((el) => {
+  // ro'yxat ko'rinishidagi qatorlar
+  root.querySelectorAll('tr[data-lead]').forEach((el) => {
     el.addEventListener('click', (e) => { if (!e.target.closest('button,a,input,.chk')) openLead(Number(el.dataset.lead), ctx); });
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter') openLead(Number(el.dataset.lead), ctx); });
-    if (el.classList.contains('lc') && el.draggable) {
-      el.addEventListener('dragstart', (e) => { el.classList.add('dragging'); e.dataTransfer.setData('text/plain', el.dataset.lead); root.querySelector('.kb')?.classList.add('dragging-on'); });
-      el.addEventListener('dragend', () => { el.classList.remove('dragging'); root.querySelector('.kb')?.classList.remove('dragging-on'); });
-    }
   });
-  root.querySelectorAll('.kb-col').forEach((col) => {
-    col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('drag-over'); });
-    col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('drag-over'); });
-    col.addEventListener('drop', (e) => {
-      e.preventDefault(); col.classList.remove('drag-over');
-      const id = Number(e.dataTransfer.getData('text/plain'));
-      const lead = data.leads.find((l) => l.id === id);
-      if (lead && lead.stage !== col.dataset.stage) moveTo(id, col.dataset.stage, ctx);
-    });
+  bindBoard(root, {
+    onOpen: (id) => openLead(Number(id), ctx),
+    onMove: (id, from, to) => moveTo(Number(id), to, ctx),
   });
 }
 

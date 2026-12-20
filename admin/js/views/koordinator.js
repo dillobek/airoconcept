@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { esc, icons, tone, toast, openModal, act, fmtDT, mln, ic } from '../ui.js';
+import { tBoard, tList, tCard, bindBoard } from '../trello.js';
 
 export const coordMeta = { label: 'Koordinator', sub: ['Bugungi nazorat', 'Xodimlar', 'Kunlik hisobotlar', 'Kalendar'], current: () => TABS.findIndex((t) => t[0] === tab) };
 
@@ -106,6 +107,21 @@ function bind(root, ctx) {
   })));
 
   root.querySelector('#add-task').onclick = (e) => taskForm(e.currentTarget, ctx);
+  root.querySelectorAll('[data-tv]').forEach((b) => (b.onclick = () => { tview = b.dataset.tv; localStorage.setItem('coord:tview', tview); ctx.refresh(); }));
+  const byId = (id) => d.tasks.find((t) => t.id === Number(id));
+  bindBoard(root, {
+    onOpen: (id) => { const t = byId(id); if (t) taskForm(null, ctx, t); },
+    onMove: (id, from, to) => {
+      const t = byId(id);
+      if (!t) return;
+      const u = opt.users.find((x) => String(x.id) === to);
+      act(null, async () => {
+        await api.put(`/coord/tasks/${t.id}`, { assigneeId: u ? u.id : null });
+        toast(u ? `«${t.title}» → ${u.name}. Telegram’ga xabar yuborildi` : `«${t.title}» — mas’ul olib tashlandi`);
+        ctx.refresh();
+      });
+    },
+  });
 }
 
 /** Yangi vazifa yoki tahrirlash oynasi */
@@ -147,6 +163,7 @@ export function taskForm(btn, ctx, task = null) {
 // Vazifalar (filtr, tahrirlash, o'chirish)
 // =====================================================================================
 const tf = { status: 'open', assignee: '', q: '' };
+let tview = localStorage.getItem('coord:tview') || 'board'; // board (Trello: har xodim — ro'yxat) | table
 /** Barcha xodimlar vazifalari — «Vazifalar» bo'limida ko'rsatiladi (tabs — o'sha bo'lim tablari) */
 export async function renderTasks(root, ctx, tabs = '') {
   const qs = new URLSearchParams({ status: tf.status, ...(tf.assignee ? { assignee: tf.assignee } : {}), ...(tf.q ? { q: tf.q } : {}) });
@@ -161,8 +178,9 @@ export async function renderTasks(root, ctx, tabs = '') {
       <div class="seg sm">${[['open', 'Ochiq'], ['late', 'Kechikkan'], ['done', 'Bajarilgan'], ['all', 'Hammasi']].map(([k, l]) => `<button type="button" class="${tf.status === k ? 'on' : ''}" data-ts="${k}">${l}</button>`).join('')}</div>
       <select id="t-who" aria-label="Mas’ul"><option value="">Barcha xodimlar</option><option value="none" ${tf.assignee === 'none' ? 'selected' : ''}>Mas’ul yo‘q</option>${opt.users.map((u) => `<option value="${u.id}" ${String(u.id) === tf.assignee ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select>
       <span class="muted" style="margin-left:auto;font-size:13px">${d.tasks.length} ta</span>
+      <div class="seg sm" role="tablist" aria-label="Ko‘rinish">${[['board', 'kanban', 'Doska'], ['table', 'list', 'Jadval']].map(([k, i, l]) => `<button type="button" class="${tview === k ? 'on' : ''}" data-tv="${k}">${ic(i)}<span>${l}</span></button>`).join('')}</div>
     </div>
-    <div class="table-wrap"><table class="tbl">
+    ${tview === 'board' ? '' : `<div class="table-wrap"><table class="tbl">
       <thead><tr><th style="width:36px"></th><th>Vazifa</th><th>Mas’ul</th><th>Muddat</th><th>Holat</th><th></th></tr></thead>
       <tbody>${d.tasks.map((t) => `<tr class="${t.done ? 'row-done' : ''}">
         <td><button class="check ${t.done ? 'on' : ''}" data-task="${t.id}" data-done="${t.done ? 1 : 0}" aria-label="Bajarildi">${t.done ? icons.check : ''}</button></td>
@@ -172,8 +190,9 @@ export async function renderTasks(root, ctx, tabs = '') {
         <td><span class="pill ${t.done ? 'p-ok' : DUE[t.status]}">${t.done ? 'Bajarildi' : esc(t.dueText)}</span></td>
         <td class="num nowrap"><button class="icon-btn" data-edit="${t.id}" aria-label="Tahrirlash">${ic('edit')}</button>${t.stage && !t.done ? '' : `<button class="icon-btn" data-del="${t.id}" aria-label="O‘chirish">${ic('trash')}</button>`}</td>
       </tr>`).join('') || '<tr><td colspan="6" class="muted">Vazifa topilmadi</td></tr>'}</tbody>
-    </table></div>
-  </section>`;
+    </table></div>`}
+  </section>
+  ${tview === 'board' ? `<section class="tk-board">${teamBoard(d.tasks, opt.users)}</section>` : ''}`;
   root.querySelector('#add-task').onclick = (e) => taskForm(e.currentTarget, ctx);
   root.querySelectorAll('[data-ts]').forEach((b) => (b.onclick = () => { tf.status = b.dataset.ts; ctx.refresh(); }));
   root.querySelector('#t-who').onchange = (e) => { tf.assignee = e.target.value; ctx.refresh(); };
@@ -188,6 +207,31 @@ export async function renderTasks(root, ctx, tabs = '') {
     if (!confirm(`«${t.title}» vazifasini o‘chirasizmi?`)) return;
     act(b, async () => { await api.del(`/coord/tasks/${t.id}`); toast('O‘chirildi'); ctx.refresh(); });
   }));
+}
+
+/** Trello doskasi: har bir xodim — ro'yxat; kartochkani boshqa xodimga sudrab vazifani topshirish mumkin */
+function teamBoard(tasks, users) {
+  const card = (t) => {
+    const labels = [];
+    if (t.stage && !t.done) labels.push({ c: 'purple', t: 'Bosqich' });
+    if (!t.done && t.status === 'late') labels.push({ c: 'red', t: 'Kechikkan' });
+    const sub = t.order_number ? `${t.order_number} · ${t.client_name || ''}` : t.lead_name ? `Lid: ${t.lead_name}` : 'Buyurtmasiz';
+    const check = `<button type="button" class="tc-check ${t.done ? 'on' : ''}" data-task="${t.id}" data-done="${t.done ? 1 : 0}" aria-label="${esc(t.title)} — ${t.done ? 'qayta ochish' : 'bajarildi'}">${ic('check')}</button>`;
+    return tCard({ id: t.id, attr: 'tkid', labels, title: t.title, sub, extra: check, cls: `has-check ${t.done ? 'is-done' : ''}`,
+      badges: [{ i: 'clock', cls: t.done ? 'ok' : { late: 'late', today: 'warn' }[t.status] || '', t: t.done ? 'Bajarildi' : fmtDT(t.due_at) }, { i: 'pause', t: `${t.hours} soat` }] });
+  };
+  const byUser = new Map();
+  for (const t of tasks) { const k = t.assignee_id ? String(t.assignee_id) : 'none'; if (!byUser.has(k)) byUser.set(k, []); byUser.get(k).push(t); }
+  const ordered = [...users].sort((a, b) => (byUser.get(String(b.id))?.length || 0) - (byUser.get(String(a.id))?.length || 0));
+  const lists = [];
+  if (byUser.has('none')) lists.push(tList({ id: 'none', title: 'Mas’ul belgilanmagan', color: '#8590A2', count: byUser.get('none').length, cards: byUser.get('none').map(card).join('') }));
+  for (const u of ordered) {
+    const list = byUser.get(String(u.id)) || [];
+    const late = list.filter((t) => !t.done && t.status === 'late').length;
+    lists.push(tList({ id: String(u.id), title: u.name, color: late ? '#F87168' : list.length ? '#4BCE97' : '', count: list.length,
+      meta: `${esc(u.title || '')}${late ? ` · <em>${late} kechikkan</em>` : ''}`, cards: list.map(card).join(''), empty: 'Vazifani shu yerga sudrang' }));
+  }
+  return tBoard(lists, 'team-tb');
 }
 
 // =====================================================================================

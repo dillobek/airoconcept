@@ -1547,3 +1547,128 @@ dialog.xcard[open] { animation: xc-in .18s ease-out; }
 .tk-detail .btn.block, .tk-detail .tk-dact .btn { flex: none; }
 .tk-detail .tk-done.block { height: 52px; min-height: 52px; display: inline-flex; align-items: center; gap: 8px; }
 .tk-dact .btn { flex: 1 1 0 !important; }
+
+/* =====================================================================================
+   Trello uslubidagi doskalar (CRM, ERP buyurtmalari, vazifalar)
+   ===================================================================================== */
+.tb {
+  --tb-bg: linear-gradient(135deg, #0E7C72 0%, #0F5F7A 55%, #1D4F91 100%);
+  --tl-bg: #F1F2F4; --tl-text: #172B4D; --tl-muted: #44546F;
+  --tc-bg: #FFFFFF; --tc-shadow: 0 1px 1px rgba(9,30,66,.25), 0 0 1px rgba(9,30,66,.31);
+  background: var(--tb-bg); border-radius: 16px; padding: 12px; margin: 0 -8px;
+  min-height: calc(100vh - 64px - 300px); position: relative;
+}
+[data-theme="dark"] .tb {
+  --tb-bg: linear-gradient(135deg, #0A3D38 0%, #0B2F3F 55%, #13294A 100%);
+  --tl-bg: #0F1716; --tl-text: #DEE4EA; --tl-muted: #9FADBC;
+  --tc-bg: #22272B; --tc-shadow: 0 1px 1px rgba(3,4,4,.5), 0 0 1px rgba(3,4,4,.5);
+}
+.tb-lists { display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; padding-bottom: 8px; min-height: inherit; scrollbar-color: rgba(255,255,255,.45) transparent; }
+.tb-lists::-webkit-scrollbar { height: 10px; }
+.tb-lists::-webkit-scrollbar-thumb { background: rgba(255,255,255,.4); border-radius: 10px; }
+.tb-lists::-webkit-scrollbar-track { background: rgba(0,0,0,.12); border-radius: 10px; }
+
+/* ro'yxat */
+.tl { flex: 0 0 272px; width: 272px; max-height: calc(100vh - 64px - 250px); display: flex; flex-direction: column; background: var(--tl-bg); color: var(--tl-text);
+  border-radius: 12px; box-shadow: 0 1px 1px rgba(9,30,66,.25); position: relative; overflow: hidden; transition: box-shadow .15s, transform .15s; }
+.tl::before { content: ''; position: absolute; inset: 0 0 auto; height: 4px; background: var(--lc, transparent); }
+.tl.drag-over { box-shadow: 0 0 0 2px #fff, 0 8px 24px rgba(0,0,0,.25); }
+.tb.is-dragging .tl[data-drop]:not(.drag-over) .tl-cards { min-height: 64px; }
+.tb.is-dragging .tl:not([data-drop]) { opacity: .6; }
+.tl-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 4px 14px; }
+.tl-title { flex: 1; min-width: 0; font-family: var(--font); font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--tl-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-count { flex: none; font-size: 12px; font-weight: 600; color: var(--tl-muted); background: rgba(9,30,66,.08); border-radius: 10px; padding: 1px 8px; }
+[data-theme="dark"] .tl-count { background: rgba(255,255,255,.08); }
+.tl-meta { padding: 0 14px 6px; font-size: 12px; color: var(--tl-muted); }
+.tl-meta b { color: var(--tl-text); }
+.tl-meta em { color: #C9372C; font-style: normal; font-weight: 600; }
+[data-theme="dark"] .tl-meta em { color: #FD9891; }
+.tl-cards { flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 4px 8px 4px; min-height: 8px; scrollbar-width: thin; }
+.tl-empty { font-size: 12.5px; color: var(--tl-muted); text-align: center; padding: 14px 8px; border: 1px dashed rgba(9,30,66,.2); border-radius: 8px; }
+[data-theme="dark"] .tl-empty { border-color: rgba(255,255,255,.15); }
+.tl-foot { padding: 4px 8px 8px; }
+.tl-add { width: 100%; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--tl-muted); font-size: 14px; font-weight: 500; cursor: pointer; text-align: left; }
+.tl-add:hover { background: rgba(9,30,66,.08); color: var(--tl-text); }
+[data-theme="dark"] .tl-add:hover { background: rgba(255,255,255,.08); }
+.tl-add .ic { width: 16px; height: 16px; }
+
+/* kartochka */
+.tc { background: var(--tc-bg); color: var(--tl-text); border-radius: 8px; box-shadow: var(--tc-shadow); padding: 8px 12px 6px; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
+  position: relative; overflow: hidden; outline: 2px solid transparent; transition: outline-color .1s, transform .12s, opacity .12s; flex: none; }
+.tc:hover { outline-color: #388BFF; }
+.tc:focus-visible { outline-color: #388BFF; }
+.tc.dragging { opacity: .35; transform: rotate(3deg); }
+.tc-cover { margin: -8px -12px 4px; height: 32px; }
+.tc-labels { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 2px; }
+.tc-label { display: inline-flex; align-items: center; height: 16px; min-width: 40px; padding: 0 8px; border-radius: 4px; background: var(--tl); color: #1D2125; font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.tc-title { font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+.tc-sub { font-size: 12.5px; color: var(--tl-muted); line-height: 1.35; overflow-wrap: anywhere; }
+.tc-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; margin-top: 2px; }
+.tc-badges { display: flex; flex-wrap: wrap; gap: 2px 4px; align-items: center; min-width: 0; }
+.tc-badge { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 4px; border-radius: 4px; font-size: 12px; color: var(--tl-muted); white-space: nowrap; }
+.tc-badge .ic { width: 14px; height: 14px; }
+.tc-badge.late { background: #C9372C; color: #fff; padding: 0 6px; }
+.tc-badge.warn { background: #F5CD47; color: #533F04; padding: 0 6px; }
+.tc-badge.ok { background: #1F845A; color: #fff; padding: 0 6px; }
+.tc-badge.soft-ok { background: #DCFFF1; color: #216E4E; padding: 0 6px; }
+.tc-badge.soft-warn { background: #FFF7D6; color: #7F5F01; padding: 0 6px; }
+[data-theme="dark"] .tc-badge.soft-ok { background: #164B35; color: #7EE2B8; }
+[data-theme="dark"] .tc-badge.soft-warn { background: #533F04; color: #F8E6A0; }
+.tc-badge.sum { font-weight: 700; color: var(--tl-text); font-variant-numeric: tabular-nums; }
+.tc-members { display: flex; flex: none; }
+.tc-av { width: 24px; height: 24px; border-radius: 50%; background: #0E7C72; color: #fff; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; margin-left: -4px; box-shadow: 0 0 0 2px var(--tc-bg); }
+.tc-progress { height: 4px; border-radius: 4px; background: rgba(9,30,66,.1); overflow: hidden; margin-top: 2px; }
+.tc-progress i { display: block; height: 100%; background: #4BCE97; border-radius: 4px; }
+[data-theme="dark"] .tc-progress { background: rgba(255,255,255,.1); }
+.tc.is-done .tc-title { text-decoration: line-through; color: var(--tl-muted); }
+.tc-check { position: absolute; top: 8px; right: 8px; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid #8590A2; background: var(--tc-bg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; color: transparent; opacity: 0; transition: opacity .12s; }
+.tc-check .ic { width: 14px; height: 14px; }
+.tc:hover .tc-check, .tc:focus-within .tc-check, .tc-check.on { opacity: 1; }
+.tc-check.on { background: #1F845A; border-color: #1F845A; color: #fff; }
+.tc-check:hover { border-color: #1F845A; color: #1F845A; }
+.tc-check.on:hover { color: #fff; }
+.tc.has-check .tc-title { padding-right: 24px; }
+.tc-act { display: flex; gap: 6px; margin-top: 4px; }
+.tc-act a, .tc-act button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 30px; border-radius: 6px; border: 0; background: rgba(9,30,66,.06); color: var(--tl-text); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+[data-theme="dark"] .tc-act a, [data-theme="dark"] .tc-act button { background: rgba(255,255,255,.08); }
+.tc-act .ic { width: 14px; height: 14px; }
+
+/* «+ Kartochka qo'shish» kompozeri */
+.tl-composer { display: none; flex-direction: column; gap: 6px; }
+.tl-composer.open { display: flex; }
+.tl-composer.open + .tl-add { display: none; }
+.tl-composer input { height: 36px; border: 0; border-radius: 8px; padding: 0 10px; background: var(--tc-bg); box-shadow: var(--tc-shadow); font-size: 14px; color: var(--tl-text); width: 100%; }
+.tl-composer input:focus { outline: 2px solid #388BFF; }
+.tl-composer .row { display: flex; gap: 6px; align-items: center; }
+.tl-composer .btn-t { height: 32px; padding: 0 12px; border: 0; border-radius: 6px; background: #0C66E4; color: #fff; font-size: 14px; font-weight: 500; cursor: pointer; }
+.tl-composer .btn-t:hover { background: #0055CC; }
+.tl-composer .btn-x { width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--tl-muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.tl-composer .btn-x:hover { background: rgba(9,30,66,.08); }
+
+/* doska ustidagi panel (Trello board header) */
+.tb-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 10px; color: #fff; }
+.tb-bar h2 { font-family: var(--font); font-size: 18px; font-weight: 700; color: #fff; margin-right: 8px; }
+.tb-bar .tb-chip { height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px; border: 0; background: rgba(255,255,255,.2); color: #fff; font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.tb-bar .tb-chip:hover { background: rgba(255,255,255,.3); }
+.tb-bar .tb-chip.on { background: #fff; color: #172B4D; }
+.tb-bar .tb-chip .ic { width: 16px; height: 16px; }
+.tb-bar .tb-chip b { background: rgba(0,0,0,.2); border-radius: 8px; padding: 0 6px; font-size: 12px; }
+.tb-bar .tb-chip.on b { background: rgba(9,30,66,.1); }
+.tb-bar .tb-sp { flex: 1; }
+.tb-bar .tb-note { font-size: 12.5px; color: rgba(255,255,255,.85); }
+
+/* telefon: ro'yxatlar bittadan, surib o'tiladi (Trello mobil ilovasidagidek) */
+@media (max-width: 720px) {
+  .tb { margin: 0 -16px; border-radius: 0; padding: 10px 0; min-height: calc(100vh - 220px); }
+  .tb-bar { padding: 0 14px; }
+  .tb-lists { scroll-snap-type: x mandatory; padding: 0 14px 8px; gap: 10px; }
+  .tl { flex-basis: calc(100vw - 44px); width: calc(100vw - 44px); scroll-snap-align: center; max-height: calc(100vh - 230px); }
+  .tc-check { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .tc, .tl { transition: none; } }
+.erp-board, .tk-board { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+.tb-wrap-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.tb-wrap-head h2 { font-size: 18px; }
+.tb-wrap-head .muted { font-size: 13px; }
+.tb-wrap-head .seg button { display: inline-flex; align-items: center; gap: 6px; }
+.tb-wrap-head .seg .ic { width: 16px; height: 16px; }
