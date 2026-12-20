@@ -9,7 +9,7 @@ import { LEAD_STAGES, ORDER_STAGES, waitingDays, orderView, taskView, cashBalanc
 import { sendMessage, webAppKeyboard, escHtml, bossState, sendBossMessage } from '../../core/telegram.js';
 import { join } from 'node:path';
 import { sdkDir } from './claude-login.js';
-import { codexSubCall } from './codex-sub.js';
+import { codexSubCall, codexVisionCall, codexLoggedIn } from './codex-sub.js';
 import { attributionSql } from '../../rules/metrics.js';
 
 // ---------------------------------------------------------------- LLM chaqiruvi
@@ -602,6 +602,7 @@ export async function opusMode() {
  * schema: JSON Schema berilsa — javob shu sxemadagi JSON bo'ladi (structured outputs) va obyekt qaytariladi.
  */
 export async function opusCall({ system, content, maxTokens = 16000, effort = 'high', schema = null, purpose = null, timeoutMs }) {
+  const useModel = OPUS_MODEL;
   const cfg = await getAiConfig();
   const mode = await opusMode();
   if (!mode) throw httpErr('Claude ulanmagan: Adminka → Sozlamalar → AI ulanishlarida Claude API kaliti yoki Claude obunasini ulang', 400, false);
@@ -612,7 +613,7 @@ export async function opusCall({ system, content, maxTokens = 16000, effort = 'h
     const hasImages = blocks.some((b) => b.type === 'image');
     const content = hasImages ? blocks : blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n\n');
     const sys = schema ? `${system}\n\nJavobni FAQAT quyidagi JSON Schema'ga mos JSON obyekt sifatida qaytar, boshqa matnsiz:\n${JSON.stringify(schema)}` : system;
-    const r = await callProvider({ ...cfg.providers.claude_sub, model: OPUS_MODEL }, { system: sys, messages: [{ role: 'user', content }], maxTokens, timeoutMs }, purpose);
+    const r = await callProvider({ ...cfg.providers.claude_sub, model: useModel }, { system: sys, messages: [{ role: 'user', content }], maxTokens, timeoutMs }, purpose);
     return schema ? parseJsonLoose(r.text) : r.text;
   }
 
@@ -626,7 +627,7 @@ export async function opusCall({ system, content, maxTokens = 16000, effort = 'h
   try {
     // Uzun javoblar uchun streaming; xavfsizlik filtri rad etsa — server o'zi zaxira modelga o'tadi (fallbacks)
     const stream = client.beta.messages.stream({
-      model: OPUS_MODEL,
+      model: useModel,
       max_tokens: maxTokens,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
@@ -637,18 +638,50 @@ export async function opusCall({ system, content, maxTokens = 16000, effort = 'h
     });
     msg = await stream.finalMessage();
   } catch (e) {
-    void logUsage({ provider: 'claude', model: OPUS_MODEL, ok: false, ms: Date.now() - t0, purpose, error: e.message });
+    void logUsage({ provider: 'claude', model: useModel, ok: false, ms: Date.now() - t0, purpose, error: e.message });
     const status = e instanceof anthropicMod.AuthenticationError ? 'kalit noto‘g‘ri'
       : e instanceof anthropicMod.RateLimitError ? 'limit tugadi, birozdan keyin urinib ko‘ring'
         : e instanceof anthropicMod.APIError ? `xato ${e.status ?? ''}` : 'aloqa yo‘q';
     const retryable = e instanceof anthropicMod.APIError ? e.status == null || e.status === 429 || e.status >= 500 : !(e instanceof anthropicMod.AuthenticationError);
-    throw httpErr(`Claude Opus 5.5: ${status} (${String(e.message).slice(0, 200)})`, 502, retryable);
+    throw httpErr(`Claude (${useModel}): ${status} (${String(e.message).slice(0, 200)})`, 502, retryable);
   }
-  void logUsage({ provider: 'claude', model: msg.model || OPUS_MODEL, ok: true, input: msg.usage?.input_tokens, output: msg.usage?.output_tokens, ms: Date.now() - t0, purpose });
+  void logUsage({ provider: 'claude', model: msg.model || useModel, ok: true, input: msg.usage?.input_tokens, output: msg.usage?.output_tokens, ms: Date.now() - t0, purpose });
   if (msg.stop_reason === 'refusal') throw httpErr('Claude bu so‘rovni bajarishdan bosh tortdi — mavzuni boshqacha yozib ko‘ring', 400, false);
   if (msg.stop_reason === 'max_tokens') throw httpErr('Claude javobi juda uzun bo‘lib ketdi — so‘rovni qisqartiring', 502, false);
   const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
   return schema ? parseJsonLoose(text) : text;
+}
+
+
+// ---- Video montaj rejasi: ChatGPT obunasi (Codex) orqali GPT Astra — OpenAI'ning eng kuchli modeli.
+// Model video_ai_model sozlamasi / VIDEO_AI_MODEL bilan o'zgartiriladi; berilmasa Astra nomzodlari ketma-ket sinaladi.
+// Obuna ulanmagan yoki ishlamasa — Claude Opus 5.5 zaxira (u ham ulanmagan bo'lsa — xato).
+const ASTRA_MODELS = ['gpt-6.3-astra', 'gpt-6-astra'];
+let astraOk = null; // ishlagan model nomi (jarayon davomida eslab qolinadi)
+const CODEX_EFFORT = { low: 'low', medium: 'medium', high: 'xhigh', xhigh: 'xhigh', max: 'xhigh' };
+
+export async function topCall(args) {
+  const { system, content, schema = null, effort = 'high', purpose = null } = args;
+  if (!codexLoggedIn()) return opusCall(args);
+  const fixed = (await getSettingValue('video_ai_model')) || process.env.VIDEO_AI_MODEL || '';
+  const list = fixed ? [fixed] : astraOk ? [astraOk] : ASTRA_MODELS;
+  let last = null;
+  for (const model of list) {
+    const t0 = Date.now();
+    try {
+      const r = await codexVisionCall({ model, system, content, schema, effort: CODEX_EFFORT[effort] || 'xhigh', timeoutMs: args.timeoutMs ?? 20 * 60_000 });
+      void logUsage({ provider: 'codex_sub', model, ok: true, input: r.usage.input, output: r.usage.output, ms: Date.now() - t0, purpose });
+      if (!fixed) astraOk = model;
+      return schema ? parseJsonLoose(r.text) : r.text;
+    } catch (e) {
+      void logUsage({ provider: 'codex_sub', model, ok: false, ms: Date.now() - t0, purpose, error: e.message });
+      last = e;
+      if (!e.noModel) break; // model nomi muammosi bo'lsa — keyingi nomzod
+    }
+  }
+  console.error('[topCall] GPT Astra (Codex obuna) ishlamadi, Claude Opus 5.5 ga o‘tildi:', last?.message);
+  if (!(await opusMode())) throw httpErr(last?.message || 'GPT Astra ishlamadi', 502, true);
+  return opusCall(args);
 }
 
 function parseJsonLoose(text) {

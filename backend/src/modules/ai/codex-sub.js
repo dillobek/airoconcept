@@ -5,7 +5,7 @@
 // model faqat MCP ko'prik orqali tizimimizning o'qish/taklif vositalarini ko'radi.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Router } from 'express';
@@ -181,4 +181,79 @@ export async function codexSubCall(p, { system, messages, tools = [], exec = nul
     throw Object.assign(new Error(auth ? `Codex: ChatGPT akkaunti qayta ulanishi kerak (${why.slice(0, 160)})` : `Codex: ${why.slice(0, 240)}`), { status: 502, retriable: true });
   }
   return { text: text.trim(), usage };
+}
+
+// ---------------------------------------------------------------- Video montaj rejasi: kadrlar (rasmlar) + JSON javob
+// Claude content bloklari ([{type:'text'}, {type:'image', source:{base64}}]) → matn + `--image` fayllar.
+// JSON Schema berilsa — `--output-schema` (OpenAI strict talablariga mos bo'lsa), aks holda sxema matnda beriladi.
+function strictOk(s) {
+  if (!s || typeof s !== 'object') return true;
+  if (s.type === 'object') {
+    const keys = Object.keys(s.properties || {});
+    if (s.additionalProperties !== false) return false;
+    if (keys.some((k) => !(s.required || []).includes(k))) return false;
+    return keys.every((k) => strictOk(s.properties[k]));
+  }
+  if (s.type === 'array') return strictOk(s.items);
+  return true;
+}
+const STRIP_KEYS = new Set(['minimum', 'maximum', 'minItems', 'maxItems', 'minLength', 'maxLength', 'pattern', 'format']);
+function cleanSchema(s) {
+  if (Array.isArray(s)) return s.map(cleanSchema);
+  if (!s || typeof s !== 'object') return s;
+  return Object.fromEntries(Object.entries(s).filter(([k]) => !STRIP_KEYS.has(k)).map(([k, v]) => [k, cleanSchema(v)]));
+}
+
+export async function codexVisionCall({ model, system, content, schema = null, effort = 'high', timeoutMs = 20 * 60_000 }) {
+  const d = dirs();
+  if (!codexLoggedIn()) throw Object.assign(new Error('Codex: ChatGPT akkaunti ulanmagan (Adminka → Sozlamalar → AI ulanishlari → Codex obuna)'), { status: 400, retriable: false });
+  const job = join(d.work, `v-${randomBytes(6).toString('hex')}`);
+  mkdirSync(job, { recursive: true, mode: 0o700 });
+  try {
+    const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
+    const images = []; const parts = [];
+    for (const b of blocks) {
+      if (b.type === 'text') parts.push(b.text);
+      else if (b.type === 'image' && b.source?.data) {
+        const ext = /png/.test(b.source.media_type || '') ? 'png' : 'jpg';
+        const f = join(job, `k${String(images.length + 1).padStart(3, '0')}.${ext}`);
+        writeFileSync(f, Buffer.from(b.source.data, 'base64'));
+        images.push(f);
+        parts.push(`[biriktirilgan rasm №${images.length}]`);
+      }
+    }
+    const useSchema = schema && strictOk(schema) ? cleanSchema(schema) : null;
+    if (useSchema) writeFileSync(join(job, 'schema.json'), JSON.stringify(useSchema));
+    const prompt = [
+      '<tizim_korsatmasi>', system, '</tizim_korsatmasi>',
+      'Sen video rejissyor-montajchisan: kod yozma, fayl yaratma, buyruq ishlatma. Biriktirilgan rasmlar matndagi «[biriktirilgan rasm №N]» belgilari tartibida keladi.',
+      schema ? `Javobni FAQAT shu JSON Schema'ga mos bitta JSON obyekt qilib qaytar, boshqa matnsiz:\n${JSON.stringify(schema)}` : '',
+      '', parts.join('\n\n'),
+    ].filter((x) => x !== '').join('\n');
+    const args = ['exec', '--json', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--sandbox', 'read-only',
+      '-m', model, '-c', 'approval_policy="never"', '-c', 'web_search="disabled"', '-c', `model_reasoning_effort=${tomlStr(effort)}`,
+      ...DISABLE.flatMap((f) => ['--disable', f])];
+    if (useSchema) args.push('--output-schema', join(job, 'schema.json'));
+    if (images.length) args.push(`--image=${images.join(',')}`);
+    args.push('-');
+    const r = await run(args, { env: envFor(d), cwd: job, input: prompt, timeout: timeoutMs });
+    let text = ''; let usage = {}; let err = null;
+    for (const line of r.out.split('\n')) {
+      let ev; try { ev = JSON.parse(line); } catch { continue; }
+      if (ev.type === 'item.completed' && ev.item?.type === 'agent_message') text = ev.item.text || text;
+      else if (ev.type === 'turn.completed') usage = { input: ev.usage?.input_tokens, output: ev.usage?.output_tokens };
+      else if (ev.type === 'turn.failed') err = ev.error?.message || 'xato';
+      else if (ev.type === 'error') err = ev.message || err;
+    }
+    if (!text) {
+      const why = err || strip(r.err).split('\n').filter((l) => l.trim() && !/^WARNING/.test(l)).slice(-1)[0] || `kod ${r.code}`;
+      const auth = /401|unauthor|login|sign in|expired/i.test(why);
+      const noModel = /model.*(not (found|supported|available)|does not exist)|unknown model|invalid model/i.test(why);
+      throw Object.assign(new Error(auth ? `Codex: ChatGPT akkaunti qayta ulanishi kerak (${why.slice(0, 160)})`
+        : `Codex (${model}): ${why.slice(0, 240)}`), { status: 502, retriable: !auth, noModel });
+    }
+    return { text: text.trim(), usage };
+  } finally {
+    rmSync(job, { recursive: true, force: true });
+  }
 }

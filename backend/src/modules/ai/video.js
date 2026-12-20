@@ -24,7 +24,7 @@ import crypto from 'node:crypto';
 import { config } from '../../core/config.js';
 // Kliplar rahbar botiga yuboriladi — file_id faqat o'sha botda ishlaydi, natija ham o'sha botdan qaytadi
 import { bossState as telegramState, escHtml } from '../../core/telegram.js';
-import { opusCall } from './ai.js';
+import { opusCall, topCall } from './ai.js';
 import { getSettingValue } from './ai-config.js';
 import { findCandidates, previewFile, trackFile, attribution, musicSources } from './music.js';
 import { detectScenes, detectBeats, transcribe, denoise, hyperframesRender, gsapFile, toolsStatus } from './video-tools.js';
@@ -641,7 +641,7 @@ async function makeBrollPlan(clips, topic, voice) {
       content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.data } });
     }
   });
-  return opusCall({
+  return topCall({
     system: [
       ...BASE_RULES,
       'Vazifa: berilgan kliplardan 20–45 soniyalik (intro va outro kartochkalaridan tashqari) ritmli, hikoya ko‘rinishidagi montaj rejasini tuz.',
@@ -707,7 +707,7 @@ async function brollJob({ chatId, clips, topic, music, voice, dir }) {
   for (const [i, c] of info.entries()) Object.assign(c, await sceneFrames(c, dir, i, quota));
   const { file: userMusic } = await resolveMusic(music, dir);
 
-  await say(chatId, '🧠 Claude Opus 5.5 kadrlarni ko‘rib, montaj rejasini tuzmoqda…');
+  await say(chatId, '🧠 GPT Astra (ChatGPT obuna) kadrlarni ko‘rib, montaj rejasini tuzmoqda…');
   const plan = await makeBrollPlan(info, topic, voice);
   const segs = cleanBrollPlan(plan, info);
   if (!segs.length) throw new Error('Kliplar juda qisqa — har biri kamida 2 soniya bo‘lsin');
@@ -847,7 +847,7 @@ async function talkJob({ chatId, clips, topic, music, dir }) {
   for (const [i, c] of info.entries()) c.frames = await frames(c.file, c.duration, dir, i, aroll.has(i) ? 4 : 8);
   const { file: userMusic } = await resolveMusic(music, dir);
 
-  await say(chatId, '🧠 Claude Opus 5.5 nutqni o‘qib, eng yaxshi qismlarni tanlamoqda…');
+  await say(chatId, '🧠 GPT Astra (ChatGPT obuna) nutqni o‘qib, eng yaxshi qismlarni tanlamoqda…');
   const content = [{
     type: 'text',
     text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun gapirilgan Reels video'}\n\n`
@@ -860,7 +860,7 @@ async function talkJob({ chatId, clips, topic, music, dir }) {
       content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.data } });
     }
   });
-  const plan = await opusCall({
+  const plan = await topCall({
     system: [
       'Sen Airo Concept (buyurtma mebel) brendining premium video montajchisisan. Gapirib olingan videodan 20–60 soniyalik Reels montaj qil.',
       'Nutq whisper bilan avtomatik yozilgan — ayrim so‘zlar xato bo‘lishi mumkin, ma’nosiga qarab tushun.',
@@ -1461,13 +1461,13 @@ async function motionSimpleJob({ chatId, photos, topic, music, voice, dir }) {
   const pics = await loadPhotos(photos, dir);
   const { file: userMusic } = await resolveMusic(music, dir);
 
-  await say(chatId, '🧠 Claude Opus 5.5 rasmlarni ko‘rib, motion video rejasini tuzmoqda…');
+  await say(chatId, '🧠 GPT Astra (ChatGPT obuna) rasmlarni ko‘rib, motion video rejasini tuzmoqda…');
   const content = [{ type: 'text', text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun Instagram Reels'}\n\n${pics.length} ta rasm berilgan.` }];
   pics.forEach((p, i) => {
     content.push({ type: 'text', text: `Rasm ${i + 1}:` });
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.preview } });
   });
-  const plan = await opusCall({
+  const plan = await topCall({
     system: [
       'Sen Airo Concept (buyurtma mebel) brendi uchun premium motion-dizayner va video montajchisan.',
       'Rasmlardan vertikal 9:16 Reels uchun 15–35 soniyalik motion video rejasini tuz: intro kartochka → slaydlar → outro (chaqiriq).',
@@ -1535,7 +1535,7 @@ async function aiVideoJob({ chatId, photos, topic, music, dir }) {
   const pics = photos.length ? await loadPhotos(photos, dir) : [];
   const { file: userMusic } = await resolveMusic(music, dir);
 
-  await say(chatId, '🧠 Claude Opus 5.5 AI video ssenariysi va promptlarini yozmoqda…');
+  await say(chatId, '🧠 GPT Astra (ChatGPT obuna) AI video ssenariysi va promptlarini yozmoqda…');
   const content = [{
     type: 'text',
     text: `RAHBAR KO‘RSATMALARI (albatta bajar):\n${topic || 'Mebel brendi uchun premium Reels'}\n\n`
@@ -1545,7 +1545,7 @@ async function aiVideoJob({ chatId, photos, topic, music, dir }) {
     content.push({ type: 'text', text: `Rasm ${i + 1}:` });
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.preview } });
   });
-  const plan = await opusCall({
+  const plan = await topCall({
     system: [
       'Sen Airo Concept (buyurtma mebel) uchun AI video rejissyorisan. Video generator modeli (Gemini Omni) uchun kadrlar rejasini tuz.',
       `Ko‘pi bilan ${AI_MAX_SHOTS} ta kadr, har biri 4–10 s, jami 8–25 s, vertikal 9:16.`,
@@ -1639,15 +1639,31 @@ async function renderStoryStill(file, dur, move, dir, i) {
   return out;
 }
 
-/** Video klip → kerakli uzunlikdagi bo'lak (qisqa bo'lsa — sekinlashtiriladi), ovozsiz */
-async function renderStoryClip(clip, from, dur, dir, i) {
+/**
+ * Video klip → kerakli uzunlikdagi bo'lak, ovozsiz. [from, to] — Claude tanlagan harakat oynasi (masalan pantograf to'liq
+ * tushishi): u bo'lak uzunligiga tezlik bilan sig'diriladi (0.6×–2.5×), shunda harakat boshidan oxirigacha ko'rinadi.
+ * Telefonda olingan xom kadr: kerak bo'lsa barqarorlashtiriladi, biroz tiniqlashtiriladi.
+ */
+async function renderStoryClip(clip, from, to, dur, dir, i, stabilize = false) {
   const out = join(dir, `story${i}.mp4`);
   const avail = Math.max(0.3, clip.duration - 0.05);
-  let start = Math.max(0, Math.min(Number(from) || 0, avail - dur));
-  let speed = 1;
-  if (avail < dur) { start = 0; speed = Math.min(2.5, dur / avail); }
-  const vf = `${speed > 1 ? `setpts=${speed.toFixed(3)}*PTS,` : ''}${FIT},${grade()},tpad=stop_mode=clone:stop_duration=3`;
-  await run(FFMPEG, ['-y', '-v', 'error', '-ss', start.toFixed(2), '-i', clip.file,
+  let start = Math.max(0, Math.min(Number(from) || 0, avail - 0.3));
+  let win = Number(to) > start + 0.3 ? Math.min(Number(to), avail) - start : dur;
+  win = Math.max(0.3, Math.min(win, avail - start));
+  if (win < dur && start + dur <= avail && !(Number(to) > start)) win = dur;
+  const speed = Math.max(0.6, Math.min(2.5, win / dur)); // >1 — tezlashtirish
+  win = Math.min(avail - start, dur * speed);
+  let pre = '';
+  if (stabilize && (await toolsStatus()).vidstab) {
+    const trf = join(dir, `sstab${i}.trf`);
+    try {
+      await run(FFMPEG, ['-y', '-v', 'error', '-ss', start.toFixed(2), '-t', win.toFixed(2), '-i', clip.file,
+        '-vf', `vidstabdetect=shakiness=7:accuracy=12:result='${trf}'`, '-f', 'null', '-'], { timeout: 5 * 60_000 });
+      if (existsSync(trf)) pre = `vidstabtransform=input='${trf}':smoothing=24:zoom=5,`;
+    } catch (e) { console.error('[vidstab]', e.message); }
+  }
+  const vf = `${pre}setpts=${(1 / speed).toFixed(4)}*PTS,${FIT},unsharp=5:5:0.55:5:5:0,${grade()},tpad=stop_mode=clone:stop_duration=3`;
+  await run(FFMPEG, ['-y', '-v', 'error', '-ss', start.toFixed(2), '-t', (win + 0.15).toFixed(2), '-i', clip.file,
     '-f', 'lavfi', '-t', dur.toFixed(2), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
     '-map', '0:v:0', '-map', '1:a:0', '-vf', vf,
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-r', '30',
@@ -1756,10 +1772,12 @@ const storySchema = (n) => ({
           shots: {
             type: 'array',
             items: {
-              type: 'object', additionalProperties: false, required: ['media', 'from', 'move'],
+              type: 'object', additionalProperties: false, required: ['media', 'from', 'to', 'move', 'stabilize'],
               properties: {
                 media: { type: 'integer', description: `Material raqami: mavjudlar 1–${n}, yangi yaratiladiganlar ${n + 1} dan boshlab` },
-                from: { type: 'number', description: 'Video bo‘lsa — eng chiroyli lahzaning boshlanishi, soniya; rasm bo‘lsa 0' },
+                from: { type: 'number', description: 'Video bo‘lsa — kerakli harakat boshlanishi, soniya; rasm bo‘lsa 0' },
+                to: { type: 'number', description: 'Video bo‘lsa — harakat tugashi, soniya (oyna kadr uzunligiga tezlik bilan sig‘diriladi); rasm bo‘lsa 0' },
+                stabilize: { type: 'boolean', description: 'Video qo‘lda olingan va titrayotgan bo‘lsa true' },
                 move: { type: 'string', enum: MOVES, description: 'Rasm uchun kamera harakati' },
               },
             },
@@ -1776,7 +1794,10 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
   if (!(await ttsReady())) throw new Error('Diktor o‘rnatilmagan — serverda: sudo bash deploy/install-video-tools.sh');
   if (clips.length || photos.length) await say(chatId, `📥 Materiallar yuklanmoqda (${clips.length} ta video, ${photos.length} ta rasm)…`);
   const info = clips.length ? await loadClips(clips, dir) : [];
-  for (const [i, c] of info.entries()) Object.assign(c, await sceneFrames(c, dir, i, 3));
+  // Xom (telefonda olingan) uzun videolar: har ~2.5 s dan kadr — Claude har harakatni (pantograf, tortma, eshik) ko'rsin
+  const perClip = (c) => Math.max(4, Math.min(16, Math.round(c.duration / 2.5), Math.floor(64 / Math.max(1, info.length))));
+  if (info.length) await say(chatId, '🔎 Videolar kadrma-kadr tahlilga tayyorlanmoqda…');
+  for (const [i, c] of info.entries()) Object.assign(c, await sceneFrames(c, dir, i, perClip(c)));
   const pics = photos.length ? await loadPhotos(photos.slice(0, STORY_MAX_PHOTOS), dir) : [];
   const media = [...info.map((c) => ({ kind: 'video', clip: c })), ...pics.map((p) => ({ kind: 'photo', file: p.file, preview: p.preview }))];
   if (!media.length && !String(topic || '').trim()) throw new Error('Rasm yuborilmagan bo‘lsa — mavzu yoki ssenariy yozing, kadrlarni o‘zim yarataman');
@@ -1785,7 +1806,7 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
   const { file: userMusic } = await resolveMusic(music, dir);
   const brand = await brandName();
 
-  await say(chatId, '🧠 Claude Opus 5.5 hikoya ssenariysi, diktor matni va kadrlar tartibini tuzmoqda…');
+  await say(chatId, '🧠 GPT Astra (ChatGPT obuna) hikoya ssenariysi, diktor matni va kadrlar tartibini tuzmoqda…');
   const content = [{
     type: 'text',
     text: `RAHBAR KO‘RSATMASI (albatta bajar):\n${topic || 'Mebel sifati haqida premium Reels'}\n\nBrend: ${brand}\n\nMateriallar (${media.length} ta):\n`
@@ -1802,7 +1823,7 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
       }
     }
   });
-  const plan = await opusCall({
+  const plan = await topCall({
     system: [
       `Sen ${brand} (buyurtma mebel) brendining premium Reels rejissyori va kopirayterisan. Format: «hikoya Reels» — diktor gapiradi, ekranda so‘zma-so‘z subtitr, har gapda yangi chiroyli kadr.`,
       'TUZILMA (25–40 soniya, 8–13 gap): 1) hook-savol yoki qiziqtiruvchi fikr («Mukammallik tasodifmi?»); 2) javob/sir («Aslida hammasi materialdan boshlanadi»);',
@@ -1812,6 +1833,9 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
       'Agar rahbar diktor matnini to‘liq yozgan bo‘lsa — aynan o‘sha matnni o‘zgartirmasdan gaplarga bo‘lib ishlat.',
       'KADRLAR: har gapga 1–2 kadr (gap 6 so‘zdan uzun bo‘lsa — 2 ta). Kadr gap ma’nosiga mos bo‘lsin (material haqida — faktura yaqin plani, furnitura — mexanizm, natija — umumiy interyer).',
       'Barcha materiallardan foydalan, bir xil materialni ketma-ket qo‘yma; eng chiroyli umumiy interyer — oxirgi gaplar uchun (unda logotip paydo bo‘ladi). Video uchun from — eng chiroyli harakat boshlanishi.',
+      'XOM VIDEO (telefonda olingan showroom/obyekt kadrlari): eng ta’sirli harakatlarni top — pantograf (kiyim lifti) tushishi, tortma/poyabzal tokchasi chiqishi, eshik silliq ochilishi, yoritilgan oyna, faktura yaqin plani.',
+      'Har harakatni [from, to] oynasi bilan to‘liq ol (boshlanishidan tugashigacha) — u kadrga 1.3–2× tezlashtirib sig‘diriladi; sekin, bir joyda turgan joylarni tashla. Qora kadr, xira/fokussiz, kamera keskin burilgan, odam kadrni to‘sgan va yuzi yirik ko‘ringan joylarni olma.',
+      'Bir videodan turli lahzalarni bir necha kadr qilib olish mumkin (bir xil oynani takrorlama). Qo‘lda titrab olingan bo‘lsa stabilize=true. Diktor gapi shu kadrdagi funksiyani tushuntirsin («Kiyim lifti — yuqori javonga bo‘yingiz yetmasa ham», «Poyabzal uchun yashirin tokcha»).',
       'Rasm uchun harakat: detal/faktura — zoom_in; keng interyer — pan_left yoki pan_right; baland shkaf — pan_up; ketma-ket kadrlarda almashtir.',
       `YANGI KADRLAR: videoda 7–10 xil kadr bo‘lsin. Mavjud materiallar yetmasa (yoki yo‘q bo‘lsa) — yetishmaganini new_images bilan to‘ldir (ko‘pi bilan ${STORY_MAX_GEN} ta), ular M${media.length + 1} dan raqamlanadi.`,
       'new_images promptlari: bitta brend uslubida — qorong‘i premium interyer, iliq yashirin LED, yong‘oq yog‘och, mat taupe fasad, marmar; har biri boshqa plan: material/faktura makro, qo‘l tortmani ochmoqda, furnitura (blum petlya, tortma mexanizmi), stoleshnitsa qirrasi, ichki yoritilgan javon, umumiy oshxona, yotoqxona, mehmonxona devor paneli.',
@@ -1877,7 +1901,7 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
       const m = pickMedia(s.media, (used % okMedia.length) + 1);
       const dur = Math.round(each * 1000) / 1000;
       parts.push(m.kind === 'video'
-        ? await renderStoryClip(m.clip, s.from, dur, dir, used)
+        ? await renderStoryClip(m.clip, s.from, s.to, dur, dir, used, !!s.stabilize)
         : await renderStoryStill(m.file, dur, MOVES.includes(s.move) ? s.move : 'zoom_in', dir, used));
       used++;
     }
