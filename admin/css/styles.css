@@ -2241,3 +2241,4 @@ button.ws-kpi:hover, .ws-kpi.on { border-color: var(--mint-line); box-shadow: va
 .co-flow { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); overflow: visible; } .co-stage small { white-space: normal; line-height: 1.3; } .m .co-flow { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 132px; overflow-x: auto; }
 .co-flow { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; } .co-stage { padding: 12px; } .co-stage:not(:last-child)::after { right: -8px; width: 8px; }
 .crm-cal .cal-cell { justify-content: flex-start; align-items: stretch; text-align: left; font: inherit; color: inherit; }
+.ib-chips { flex-wrap: wrap; overflow: visible; gap: 6px; } .ib-chip { height: 32px; padding: 0 11px; font-size: 13px; } .ib-chip .ch-dot { flex: none; }
