@@ -5,9 +5,12 @@ import { api } from '../api.js';
 import { renderFunnel } from './crm-analytics.js';
 import { ic, srcIc } from '../ui.js';
 import { tBoard, tList, tCard, tAdd, bindBoard } from '../trello.js';
+import { renderClients, renderCalendar, renderOffers, renderPlan } from './crm-workspace.js';
 import { esc, mln, money, pct, icons, tone, toast, openModal, act, openDrawer, toLocalInput, toDateInput, fromLocalInput, fmtDT } from '../ui.js';
 
-export const crmMeta = { label: 'CRM', sub: ['Kanban', 'Ro‘yxat', 'Analitika', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'], current: () => overlaySub ?? ['board', 'list', 'funnel'].indexOf(view) };
+const VIEWS = ['board', 'list', 'funnel', 'clients', 'calendar', 'offers', 'plan'];
+const WS_VIEWS = { clients: renderClients, calendar: renderCalendar, offers: renderOffers, plan: renderPlan };
+export const crmMeta = { label: 'CRM', sub: ['Kanban', 'Ro‘yxat', 'Analitika', 'Mijozlar', 'Kalendar', 'Tijoriy takliflar', 'Reja va reyting', 'Jarayon qo‘llanmasi', 'Yo‘qotilgan lidlar'], current: () => overlaySub ?? VIEWS.indexOf(view) };
 
 const TEMP = { hot: ['Issiq', 't-hot'], warm: ['Iliq', 't-warm'], cold: ['Sovuq', 't-cold'] };
 export const STAGE_COLORS = {
@@ -38,33 +41,49 @@ export async function renderCrm(root, ctx) {
   me = ctx.me;
   lastCtx = ctx;
   const sub = sessionStorage.getItem('sub:crm');
-  overlaySub = sub === '3' || sub === '4' ? Number(sub) : null;
-  if (overlaySub !== null && view === 'funnel') view = 'board';
+  overlaySub = sub === '7' || sub === '8' ? Number(sub) : null;
+  if (overlaySub !== null && view !== 'board' && view !== 'list') view = 'board';
   if (sub !== null) {
     sessionStorage.removeItem('sub:crm');
-    const v = ['board', 'list', 'funnel'][Number(sub)];
+    const v = VIEWS[Number(sub)];
     if (v) view = v;
   }
   if (view === 'funnel') {
     const head = () => `${ctx.topbar('')}<div class="crm-head"><div class="crm-title"><h1>Sotuv voronkasi — analitika</h1>
       <span class="crm-sub">Lid qayerdan keldi, qaysi bosqichda to‘xtadi va qancha sotuv bo‘ldi</span></div>
-      <div class="crm-actions">${viewTabs()}</div></div>`;
+      </div>${viewTabs()}`;
     await renderFunnel(root, ctx, head);
     root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; ctx.refresh(); }));
+    return;
+  }
+  if (WS_VIEWS[view]) {
+    const head = (title, sub, actions = '') => `${ctx.topbar('')}<div class="crm-head"><div class="crm-title"><h1>${esc(title)}</h1>
+      <span class="crm-sub">${sub}</span></div>${actions ? `<div class="crm-actions">${actions}</div>` : ''}</div>${viewTabs()}`;
+    const bindTabs = () => root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; ctx.refresh(); }));
+    await WS_VIEWS[view](root, { ...ctx, openLead: (id) => openLeadCard(id, ctx), bindTabs }, head);
+    bindTabs();
+    if (card && document.getElementById('leadcard')?.open) card.rerender();
     return;
   }
   [data, tips] = await Promise.all([api.get('/crm/board'), api.get('/agent/suggestions?scope=crm')]);
   applyStageColors(data.stages);
   draw(root, ctx);
-  if (sub === '3') openGuide();
-  if (sub === '4') openLost();
+  if (sub === '7') openGuide();
+  if (sub === '8') openLost();
   // bot xabaridan: #/crm?lead=12 — lid kartasi darhol ochiladi
   const deep = Number(ctx.params?.get('lead'));
   if (deep) openLead(deep, ctx);
   if (card && document.getElementById('leadcard')?.open) card.rerender();
 }
 
-const viewTabs = () => `<div class="seg" role="tablist" aria-label="Ko‘rinish">${[['board', 'kanban', 'Kanban'], ['list', 'list', 'Ro‘yxat'], ['funnel', 'chart', 'Analitika']]
+/** Boshqa CRM sahifalaridan (mijozlar, kalendar) lid kartasini ochish: voronka ma'lumoti hali yuklanmagan bo'lsa yuklanadi */
+export async function openLeadCard(id, ctx) {
+  if (!data) { data = await api.get('/crm/board'); applyStageColors(data.stages); }
+  me = ctx.me; lastCtx = ctx;
+  openLead(Number(id), ctx);
+}
+
+const viewTabs = () => `<div class="crm-tabs" role="tablist" aria-label="CRM bo‘limlari">${[['board', 'kanban', 'Kanban'], ['list', 'list', 'Ro‘yxat'], ['clients', 'users', 'Mijozlar'], ['calendar', 'calendarCheck', 'Kalendar'], ['offers', 'contract', 'Takliflar'], ['plan', 'trophy', 'Reja'], ['funnel', 'chart', 'Analitika']]
   .map(([k, i, l]) => `<button type="button" role="tab" class="${view === k ? 'on' : ''}" aria-selected="${view === k}" data-view="${k}">${ic(i)}<span>${l}</span></button>`).join('')}</div>`;
 
 const stageOf = (id) => data.stages.find((s) => s.id === id) || { id, name: id === 'lost' ? 'Yo‘qotilgan' : id };
@@ -99,12 +118,12 @@ function draw(root, ctx) {
       <span class="crm-sub">${leads.filter((l) => l.stage !== 'won').length} ta faol lid · <b>${mln(activeSum)}</b> so‘m voronkada</span>
     </div>
     <div class="crm-actions">
-      ${viewTabs()}
       <button class="btn" id="crm-guide" type="button">${ic('book')}<span>Jarayon</span></button>
       <button class="btn" id="crm-export" type="button" title="Barcha lidlarni Excel (CSV) faylga yuklab olish">${ic('sheet')}<span>Excel</span></button>
       <button class="btn primary" id="add-lead" type="button">${ic('plus')}<span>Yangi lid</span></button>
     </div>
   </div>
+  ${viewTabs()}
 
   <div class="crm-stats">
     <div><span>Bugun yangi</span><b>${kpis.newToday}</b><small class="${kpis.newDiff > 0 ? 'up' : kpis.newDiff < 0 ? 'down' : ''}">${kpis.newDiff === 0 ? 'kechagidek' : `${ic(kpis.newDiff > 0 ? 'up' : 'down')} ${Math.abs(kpis.newDiff)}`}</small></div>
@@ -218,7 +237,7 @@ function bind(root, ctx) {
     draw(root, ctx);
     const el = root.querySelector('#crm-search'); el.focus(); el.setSelectionRange(pos, pos);
   };
-  root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; if (view === 'funnel') ctx.refresh(); else draw(root, ctx); }));
+  root.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => { view = b.dataset.view; if (view === 'funnel' || WS_VIEWS[view]) ctx.refresh(); else draw(root, ctx); }));
   root.querySelector('#crm-export').onclick = (e) => act(e.currentTarget, () => api.download('/crm/export.csv', `lidlar-${new Date().toISOString().slice(0, 10)}.csv`));
   // ommaviy amallar (ro'yxat)
   root.querySelectorAll('[data-sel]').forEach((c) => (c.onchange = () => { c.checked ? selected.add(Number(c.dataset.sel)) : selected.delete(Number(c.dataset.sel)); draw(root, ctx); }));
@@ -488,6 +507,7 @@ function cardHtml(r, hint, composer) {
     ${l.phone ? `<a class="btn primary" href="tel:${esc(l.phone.replace(/[^\d+]/g, ''))}">${ic('phone')}<span>Qo‘ng‘iroq</span></a>` : ''}
     ${r.conversation ? `<a class="btn" href="#/yozishmalar?c=${r.conversation.id}" data-close-card>${ic('message')}<span>Yozishma</span></a>` : ''}
     ${nextStage(l.stage) && nextStage(l.stage).id !== 'won' ? `<button class="btn" type="button" data-quick-adv>${ic('arrowRight')}<span>${esc(nextStage(l.stage).name)}</span></button>` : ''}
+    <button class="btn" type="button" data-kp>${ic('contract')}<span>Taklif (KP)</span></button>
   </div>` : ''}
   ${hint?.msg ? `<div class="xc-alert">${ic('alert')}<span>${esc(hint.msg)} — chapdagi maydonlarni to‘ldirib «Saqlash»ni bosing.</span></div>` : ''}
 
@@ -626,6 +646,7 @@ function bindCard(dlg, r, ctx, hint, { setComposer, after }) {
     try { await api.patch(`/crm/leads/${l.id}`, { ...collect(), stage: s }); await after(`«${stageOf(s).name}» bosqichiga o‘tkazildi`); }
     catch (err) { toast(err.message); hint = { want: s, msg: err.message }; openLead(l.id, ctx, hint); }
   })));
+  dlg.querySelector('[data-kp]')?.addEventListener('click', () => { dlg.close(); sessionStorage.setItem('kp:lead', String(l.id)); view = 'offers'; ctx.refresh(); });
   dlg.querySelector('[data-quick-adv]')?.addEventListener('click', () => dlg.querySelector('#xc-advance')?.click());
   dlg.querySelector('#xc-advance')?.addEventListener('click', (e) => act(e.currentTarget, async () => {
     const n = nextStage(l.stage);

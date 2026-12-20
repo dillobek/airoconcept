@@ -54,7 +54,7 @@ function draw(root, ctx) {
   root.innerHTML = `
   ${ctx.topbar()}
   <div class="page-head">
-    <div><h1>Dashboard</h1><p>Biznesning umumiy holati · ${new Date().getDate()}-${MONTHS[new Date().getMonth()]}, ${new Date().getFullYear()}</p></div>
+    <div><h1>${(() => { const h = new Date().getHours(); return h < 5 ? 'Xayrli tun' : h < 11 ? 'Xayrli tong' : h < 18 ? 'Xayrli kun' : 'Xayrli kech'; })()}, ${esc(String(ctx.me.name || '').split(' ')[0])}</h1><p>Biznesning bugungi holati · ${new Date().getDate()}-${MONTHS[new Date().getMonth()]}, ${['yakshanba', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba'][new Date().getDay()]}</p></div>
   </div>
 
   <div class="kpis kpis-8">

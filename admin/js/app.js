@@ -152,12 +152,12 @@ function renderShell() {
   <div class="app ${collapsed ? 'collapsed' : 'expanded'}" id="shell">
     <aside class="snav" aria-label="Asosiy menyu">
       <div class="snav-head">
-        <a href="#/" class="snav-brand" title="Airoconcept"><img src="/admin/assets/logo.png" alt=""><b>Airoconcept</b><small>Mebel · Boshqaruv</small></a>
+        <a href="#/" class="snav-brand" title="Airoconcept"><span class="brand-tile" aria-hidden="true">A</span><span class="brand-txt"><b>Airoconcept</b><small>Mebel · Boshqaruv</small></span></a>
         <button class="collapse-btn" id="collapse-btn" type="button" aria-label="Menyuni yig‘ish" title="Menyuni yig‘ish">${I.collapse}</button>
       </div>
       <nav class="snav-list" id="snav-list"></nav>
       <div class="snav-foot">
-        <div class="agent-mini" title="AI agent"><span class="dot"></span><span id="agent-status-text">AI agent faol</span></div>
+        <div class="agent-mini" title="AI agent"><span class="dot"></span><span class="agent-txt"><b>AI agent faol</b><span id="agent-status-text">Kuzatmoqda…</span></span></div>
         <button class="snav-item danger" type="button" data-logout>${I.logout}<span class="label">Chiqish</span></button>
       </div>
     </aside>
@@ -283,7 +283,7 @@ function togglePopup(kind) {
   } else {
     html = `<div class="dd-me"><span class="avatar">${esc(me.initials || '?')}</span><div><b>${esc(me.name)}</b><small>${esc(me.title || me.roleName || '')}${me.login ? ` · ${esc(me.login)}` : ''}</small></div></div>
       <button class="dd-item" id="dd-theme">${currentTheme() === 'dark' ? I.sun : I.moon}<span>${currentTheme() === 'dark' ? 'Kunduzgi rejim' : 'Tungi rejim'}</span></button>
-      ${me.login || me.email ? `<button class="dd-item" id="dd-pass">${I.key}<span>zgartirish Login‘zgartirish</span></button>` : ''}
+      ${me.login || me.email ? `<button class="dd-item" id="dd-pass">${I.key}<span>Login va parolni o‘zgartirish</span></button>` : ''}
       <button class="dd-item danger" data-logout>${I.logout}<span>Chiqish</span></button>`;
   }
   document.querySelector('.appbar').insertAdjacentHTML('beforeend', `<div class="dropdown" data-kind="${kind}" role="menu">${html}</div>`);
@@ -293,7 +293,7 @@ function togglePopup(kind) {
   dd.querySelector('#dd-pass')?.addEventListener('click', () => {
     closePopups();
     openModal({
-      title: 'zgartirish Login‘zgartirish',
+      title: 'Login va parolni o‘zgartirish',
       fields: [
         { name: 'current', label: 'Joriy parol', type: 'password', required: true },
         { name: 'login', label: 'Login', value: me.login || '', required: true },
@@ -367,7 +367,7 @@ async function updateAgentStatus(key) {
     statusCache = await api.get('/agent/status');
     const s = statusCache;
     const el = document.getElementById('agent-status-text');
-    if (el) el.textContent = `AI agent: bugun ${s.actionsToday} ta ish, ${s.pending + s.purchasesPending} ta tasdiq kutmoqda`;
+    if (el) el.textContent = `Bugun ${s.actionsToday} ta ish bajardi · ${s.pending + s.purchasesPending} ta tasdiq kutmoqda`;
     const seesAgent = ['crm', 'erp', 'coord'].some((x) => me.permissions.includes(x));
     const total = (me.permissions.includes('users') ? s.accessRequests : 0) + (me.permissions.includes('erp') ? s.purchasesPending : 0) + (seesAgent ? s.pending : 0);
     const bell = document.getElementById('bell-btn');

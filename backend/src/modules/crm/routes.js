@@ -6,6 +6,7 @@ import { emit } from '../../core/events.js';
 import { SOURCES, leadView, orderView, monthStats } from '../../rules/domain.js';
 import { leadStageConfig, normalizeLeadStageConfig, applyLeadStageConfig, FIXED_LEAD_STAGES, leadStage } from '../../rules/process.js';
 import { LEAD_STAGES, PHASES, LOST_REASONS, PLAYBOOK, OUTCOMES, POSTPONE_DAYS, FOLLOWUP_DAYS, POSITIONS, NEED_LABELS, ADVANCE_SHARE } from '../../rules/process.js';
+import workspace from './workspace.js';
 import { moveLead, recordContact, recordPayment, pickAssignee, logActivity } from './sales.js';
 import { hasPerm } from '../../core/auth.js';
 import { period, leadCohort, summarize, conversion, stageIndex, dayKey, dayKeys, startOfDay, addDays } from '../../rules/metrics.js';
@@ -181,6 +182,7 @@ r.delete('/leads/:id', wrap(async (req, res) => {
   await tx(async () => {
     await run('DELETE FROM lead_activities WHERE lead_id = ?', lead.id);
     await run('DELETE FROM tasks WHERE lead_id = ?', lead.id);
+    await run('DELETE FROM offers WHERE lead_id = ?', lead.id);
     await run('UPDATE conversations SET lead_id = NULL WHERE lead_id = ?', lead.id);
     await run('DELETE FROM leads WHERE id = ?', lead.id);
   });
@@ -304,5 +306,8 @@ r.get('/export.csv', wrap(async (req, res) => {
   res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="lidlar-${new Date().toISOString().slice(0, 10)}.csv"` });
   res.send(`﻿${head.join(';')}\n${lines.join('\n')}`);
 }));
+
+// Mijozlar, kalendar, tijoriy takliflar, sotuv rejasi
+r.use(workspace);
 
 export default r;
