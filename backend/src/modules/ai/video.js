@@ -29,6 +29,7 @@ import { getSettingValue } from './ai-config.js';
 import { findCandidates, previewFile, trackFile, attribution, musicSources } from './music.js';
 import { detectScenes, detectBeats, transcribe, denoise, hyperframesRender, gsapFile, toolsStatus } from './video-tools.js';
 import { speak, ttsReady, cleanSpeech } from './tts.js';
+import { generateImage, imageGenInfo } from './image-gen.js';
 
 const run = promisify(execFile);
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -1591,6 +1592,7 @@ const STORY_GOLD = '&H005AE1F7&'; // #F7E15A → &HBBGGRR
 const COVER_SEC = 0.55; // muqova faqat birinchi lahzada (Reels/Telegram oldindan ko'rinishi uchun)
 const STORY_TAIL = 2.6; // oxirgi gapdan keyin logotip uchun vaqt
 const STORY_MAX_PHOTOS = 12;
+const STORY_MAX_GEN = 10; // bitta videoga ko'pi bilan shuncha yangi rasm generatsiya qilinadi
 const REPO_LOGO = fileURLToPath(new URL('../../../../admin/assets/logo.png', import.meta.url));
 
 /** Oq, shaffof fonli logotip: VIDEO_LOGO (tayyor PNG) yoki adminkadagi logotipdan (yashil fon olib tashlanadi) */
@@ -1722,9 +1724,17 @@ async function writeStoryAss(words, cover, file) {
 const storySchema = (n) => ({
   type: 'object',
   additionalProperties: false,
-  required: ['title', 'cover', 'lines', 'logo_from_line', 'post', 'music_brief'],
+  required: ['title', 'cover', 'new_images', 'lines', 'logo_from_line', 'post', 'music_brief'],
   properties: {
     music_brief: MUSIC_BRIEF,
+    new_images: {
+      type: 'array',
+      description: `Yangi yaratiladigan kadrlar (0–${STORY_MAX_GEN} ta). Ular M${n + 1}, M${n + 2}… raqamini oladi va shots ichida shu raqam bilan ishlatiladi`,
+      items: {
+        type: 'object', additionalProperties: false, required: ['prompt'],
+        properties: { prompt: { type: 'string', description: 'Rasm generatori uchun INGLIZCHA batafsil prompt: nima, qaysi plan (close-up / wide), material, rang, yorug‘lik, kamera burchagi' } },
+      },
+    },
     title: { type: 'string', description: 'Video nomi' },
     cover: {
       type: 'object', additionalProperties: false, required: ['top', 'accent', 'badge', 'bottom'],
@@ -1748,7 +1758,7 @@ const storySchema = (n) => ({
             items: {
               type: 'object', additionalProperties: false, required: ['media', 'from', 'move'],
               properties: {
-                media: { type: 'integer', description: `Material raqami (1–${n})` },
+                media: { type: 'integer', description: `Material raqami: mavjudlar 1–${n}, yangi yaratiladiganlar ${n + 1} dan boshlab` },
                 from: { type: 'number', description: 'Video bo‘lsa — eng chiroyli lahzaning boshlanishi, soniya; rasm bo‘lsa 0' },
                 move: { type: 'string', enum: MOVES, description: 'Rasm uchun kamera harakati' },
               },
@@ -1764,12 +1774,14 @@ const storySchema = (n) => ({
 
 async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, dir }) {
   if (!(await ttsReady())) throw new Error('Diktor o‘rnatilmagan — serverda: sudo bash deploy/install-video-tools.sh');
-  await say(chatId, `📥 Materiallar yuklanmoqda (${clips.length} ta video, ${photos.length} ta rasm)…`);
+  if (clips.length || photos.length) await say(chatId, `📥 Materiallar yuklanmoqda (${clips.length} ta video, ${photos.length} ta rasm)…`);
   const info = clips.length ? await loadClips(clips, dir) : [];
   for (const [i, c] of info.entries()) Object.assign(c, await sceneFrames(c, dir, i, 3));
   const pics = photos.length ? await loadPhotos(photos.slice(0, STORY_MAX_PHOTOS), dir) : [];
   const media = [...info.map((c) => ({ kind: 'video', clip: c })), ...pics.map((p) => ({ kind: 'photo', file: p.file, preview: p.preview }))];
-  if (media.length < 2) throw new Error('Kamida 2 ta material (rasm yoki video) yuboring — namunadagidek video uchun 6–12 ta yaxshi');
+  if (!media.length && !String(topic || '').trim()) throw new Error('Rasm yuborilmagan bo‘lsa — mavzu yoki ssenariy yozing, kadrlarni o‘zim yarataman');
+  const gen = await imageGenInfo();
+  const own = media.length;
   const { file: userMusic } = await resolveMusic(music, dir);
   const brand = await brandName();
 
@@ -1777,7 +1789,7 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
   const content = [{
     type: 'text',
     text: `RAHBAR KO‘RSATMASI (albatta bajar):\n${topic || 'Mebel sifati haqida premium Reels'}\n\nBrend: ${brand}\n\nMateriallar (${media.length} ta):\n`
-      + media.map((m, i) => `M${i + 1}: ${m.kind === 'video' ? `video, ${m.clip.duration.toFixed(1)} s` : 'rasm'}`).join('\n'),
+      + (media.length ? media.map((m, i) => `M${i + 1}: ${m.kind === 'video' ? `video, ${m.clip.duration.toFixed(1)} s` : 'rasm'}`).join('\n') : '(rahbar material yubormagan — barcha kadrlarni new_images orqali yarat)'),
   }];
   media.forEach((m, i) => {
     if (m.kind === 'photo') {
@@ -1801,6 +1813,9 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
       'KADRLAR: har gapga 1–2 kadr (gap 6 so‘zdan uzun bo‘lsa — 2 ta). Kadr gap ma’nosiga mos bo‘lsin (material haqida — faktura yaqin plani, furnitura — mexanizm, natija — umumiy interyer).',
       'Barcha materiallardan foydalan, bir xil materialni ketma-ket qo‘yma; eng chiroyli umumiy interyer — oxirgi gaplar uchun (unda logotip paydo bo‘ladi). Video uchun from — eng chiroyli harakat boshlanishi.',
       'Rasm uchun harakat: detal/faktura — zoom_in; keng interyer — pan_left yoki pan_right; baland shkaf — pan_up; ketma-ket kadrlarda almashtir.',
+      `YANGI KADRLAR: videoda 7–10 xil kadr bo‘lsin. Mavjud materiallar yetmasa (yoki yo‘q bo‘lsa) — yetishmaganini new_images bilan to‘ldir (ko‘pi bilan ${STORY_MAX_GEN} ta), ular M${media.length + 1} dan raqamlanadi.`,
+      'new_images promptlari: bitta brend uslubida — qorong‘i premium interyer, iliq yashirin LED, yong‘oq yog‘och, mat taupe fasad, marmar; har biri boshqa plan: material/faktura makro, qo‘l tortmani ochmoqda, furnitura (blum petlya, tortma mexanizmi), stoleshnitsa qirrasi, ichki yoritilgan javon, umumiy oshxona, yotoqxona, mehmonxona devor paneli.',
+      'Promptda matn, harf, logotip so‘rama; odam yuzi ko‘rinmasin (faqat qo‘l bo‘lishi mumkin). Rahbar rasm bergan bo‘lsa — yangi kadrlar ham o‘sha uslub va ranglarda bo‘lsin.',
       'MUQOVA: qisqa, kuchli va’da yoki savol (masalan top «Mebelning», accent «sifatini», badge «3 soniyada», bottom «qanday bilish mumkin?»).',
       MUSIC_RULE + ' Bu formatga — sokin, premium, kinematik fon (piano/ambient/cinematic), diktorga xalal bermasin.',
     ].join('\n'),
@@ -1811,6 +1826,26 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
     purpose: 'bot:story',
   });
 
+  const prompts = (plan.new_images || []).map((x) => String(x.prompt || '').trim()).filter(Boolean).slice(0, STORY_MAX_GEN);
+  if (prompts.length) {
+    await say(chatId, `🖼 ${prompts.length} ta kadr rasmi yaratilmoqda (${gen.label})…`);
+    let warned = false;
+    for (const [k, p] of prompts.entries()) {
+      try {
+        const r = await generateImage(p, 1000 + k);
+        const file = join(dir, `gen_img${k}.png`);
+        await writeFile(file, r.buf);
+        media.push({ kind: 'photo', file });
+        if (r.warn && !warned) { warned = true; await say(chatId, `ℹ️ ${escHtml(r.warn)} — bepul generatorga o‘tildi.`); }
+      } catch (e) {
+        console.error('[story img]', e.message);
+        if (!warned) { warned = true; await say(chatId, `⚠️ Rasm yaratilmadi: ${escHtml(e.message)}`); }
+        media.push(null); // raqamlash buzilmasin
+      }
+    }
+  }
+  const okMedia = media.filter(Boolean);
+  if (okMedia.length < 2) throw new Error(own ? 'Kadrlar yetarli emas — ko‘proq rasm yuboring' : 'Kadr rasmlari yaratilmadi — OpenAI kaliti va balansini tekshiring yoki rasm yuboring');
   const lines = (plan.lines || []).filter((l) => cleanSpeech(l.text)).slice(0, 14);
   if (lines.length < 2) throw new Error('Claude ssenariyni bermadi — ko‘rsatmani aniqroq yozib qayta urinib ko‘ring');
   await say(chatId, '🎙 Diktor ovozi yozilmoqda…');
@@ -1826,7 +1861,7 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
     cursor = idx + 1;
   }
   const total = timed[timed.length - 1].end + STORY_TAIL;
-  const pickMedia = (n, fallback) => media[Math.min(media.length, Math.max(1, Number(n) || fallback)) - 1];
+  const pickMedia = (n, fallback) => media[Math.min(media.length, Math.max(1, Number(n) || fallback)) - 1] || okMedia[(Number(n) || fallback) % okMedia.length];
 
   await say(chatId, `🎞 Kadrlar tayyorlanmoqda (${timed.length} ta gap)…`);
   const parts = [];
@@ -1834,12 +1869,12 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
   for (const [k, t] of timed.entries()) {
     const from = k === 0 ? 0 : Math.max(0, t.start - 0.12);
     const to = k === timed.length - 1 ? total : Math.max(from + 0.9, timed[k + 1].start - 0.12);
-    const shots = (t.shots.length ? t.shots : [{ media: (k % media.length) + 1, from: 0, move: MOVES[k % MOVES.length] }]).slice(0, 3);
+    const shots = (t.shots.length ? t.shots : [{ media: (k % okMedia.length) + 1, from: 0, move: MOVES[k % MOVES.length] }]).slice(0, 3);
     const n = Math.max(1, Math.min(shots.length, Math.floor((to - from) / 1.1)));
     const each = (to - from) / n;
     for (let j = 0; j < n; j++) {
       const s = shots[j];
-      const m = pickMedia(s.media, (used % media.length) + 1);
+      const m = pickMedia(s.media, (used % okMedia.length) + 1);
       const dur = Math.round(each * 1000) / 1000;
       parts.push(m.kind === 'video'
         ? await renderStoryClip(m.clip, s.from, dur, dir, used)
