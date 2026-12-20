@@ -9,7 +9,7 @@
 //  • Bitim summasi — buyurtma summasi (orders.total), buyurtma bo'lmasa lid summasi (leads.sum). Faqat sotuvlar qo'shiladi.
 //  • Kassa tushumi — transactions (category = 'sotuv'): pul haqiqatda kelgan sana bo'yicha. Bitim summasi bilan aralashtirilmaydi.
 import { all, get } from '../db/index.js';
-import { LEAD_STAGES } from './process.js';
+import { LEAD_STAGES, LEAD_STAGE_IDS } from './process.js';
 
 export const TZ = 'Asia/Tashkent';
 const DAY = 86_400_000;
@@ -59,7 +59,7 @@ export const conversion = (won, total) => (total ? Math.round((won / total) * 10
 /** SQL: bitim summasi (o — orders, l — leads) */
 export const DEAL_VALUE_SQL = 'COALESCE(NULLIF(o.total, 0), l.sum, 0)';
 
-const STAGE_IDS = LEAD_STAGES.map((s) => s.id);
+const STAGE_IDS = LEAD_STAGE_IDS; // jonli: ustun sozlamasi o'zgarsa yangilanadi
 /** Lid qaysi bosqichgacha yetgan (yo'qotilgan bo'lsa — qaysi bosqichda yo'qotilgan bo'lsa shu) */
 export function reachIndex(lead) {
   const st = lead.stage === 'lost' ? (lead.lost_from || 'new') : lead.stage;

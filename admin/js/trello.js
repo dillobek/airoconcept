@@ -18,10 +18,10 @@ export const tBoard = (lists, cls = '') => `<div class="tb ${cls}"><div class="t
  * id — data-list qiymati; color — tepadagi ingichka rang chizig'i; meta — sarlavha ostidagi kichik matn;
  * add — pastdagi «+ …» tugmasi (matn) yoki tayyor HTML (masalan, tezkor forma); drop — sudrab tashlash mumkinmi.
  */
-export function tList({ id, title, color = '', count = null, meta = '', cards = '', empty = '', add = '', drop = true, hint = '' }) {
+export function tList({ id, title, color = '', count = null, meta = '', cards = '', empty = '', add = '', drop = true, hint = '', head = '', ldrag = false }) {
   return `<section class="tl" data-list="${esc(id)}" ${drop ? 'data-drop="1"' : ''} style="${color ? `--lc:${color}` : ''}" aria-label="${esc(title)}">
-    <header class="tl-head" ${hint ? `title="${esc(hint)}"` : ''}>
-      <h3 class="tl-title">${esc(title)}</h3>${count !== null ? `<span class="tl-count">${count}</span>` : ''}
+    <header class="tl-head" ${hint ? `title="${esc(hint)}"` : ''} ${ldrag ? 'draggable="true" data-ldrag' : ''}>
+      <h3 class="tl-title">${esc(title)}</h3>${count !== null ? `<span class="tl-count">${count}</span>` : ''}${head}
     </header>
     ${meta ? `<div class="tl-meta">${meta}</div>` : ''}
     <div class="tl-cards">${cards || (empty ? `<div class="tl-empty">${empty}</div>` : '')}</div>
@@ -55,11 +55,24 @@ export const tAdd = (text = 'Kartochka qo‘shish', attrs = '') => `<button type
  * Sudrab o'tkazish va ochish.
  * onMove(cardId, fromListId, toListId) — kartochka boshqa ro'yxatga tashlanganda (Promise qaytarishi mumkin);
  * onOpen(cardId) — bosilganda yoki Enter.
+ * onListMove(listId, targetListId, after) — ustun sarlavhasidan sudrab boshqa ustun oldiga/ortiga qo'yilganda.
  */
-export function bindBoard(root, { onMove, onOpen } = {}) {
+export function bindBoard(root, { onMove, onOpen, onListMove } = {}) {
   const board = root.querySelector('.tb');
   if (!board) return;
   let dragFrom = null;
+  let listDrag = null;
+  const clearL = () => board.querySelectorAll('.l-before,.l-after').forEach((x) => x.classList.remove('l-before', 'l-after'));
+  if (onListMove) board.querySelectorAll('.tl-head[data-ldrag]').forEach((h) => {
+    h.addEventListener('dragstart', (e) => {
+      if (e.target !== h) return;
+      listDrag = h.closest('.tl');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/x-list', listDrag.dataset.list);
+      requestAnimationFrame(() => listDrag?.classList.add('l-dragging'));
+    });
+    h.addEventListener('dragend', () => { listDrag?.classList.remove('l-dragging'); listDrag = null; clearL(); });
+  });
   board.querySelectorAll('.tc').forEach((el) => {
     if (onOpen) {
       el.addEventListener('click', (e) => { if (!e.target.closest('button,a,input,select,textarea,label')) onOpen(el.dataset.card); });
@@ -76,8 +89,24 @@ export function bindBoard(root, { onMove, onOpen } = {}) {
       el.addEventListener('dragend', () => { el.classList.remove('dragging'); board.classList.remove('is-dragging'); board.querySelectorAll('.drag-over').forEach((x) => x.classList.remove('drag-over')); });
     }
   });
+  board.querySelectorAll('.tl').forEach((col) => {
+    if (!onListMove) return;
+    col.addEventListener('dragover', (e) => {
+      if (!listDrag || col === listDrag) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      const r = col.getBoundingClientRect(); const after = e.clientX > r.left + r.width / 2;
+      clearL(); col.classList.add(after ? 'l-after' : 'l-before');
+    });
+    col.addEventListener('drop', (e) => {
+      if (!listDrag) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      const after = col.classList.contains('l-after'); const id = listDrag.dataset.list;
+      clearL(); listDrag.classList.remove('l-dragging'); listDrag = null;
+      if (id !== col.dataset.list) onListMove(id, col.dataset.list, after);
+    });
+  });
   board.querySelectorAll('.tl[data-drop]').forEach((col) => {
-    col.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; col.classList.add('drag-over'); });
+    col.addEventListener('dragover', (e) => { if (listDrag) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; col.classList.add('drag-over'); });
     col.addEventListener('dragleave', (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('drag-over'); });
     col.addEventListener('drop', (e) => {
       e.preventDefault(); col.classList.remove('drag-over');

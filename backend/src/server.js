@@ -84,6 +84,12 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 });
 
 await initSchema();
+// CRM kanban ustunlari sozlamasi (nomi, rangi, tartibi, yashirilgani)
+try {
+  const { applyLeadStageConfig } = await import('./rules/process.js');
+  const row = await get(`SELECT value FROM settings WHERE key = 'crm_stages'`);
+  if (row?.value) applyLeadStageConfig(JSON.parse(row.value));
+} catch (e) { console.error('[crm_stages]', e.message); }
 await (await import('./modules/crm/sales.js')).migrateProcess();
 
 // Baza bo'sh bo'lsa, ogohlantiramiz

@@ -45,7 +45,7 @@ export function guessPosition(title = '', role = '') {
 
 // ---------------------------------------------------------------- Sotuv voronkasi (lid → 70% avans)
 // sla: shu bosqichda turish/keyingi harakatga maksimal vaqt (ms). steps: sxemadagi qadam raqamlari.
-export const LEAD_STAGES = [
+const DEFAULT_LEAD_STAGES = [
   {
     id: 'new', name: 'Yangi lid', phase: 1, steps: '1–2', owners: ['sales'], sla: 10 * 60_000, slaText: '10 daqiqa',
     goal: 'Tezkor aloqa o‘rnatish',
@@ -92,10 +92,59 @@ export const LEAD_STAGES = [
     todo: 'Avans tasdiqlandi — buyurtma paketi (chizma, spetsifikatsiya, to‘lov, muddat) ishlab chiqarishga topshirildi.',
   },
 ];
-export const LEAD_STAGE_IDS = LEAD_STAGES.map((s) => s.id);
-export const ACTIVE_LEAD_STAGES = LEAD_STAGE_IDS.filter((s) => s !== 'won');
+// ---------------------------------------------------------------- Kanban ustunlarini sozlash
+// Rahbar ustunlarni qayta nomlashi, rang berishi, o'rnini almashtirishi, yashirishi va yangi ustun qo'shishi mumkin.
+// Sozlama settings('crm_stages') da saqlanadi. Massivlar JOYIDA yangilanadi — import qilgan modullar ham yangisini ko'radi.
+// «Yangi lid» doim birinchi, «Shartnoma» va «70% avans — sotuv» doim oxirida (shartnoma → buyurtma → avans mantig'i).
+export const FIXED_LEAD_STAGES = ['new', 'contract', 'won'];
+export const DEFAULT_LEAD_STAGE_IDS = DEFAULT_LEAD_STAGES.map((s) => s.id);
+export const LEAD_STAGES = [];          // ko'rinadigan ustunlar, tartib bilan
+export const LEAD_STAGE_IDS = [];
+export const ACTIVE_LEAD_STAGES = [];
+export const HIDDEN_LEAD_STAGES = [];   // yashirilgan standart ustunlar (qaytarish mumkin)
+const CUSTOM_TEMPLATE = { phase: 2, steps: '', owners: ['sales'], sla: null, slaText: '', goal: '', todo: 'Kelishilgan ishni bajaring va keyingi harakat hamda muddatni belgilang.' };
+const cleanName = (v, d) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 60) || d;
+const cleanColor = (v) => (/^#[0-9a-f]{6}$/i.test(String(v || '')) ? String(v).toLowerCase() : null);
+
+/** cfg: { stages: [{ id, name, color, hidden }] } — tartib shu ro'yxat bo'yicha. Noto'g'ri qiymatlar e'tiborsiz qoladi. */
+export function normalizeLeadStageConfig(cfg) {
+  const list = Array.isArray(cfg?.stages) ? cfg.stages : [];
+  const seen = new Set();
+  const out = [];
+  for (const s of list) {
+    const id = String(s?.id || '');
+    const isDef = DEFAULT_LEAD_STAGE_IDS.includes(id);
+    if (!(isDef || /^c_[a-z0-9]{4,16}$/.test(id)) || seen.has(id)) continue;
+    seen.add(id);
+    const def = DEFAULT_LEAD_STAGES.find((x) => x.id === id);
+    out.push({ id, name: cleanName(s.name, def?.name || 'Yangi bosqich'), color: cleanColor(s.color), hidden: isDef && !FIXED_LEAD_STAGES.includes(id) ? !!s.hidden : false, custom: !isDef });
+  }
+  for (const d of DEFAULT_LEAD_STAGES) if (!seen.has(d.id)) out.push({ id: d.id, name: d.name, color: null, hidden: false, custom: false });
+  const mid = out.filter((s) => !FIXED_LEAD_STAGES.includes(s.id));
+  const pick = (id) => out.find((s) => s.id === id);
+  return { stages: [pick('new'), ...mid, pick('contract'), pick('won')] };
+}
+
+let CURRENT_STAGE_CFG = null;
+export const leadStageConfig = () => CURRENT_STAGE_CFG;
+export function applyLeadStageConfig(cfg) {
+  const n = normalizeLeadStageConfig(cfg);
+  CURRENT_STAGE_CFG = n;
+  const vis = []; const hid = [];
+  for (const s of n.stages) {
+    const base = DEFAULT_LEAD_STAGES.find((x) => x.id === s.id) || { ...CUSTOM_TEMPLATE, id: s.id };
+    const st = { ...base, name: s.name, color: s.color, custom: s.custom };
+    (s.hidden ? hid : vis).push(st);
+  }
+  LEAD_STAGES.splice(0, LEAD_STAGES.length, ...vis);
+  HIDDEN_LEAD_STAGES.splice(0, HIDDEN_LEAD_STAGES.length, ...hid);
+  LEAD_STAGE_IDS.splice(0, LEAD_STAGE_IDS.length, ...vis.map((s) => s.id));
+  ACTIVE_LEAD_STAGES.splice(0, ACTIVE_LEAD_STAGES.length, ...LEAD_STAGE_IDS.filter((s) => s !== 'won'));
+  return n;
+}
+applyLeadStageConfig(null);
 export const PHASES = { 1: 'Lid va birinchi aloqa', 2: 'O‘lchov va loyiha', 3: 'Taklif va muzokara', 4: 'Sotuv va topshirish' };
-export const leadStage = (id) => LEAD_STAGES.find((s) => s.id === id) || (id === 'lost' ? { id: 'lost', name: 'Yo‘qotilgan' } : { id, name: id });
+export const leadStage = (id) => LEAD_STAGES.find((s) => s.id === id) || HIDDEN_LEAD_STAGES.find((s) => s.id === id) || (id === 'lost' ? { id: 'lost', name: 'Yo‘qotilgan' } : { id, name: id });
 
 /** Bosqichga o'tishdan oldin to'ldirilishi shart bo'lgan maydonlar */
 export const NEED_LABELS = {

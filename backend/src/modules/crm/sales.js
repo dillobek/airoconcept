@@ -130,7 +130,9 @@ export async function moveLead(leadId, stage, user, { force = false, reason = nu
       next = reason === 'competitor' ? ['Keyingi loyiha bo‘yicha qayta aloqa', at18(180)]
         : reason === 'not_ready' ? ['Remont tugadimi — qayta aloqa', at18(60)] : [null, null];
       break;
-    default: break;
+    default: // rahbar qo'shgan ustun: keyingi harakat bo'sh qolmasin
+      next = [`«${leadStage(stage).name}» bo‘yicha keyingi harakat`, at18(1)];
+      break;
   }
   if (next) { set.next_action = next[0]; set.next_action_at = next[1]; }
   if (stage !== 'lost' && l.stage === 'lost') { set.lost_reason = null; set.lost_note = null; }
@@ -205,8 +207,9 @@ export async function recordContact(leadId, user, { outcome, text, nextAction, n
   await logActivity(l.id, user, outcome === 'note' ? 'note' : 'outcome', { outcome, text: [autoText, text?.trim()].filter(Boolean).join('. ') || null });
 
   // Yangi lid bilan gaplashilgan bo'lsa — kvalifikatsiya bosqichiga
-  if (l.stage === 'new' && ['talked', 'meeting'].includes(outcome)) await moveLead(l.id, 'contacted', user, { silent: true });
-  else if (l.stage === 'offer' && ['talked', 'meeting'].includes(outcome)) await moveLead(l.id, 'negotiation', user, { silent: true });
+  // avtomatik o'tish — faqat ustun yashirilmagan bo'lsa (kanban sozlamasi)
+  if (l.stage === 'new' && ['talked', 'meeting'].includes(outcome) && LEAD_STAGE_IDS.includes('contacted')) await moveLead(l.id, 'contacted', user, { silent: true });
+  else if (l.stage === 'offer' && ['talked', 'meeting'].includes(outcome) && LEAD_STAGE_IDS.includes('negotiation')) await moveLead(l.id, 'negotiation', user, { silent: true });
 
   emit('lead.contact', { actor: user, entity: 'lead', entityId: l.id, scope: 'crm', details: `${outcome}${autoText ? `: ${autoText}` : ''}` });
   return get('SELECT * FROM leads WHERE id = ?', l.id);

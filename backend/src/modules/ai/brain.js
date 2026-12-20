@@ -107,7 +107,7 @@ export async function scan() {
   }
 
   // 2) Keyingi harakat muddati o'tgan faol lidlar (Trello qoidasi: mas'ul + harakat + muddat)
-  for (const l of (await all(`SELECT * FROM leads WHERE stage IN ('contacted','measure','measured','design','offer','negotiation','contract') AND next_action_at IS NOT NULL AND next_action_at < ?`, new Date(now - 30 * 60_000).toISOString()))) {
+  for (const l of (await all(`SELECT * FROM leads WHERE stage NOT IN ('new','lost','won') AND next_action_at IS NOT NULL AND next_action_at < ?`, new Date(now - 30 * 60_000).toISOString()))) {
     const fu = ['offer', 'negotiation'].includes(l.stage);
     const n = Number(l.followups);
     // 4 ta follow-up javobsiz — yo'qotilgan deb belgilashni taklif qilish

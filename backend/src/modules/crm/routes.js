@@ -4,6 +4,7 @@ import { all, get, run, tx, nowIso } from '../../db/index.js';
 import { requireSection } from '../../core/auth.js';
 import { emit } from '../../core/events.js';
 import { SOURCES, leadView, orderView, monthStats } from '../../rules/domain.js';
+import { leadStageConfig, normalizeLeadStageConfig, applyLeadStageConfig, FIXED_LEAD_STAGES, leadStage } from '../../rules/process.js';
 import { LEAD_STAGES, PHASES, LOST_REASONS, PLAYBOOK, OUTCOMES, POSTPONE_DAYS, FOLLOWUP_DAYS, POSITIONS, NEED_LABELS, ADVANCE_SHARE } from '../../rules/process.js';
 import { moveLead, recordContact, recordPayment, pickAssignee, logActivity } from './sales.js';
 import { hasPerm } from '../../core/auth.js';
@@ -40,7 +41,8 @@ r.get('/board', wrap(async (req, res) => {
   const m = await monthStats();
   const staff = await all(`SELECT id, name, position, role FROM users WHERE active = 1 AND role != 'agent' ORDER BY name`);
   res.json({
-    stages: LEAD_STAGES.map((s) => ({ id: s.id, name: s.name, phase: s.phase, steps: s.steps, owners: s.owners.map((p) => POSITIONS[p]), slaText: s.slaText, goal: s.goal, todo: s.todo })),
+    canEditStages: hasPerm(req.user, 'settings'),
+    stages: LEAD_STAGES.map((s) => ({ id: s.id, name: s.name, color: s.color || null, custom: !!s.custom, phase: s.phase, steps: s.steps, owners: s.owners.map((p) => POSITIONS[p]), slaText: s.slaText, goal: s.goal, todo: s.todo })),
     phases: PHASES, sources: SOURCES, leads,
     lostReasons: LOST_REASONS, playbook: PLAYBOOK, outcomes: OUTCOMES, postponeDays: POSTPONE_DAYS, followupDays: FOLLOWUP_DAYS,
     readiness: READINESS, needLabels: NEED_LABELS, advanceShare: ADVANCE_SHARE,
@@ -131,6 +133,42 @@ r.patch('/leads/:id', wrap(async (req, res) => {
     emit('lead.updated', { actor: req.user, entity: 'lead', entityId: lead.id, scope: 'crm', details: Object.keys(set).join(',') });
   }
   res.json(leadView(await get(`${LEAD_SQL} WHERE l.id = ?`, lead.id)));
+}));
+
+// ---------------------------------------------------------------- Kanban ustunlari (bosqichlar) sozlamasi
+const stagesPayload = async () => {
+  const counts = Object.fromEntries((await all(`SELECT stage, COUNT(*) c FROM leads WHERE stage <> 'lost' GROUP BY stage`)).map((x) => [x.stage, Number(x.c)]));
+  return { fixed: FIXED_LEAD_STAGES, stages: leadStageConfig().stages.map((s) => ({ ...s, count: counts[s.id] || 0 })) };
+};
+r.get('/stages', wrap(async (req, res) => res.json(await stagesPayload())));
+
+// body: { stages: [{ id, name, color, hidden }], moveTo: { olibTashlanganUstun: yangiUstun } }
+r.put('/stages', wrap(async (req, res) => {
+  if (!hasPerm(req.user, 'settings')) return res.status(403).json({ error: 'Ustunlarni o‘zgartirish uchun «Sozlamalar» ruxsati kerak' });
+  const n = normalizeLeadStageConfig({ stages: req.body?.stages });
+  const visible = n.stages.filter((s) => !s.hidden).map((s) => s.id);
+  const nameOf = (id) => n.stages.find((s) => s.id === id)?.name || leadStage(id).name;
+  const moveTo = req.body?.moveTo || {};
+  const used = await all(`SELECT stage, COUNT(*) c FROM leads WHERE stage <> 'lost' GROUP BY stage`);
+  const moves = [];
+  for (const u of used) {
+    if (visible.includes(u.stage)) continue;
+    const to = moveTo[u.stage];
+    if (!visible.includes(to) || to === 'won') return res.status(400).json({ error: `«${leadStage(u.stage).name}» ustunida ${u.c} ta lid bor — ularni qaysi ustunga o‘tkazishni tanlang` });
+    moves.push([u.stage, to]);
+  }
+  const now = nowIso();
+  await tx(async () => {
+    for (const [from, to] of moves) {
+      await run(`INSERT INTO lead_activities (lead_id, user_id, kind, text) SELECT id, ?, 'stage', ? FROM leads WHERE stage = ?`,
+        req.user.id, `«${leadStage(from).name}» ustuni olib tashlandi → «${nameOf(to)}»`, from);
+      await run('UPDATE leads SET stage = ?, stage_at = ?, updated_at = ? WHERE stage = ?', to, now, now, from);
+    }
+    await run(`INSERT INTO settings (key, value) VALUES ('crm_stages', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, JSON.stringify(n));
+  });
+  applyLeadStageConfig(n);
+  emit('crm.stages_updated', { actor: req.user, entity: 'settings', entityId: null, scope: 'crm', details: visible.join(',') });
+  res.json(await stagesPayload());
 }));
 
 // Lidni butunlay o'chirish (xato kiritilgan, dubl). Buyurtmasi bo'lsa — avval buyurtma o'chiriladi (ERP).

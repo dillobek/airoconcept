@@ -14,6 +14,10 @@ export const STAGE_COLORS = {
   new: '#3B82F6', contacted: '#8B5CF6', measure: '#F59E0B', measured: '#F97316', design: '#EC4899',
   offer: '#06B6D4', negotiation: '#6366F1', contract: '#10B981', won: '#12968A', lost: '#94A3B8',
 };
+const DEF_COLORS = { ...STAGE_COLORS };
+const FIXED_STAGES = ['new', 'contract', 'won'];
+/** Ustun ranglari: rahbar tanlagan rang, bo'lmasa standart */
+function applyStageColors(stages) { for (const s of stages) STAGE_COLORS[s.id] = s.color || DEF_COLORS[s.id] || '#8590A2'; }
 const SRC_ICON = new Proxy({}, { get: (_, k) => srcIc(k) });
 const isMobile = () => document.documentElement.classList.contains('m');
 const initials = (n) => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
@@ -50,6 +54,7 @@ export async function renderCrm(root, ctx) {
     return;
   }
   [data, tips] = await Promise.all([api.get('/crm/board'), api.get('/agent/suggestions?scope=crm')]);
+  applyStageColors(data.stages);
   draw(root, ctx);
   if (sub === '3') openGuide();
   if (sub === '4') openLost();
@@ -133,15 +138,19 @@ function boardView(leads) {
         <input name="item" placeholder="Mebel turi" aria-label="Mebel" required>
         <div class="row"><button class="btn-t" type="submit">Lid qo‘shish</button><button class="btn-x" type="button" data-qclose aria-label="Yopish">${ic('x')}</button></div>
       </form>${tAdd('Lid qo‘shish', 'data-qopen')}` : '';
+    const canEdit = data.canEditStages && !isMobile();
     return tList({
       id: st.id, title: st.name, color: STAGE_COLORS[st.id], count: items.length,
-      hint: `${st.steps}-qadam · ${st.goal} · ${st.slaText}`,
+      hint: st.custom ? `${st.name}${canEdit ? ' · sarlavhadan sudrab o‘rnini almashtiring' : ''}` : `${st.steps}-qadam · ${st.goal} · ${st.slaText}${canEdit && !FIXED_STAGES.includes(st.id) ? ' · sarlavhadan sudrab o‘rnini almashtiring' : ''}`,
+      head: canEdit ? `<button type="button" class="tl-menu" data-stage-edit="${esc(st.id)}" aria-label="«${esc(st.name)}» ustunini tahrirlash" title="Ustunni tahrirlash">${ic('edit')}</button>` : '',
+      ldrag: canEdit && !FIXED_STAGES.includes(st.id),
       meta: total || late ? `${total ? `<b>${mln(total)}</b> so‘m` : ''}${late ? `${total ? ' · ' : ''}<em>${late} ta kech</em>` : ''}` : '',
       cards: items.map((l) => leadCard(l, isMobile())).join(''),
       empty: st.id === 'won' ? '70% avans tushgach o‘zi tushadi' : i === 0 ? 'Yangi lid yo‘q' : 'Kartochkani shu yerga sudrang',
       add,
     });
   });
+  if (data.canEditStages && !isMobile()) lists.push(`<button type="button" class="tl-new" data-stage-add>${ic('plus')}Yana ustun qo‘shish</button>`);
   return tBoard(lists, 'crm-tb');
 }
 
@@ -275,10 +284,133 @@ function bind(root, ctx) {
   bindBoard(root, {
     onOpen: (id) => openLead(Number(id), ctx),
     onMove: (id, from, to) => moveTo(Number(id), to, ctx),
+    onListMove: data.canEditStages ? (id, target, after) => moveList(id, target, after, ctx) : null,
   });
+  root.querySelectorAll('[data-stage-edit]').forEach((b) => (b.onclick = () => openStageEditor(ctx, { focus: b.dataset.stageEdit })));
+  root.querySelector('[data-stage-add]')?.addEventListener('click', () => openStageEditor(ctx, { add: true }));
 }
 
 /** Bosqichga o'tkazish; kerakli maydon yetishmasa — lid kartasi o'sha maydonlar bilan ochiladi */
+// =====================================================================================
+// Kanban ustunlarini sozlash: nom, rang, tartib, o'chirish (yashirish), yangi ustun
+// =====================================================================================
+async function saveStages(stages, moveTo, ctx, msg) {
+  await api.put('/crm/stages', { stages: stages.map(({ id, name, color, hidden }) => ({ id, name, color, hidden })), moveTo });
+  toast(msg);
+  await ctx.refresh();
+}
+
+// Sarlavhadan sudrab o'rnini almashtirish (Trello'dagidek)
+async function moveList(id, target, after, ctx) {
+  if (FIXED_STAGES.includes(target) && ((target === 'new' && !after) || (target !== 'new' && after) || target === 'won')) { toast('«Yangi lid» doim birinchi, «Shartnoma» va «Sotuv» doim oxirida turadi'); return; }
+  await act(null, async () => {
+    const cfg = await api.get('/crm/stages');
+    const list = cfg.stages.filter((s) => s.id !== id);
+    const item = cfg.stages.find((s) => s.id === id);
+    const at = list.findIndex((s) => s.id === target);
+    list.splice(at + (after ? 1 : 0), 0, item);
+    await saveStages(list, {}, ctx, `«${item.name}» ustuni ko‘chirildi`);
+  });
+}
+
+const COLOR_SET = ['#3B82F6', '#8B5CF6', '#F59E0B', '#F97316', '#EC4899', '#06B6D4', '#6366F1', '#10B981', '#12968A', '#EF4444', '#84CC16', '#64748B'];
+
+async function openStageEditor(ctx, { focus = null, add = false } = {}) {
+  let cfg;
+  try { cfg = await api.get('/crm/stages'); } catch (e) { toast(e.message); return; }
+  const rows = cfg.stages.map((s) => ({ ...s, color: s.color || DEF_COLORS[s.id] || '#8590A2', remove: false, moveTo: '' }));
+  const dlg = document.getElementById('modal');
+  const newId = () => `c_${Math.random().toString(36).slice(2, 10).replace(/[^a-z0-9]/g, '') || 'x' + Date.now().toString(36)}`;
+  if (add) { const i = rows.findIndex((r) => r.id === 'contract'); rows.splice(i, 0, { id: newId(), name: '', color: COLOR_SET[rows.length % COLOR_SET.length], hidden: false, custom: true, count: 0, remove: false, moveTo: '', fresh: true }); }
+
+  const live = () => rows.filter((r) => !r.hidden && !r.remove);
+  const render = () => {
+    const vis = rows.filter((r) => !r.hidden);
+    const hidden = rows.filter((r) => r.hidden);
+    const targets = live().filter((r) => r.id !== 'won');
+    dlg.innerHTML = `<form method="dialog" class="stg-ed">
+      <h2>Kanban ustunlari</h2>
+      <p class="muted" style="margin:-4px 0 12px;font-size:13px">Nomini va rangini o‘zgartiring, ↑↓ bilan o‘rnini almashtiring yoki o‘chiring. «Yangi lid» doim birinchi, «Shartnoma» va «70% avans — sotuv» doim oxirida turadi.</p>
+      <ol class="stg-list">${vis.map((r) => {
+        const fixed = FIXED_STAGES.includes(r.id);
+        const mid = vis.filter((x) => !FIXED_STAGES.includes(x.id));
+        const mi = mid.indexOf(r);
+        return `<li class="stg-row ${r.remove ? 'is-removed' : ''} ${focus === r.id ? 'is-focus' : ''}" data-row="${esc(r.id)}">
+          <input type="color" value="${esc(r.color)}" data-k="color" aria-label="Rang" ${r.remove ? 'disabled' : ''}>
+          <input class="stg-name" value="${esc(r.name)}" data-k="name" placeholder="Ustun nomi" maxlength="60" aria-label="Ustun nomi" ${r.remove ? 'disabled' : ''}>
+          <span class="stg-count" title="Ustundagi lidlar">${r.count || 0}</span>
+          ${fixed ? `<span class="stg-lock" title="Bu ustun jarayon mantig‘iga bog‘langan — faqat nomi va rangi o‘zgaradi">${ic('lock')}</span>`
+            : `<button type="button" class="icon-btn" data-up ${mi <= 0 || r.remove ? 'disabled' : ''} aria-label="Yuqoriga">↑</button><button type="button" class="icon-btn" data-down ${mi >= mid.length - 1 || r.remove ? 'disabled' : ''} aria-label="Pastga">↓</button>
+               ${r.remove ? '<button type="button" class="btn sm" data-undo>Qaytarish</button>' : `<button type="button" class="icon-btn danger" data-del aria-label="O‘chirish" title="O‘chirish">${ic('trash')}</button>`}`}
+          ${r.remove && r.count ? `<label class="stg-move">${r.count} ta lidni o‘tkazish: <select data-k="moveTo"><option value="">— ustunni tanlang —</option>${targets.map((t) => `<option value="${esc(t.id)}" ${r.moveTo === t.id ? 'selected' : ''}>${esc(t.name || 'Yangi ustun')}</option>`).join('')}</select></label>` : ''}
+        </li>`;
+      }).join('')}</ol>
+      <button type="button" class="tl-add stg-add" data-add>${ic('plus')}Ustun qo‘shish</button>
+      ${hidden.length ? `<div class="stg-hidden"><b>O‘chirilgan standart ustunlar</b>${hidden.map((r) => `<div class="stg-hrow"><span class="st-pill" style="--sc:${esc(r.color)}">${esc(r.name)}</span><button type="button" class="btn sm" data-restore="${esc(r.id)}">Qaytarish</button></div>`).join('')}</div>` : ''}
+      <div class="actions"><button class="btn" type="button" data-reset style="margin-right:auto">Standartga qaytarish</button><button class="btn" type="button" data-close>Bekor qilish</button><button class="btn primary" type="submit">Saqlash</button></div>
+    </form>`;
+    bindEd();
+  };
+  const rowOf = (el) => rows.find((r) => r.id === el.closest('[data-row]').dataset.row);
+  const swap = (r, dir) => {
+    const mid = rows.filter((x) => !x.hidden && !FIXED_STAGES.includes(x.id));
+    const other = mid[mid.indexOf(r) + dir];
+    if (!other) return;
+    const a = rows.indexOf(r); const b = rows.indexOf(other);
+    [rows[a], rows[b]] = [rows[b], rows[a]];
+    render();
+  };
+  const bindEd = () => {
+    const form = dlg.querySelector('form');
+    form.querySelectorAll('[data-k]').forEach((inp) => (inp.oninput = inp.onchange = () => {
+      const r = rowOf(inp); r[inp.dataset.k] = inp.value;
+      // nom o'zgarsa — «lidlarni o'tkazish» ro'yxatidagi nomi ham yangilansin
+      if (inp.dataset.k === 'name') form.querySelectorAll(`option[value="${r.id}"]`).forEach((o) => { o.textContent = r.name || 'Yangi ustun'; });
+    }));
+    form.querySelectorAll('[data-up]').forEach((b) => (b.onclick = () => swap(rowOf(b), -1)));
+    form.querySelectorAll('[data-down]').forEach((b) => (b.onclick = () => swap(rowOf(b), 1)));
+    form.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => {
+      const r = rowOf(b);
+      if (r.custom && !r.count) rows.splice(rows.indexOf(r), 1); else r.remove = true;
+      render();
+    }));
+    form.querySelectorAll('[data-undo]').forEach((b) => (b.onclick = () => { const r = rowOf(b); r.remove = false; r.moveTo = ''; render(); }));
+    form.querySelectorAll('[data-restore]').forEach((b) => (b.onclick = () => {
+      const r = rows.find((x) => x.id === b.dataset.restore); r.hidden = false;
+      rows.splice(rows.indexOf(r), 1); rows.splice(rows.findIndex((x) => x.id === 'contract'), 0, r); render();
+    }));
+    form.querySelector('[data-add]').onclick = () => {
+      rows.splice(rows.findIndex((x) => x.id === 'contract'), 0, { id: newId(), name: '', color: COLOR_SET[rows.length % COLOR_SET.length], hidden: false, custom: true, count: 0, remove: false, moveTo: '', fresh: true });
+      render(); const ins = dlg.querySelectorAll('.stg-name'); ins[ins.length - 3]?.focus();
+    };
+    form.querySelector('[data-reset]').onclick = () => {
+      if (!confirm('Ustunlar standart holatga qaytadi: standart nomlar, ranglar va tartib. Siz qo‘shgan ustunlar o‘chiriladi. Davom etasizmi?')) return;
+      const keep = rows.filter((r) => !r.custom);
+      for (const r of rows) if (r.custom) { r.remove = true; }
+      rows.forEach((r) => { if (!r.custom) { r.hidden = false; r.remove = false; r.color = DEF_COLORS[r.id] || r.color; r.name = ''; } });
+      const order = ['new', 'contacted', 'measure', 'measured', 'design', 'offer', 'negotiation', 'contract', 'won'];
+      keep.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+      rows.splice(0, rows.length, ...keep.slice(0, -2), ...rows.filter((r) => r.custom), ...keep.slice(-2));
+      render();
+    };
+    form.querySelector('[data-close]').onclick = () => dlg.close();
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const empty = live().find((r) => !r.name.trim() && r.custom);
+      if (empty) { toast('Yangi ustunga nom bering'); dlg.querySelector(`[data-row="${empty.id}"] .stg-name`)?.focus(); return; }
+      const need = rows.find((r) => r.remove && r.count && !r.moveTo);
+      if (need) { toast(`«${need.name}» ustunidagi ${need.count} ta lidni qaysi ustunga o‘tkazishni tanlang`); return; }
+      const moveTo = Object.fromEntries(rows.filter((r) => r.remove && r.count).map((r) => [r.id, r.moveTo]));
+      const stages = rows.filter((r) => !(r.remove && r.custom)).map((r) => ({ ...r, hidden: r.hidden || r.remove, color: String(r.color).toLowerCase() === String(DEF_COLORS[r.id] || '').toLowerCase() ? null : r.color }));
+      const btn = form.querySelector('[type=submit]'); btn.disabled = true;
+      try { await saveStages(stages, moveTo, ctx, 'Kanban ustunlari saqlandi'); dlg.close(); } catch (err) { toast(err.message || 'Xatolik'); } finally { btn.disabled = false; }
+    };
+  };
+  render();
+  dlg.showModal();
+  (dlg.querySelector('.is-focus .stg-name') || (add && [...dlg.querySelectorAll('.stg-name')].find((i) => !i.value)))?.focus();
+}
+
 async function moveTo(id, stage, ctx, btn = null) {
   const lead = data.leads.find((l) => l.id === id);
   if (btn) btn.disabled = true;
