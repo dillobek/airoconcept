@@ -7,6 +7,7 @@ import * as S from './service.js';
 import { ROLES, PERMISSIONS, userPerms } from '../../core/auth.js';
 import { audit } from '../../core/events.js';
 import { bossGenerate, chat as aiChat, opusMode } from '../ai/ai.js';
+import { codexLoggedIn } from '../ai/codex-sub.js';
 import { enqueueMontage, enqueueTalk, enqueueMotion, enqueueAiVideo, enqueueStory, ffmpegReady, musicAction, awaitingOwnMusic, musicOwnFile } from '../ai/video.js';
 import { ttsReady } from '../ai/tts.js';
 import { videoGenReady } from '../ai/video-gen.js';
@@ -167,10 +168,12 @@ export function createBossBot({ token, apiRoot }) {
   const VOICE_NEXT = { none: 'female', female: 'male', male: 'none' };
   const vidKb = (mode = 'clips', voice = 'none') => {
     const k = new InlineKeyboard();
-    if (mode === 'clips' || mode === 'motion' || mode === 'story') k.text(VOICE_LABEL[voice] || VOICE_LABEL.none, 'vid:voice').row();
+    if (mode === 'clips' || mode === 'motion' || isStory(mode)) k.text(VOICE_LABEL[voice] || VOICE_LABEL.none, 'vid:voice').row();
     return k.text(mode === 'clips' || mode === 'talk' ? '✅ Montaj qilish' : '✅ Video yasash', 'vid:go').text('✖️ Bekor', 'vid:cancel');
   };
+  const isStory = (m) => m === 'story' || m === 'storyanim';
   const MODE_INFO = {
+    storyanim: `🎬 Animatsion hikoya — kadrlar harakatlanadi, diktor hikoya qilib beradi\n\n1️⃣ Mavzu yoki diktor matnini yozing — masalan: «Shkafimizning 5 ta sirli funksiyasi» yoki «Oshxona qanday ishlaydi».\n2️⃣ Rasm — ixtiyoriy (yuborsangiz uslubi shunga moslanadi).\n3️⃣ 🎵 Fon musiqasi — ixtiyoriy.\n4️⃣ «🎙 Diktor» — Madina yoki Sardor.\n5️⃣ «✅ Video yasash» ni bosing.\n\nNatija: kadrlarni OpenAI chizadi va ular harakatlanadi — shkaf eshiklari ochiladi, tortmalar chiqadi, kiyim lifti tushadi, ichki yoritish yonadi. Hikoyani GPT Astra yozadi, diktor o‘qiydi, so‘zma-so‘z subtitr, logotip va chaqiriq. Google «AI video» kaliti ulangan bo‘lsa — harakatlar haqiqiy AI video bo‘ladi; aks holda «yopiq → ochiq» kalit kadrlar orasida silliq animatsiya.`,
     story: `🎞 Hikoya Reels — diktor + so‘zma-so‘z subtitr (namuna uslubi)\n\n1️⃣ Rasm/video — ixtiyoriy: yubormasangiz, kadrlarni o‘zim yarataman (OpenAI rasm generatori); yuborsangiz — sizning mebelingiz ishlatiladi, yetmaganini yarataman.\n2️⃣ Mavzu yoki tayyor diktor matnini yozing — masalan: «Mebel sifatini 3 soniyada qanday bilish mumkin», yoki o‘z matningizni to‘liq yozing.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy, aks holda sokin premium musiqa namunalarini yuboraman.\n4️⃣ «🎙 Diktor» — Madina yoki Sardor ovozi.\n5️⃣ «✅ Video yasash» ni bosing.\n\nNatija: boshida muqova (sarlavha + sariq plashka), har gapga yangi kadr sekin yaqinlashish bilan, markazda katta serif subtitr — so‘zlar diktor aytgan sari chiqadi, aytilayotgan so‘z oltin rangda yonadi, burchakda logotip, oxirida logotip yorishib paydo bo‘ladi va chaqiriq. Muqova alohida rasm qilib ham yuboriladi.`,
     clips: `✂️ Gapirmasdan olingan kliplardan premium montaj (GPT Astra)\n\n1️⃣ Kliplarni yuboring — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha (ishlab chiqarish, mahsulot, interyer).\n2️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy: yubormasangiz, mos musiqa namunalarini yuboraman — eshitib tanlaysiz, kesishlar shu musiqa ritmiga moslanadi.\n3️⃣ Ko‘rsatma yozing («Ishlab chiqarish tarixi kabi obzor») — bir necha xabar bo‘lsa ham hammasi saqlanadi.\n4️⃣ Xohlasangiz «🎙 Diktor» tugmasi bilan o‘zbekcha diktor ovozini yoqing.\n5️⃣ «✅ Montaj qilish» ni bosing.\n\nClaude har sahnani ko‘rib eng yaxshi kadrlarni tanlaydi va jarayon tartibida joylaydi. Titroq kadrlar barqarorlashtiriladi, brend rangi beriladi, animatsiyali intro va chaqiriq kartochkasi qo‘shiladi.`,
     talk: `🗣 Gapirib olingan video (GPT Astra)\n\n1️⃣ Gapirayotgan videoni yuboring (usta, menejer, mijoz fikri) — ${MAX_CLIPS} tagacha, har biri ${MAX_CLIP_MB} MB gacha.\n2️⃣ Xohlasangiz qo‘shimcha kadrlar (mahsulot, jarayon) ham yuboring — gap mavzusiga mos joylarga qo‘yiladi.\n3️⃣ 🎵 Fon musiqasi (mp3) — ixtiyoriy, aks holda namunalar yuboraman.\n4️⃣ Ko‘rsatma yozing («30 soniyalik, oshxona afzalliklari haqida»).\n5️⃣ «✅ Montaj qilish» ni bosing.\n\nNutq so‘zma-so‘z o‘qiladi: pauzalar, «ee»lar va qayta aytilgan joylar kesiladi, ovoz shovqindan tozalanadi, karaoke-subtitr va chaqiriq kartochkasi qo‘yiladi.`,
@@ -181,6 +184,7 @@ export function createBossBot({ token, apiRoot }) {
     dialogs.delete(ctx.chat.id);
     const kb = new InlineKeyboard()
       .text('🎞 Hikoya Reels — diktor + subtitr', 'vmode:story').row()
+      .text('🎬 Animatsion hikoya — harakatli kadrlar', 'vmode:storyanim').row()
       .text('✂️ Kliplardan montaj (gapirmasdan)', 'vmode:clips').row()
       .text('🗣 Gapirib olingan video', 'vmode:talk').row()
       .text('✨ Animatsion video — Claude', 'vmode:motion');
@@ -193,22 +197,22 @@ export function createBossBot({ token, apiRoot }) {
     const d = getDialog(ctx.chat.id);
     if (d?.step !== 'video') return answer(ctx, 'Video oynasi yopilgan');
     let next = VOICE_NEXT[d.voice || 'none'];
-    if (d.mode === 'story' && next === 'none') next = 'female'; // hikoya diktorsiz bo'lmaydi
+    if (isStory(d.mode) && next === 'none') next = 'female'; // hikoya diktorsiz bo'lmaydi
     if (next !== 'none' && !(await ttsReady())) return answer(ctx, 'Diktor o‘rnatilmagan: serverda deploy/install-video-tools.sh ni ishga tushiring');
     d.voice = next; d.ts = Date.now();
     await answer(ctx, VOICE_LABEL[next]);
     await ctx.editMessageReplyMarkup({ reply_markup: vidKb(d.mode, d.voice) }).catch(() => {});
   }));
-  bot.callbackQuery(/^vmode:(story|clips|talk|motion|ai)$/, safe(async (ctx) => {
+  bot.callbackQuery(/^vmode:(storyanim|story|clips|talk|motion|ai)$/, safe(async (ctx) => {
     await answer(ctx);
     const mode = ctx.match[1];
     if (mode === 'ai' && !(await videoGenReady())) {
       return edit(ctx, '🤖 «AI video — Gemini» ulanmagan (bu pullik, ixtiyoriy rejim).\n\nAnimatsiya uchun «🎥 Video yasash» → «✨ Animatsion video — Claude» ni tanlang: uni Claude o‘zi yozadi, bepul.');
     }
-    if (mode === 'story' && !(await ttsReady())) {
+    if (isStory(mode) && !(await ttsReady())) {
       return edit(ctx, '🎞 Hikoya Reels uchun diktor kerak — serverda: sudo bash /opt/airoconcept/deploy/install-video-tools.sh');
     }
-    const voice = mode === 'story' ? 'female' : 'none';
+    const voice = isStory(mode) ? 'female' : 'none';
     setDialog(ctx.chat.id, { step: 'video', mode, clips: [], photos: [], topic: '', voice });
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
     await ctx.reply(MODE_INFO[mode], { reply_markup: vidKb(mode, voice) });
@@ -250,7 +254,7 @@ export function createBossBot({ token, apiRoot }) {
     }
     const v = m.video || m.animation || (m.document?.mime_type?.startsWith('video/') ? m.document : null);
     if (!v) return ctx.reply('❗ Bu fayl turi qabul qilinmaydi. Video, rasm yoki musiqa (audio) yuboring.');
-    if (!isClips && d.mode !== 'story') return ctx.reply('❗ Bu rejimda rasm kerak. Kliplar uchun «🎥 Video yasash» → «✂️ Kliplardan montaj» ni tanlang.');
+    if (!isClips && !isStory(d.mode)) return ctx.reply('❗ Bu rejimda rasm kerak. Kliplar uchun «🎥 Video yasash» → «✂️ Kliplardan montaj» ni tanlang.');
     if (v.file_size && v.file_size > MAX_CLIP_MB * 1024 * 1024) return ctx.reply(`❗ Klip ${MAX_CLIP_MB} MB dan katta — Telegram botga bunday faylni bermaydi. Qisqartirib yuboring.`);
     if (d.clips.length >= MAX_CLIPS) return ctx.reply(`❗ Ko‘pi bilan ${MAX_CLIPS} ta klip. «✅ Montaj qilish» ni bosing.`);
     d.clips.push({ fileId: v.file_id }); d.ts = Date.now();
@@ -265,23 +269,23 @@ export function createBossBot({ token, apiRoot }) {
     if ((mode === 'clips' || mode === 'talk') && !d.clips.length) return ctx.reply('❗ Avval kamida bitta video klip yuboring.');
     if (mode === 'motion' && !d.photos.length && !d.topic) return ctx.reply('❗ Ssenariy yoki ko‘rsatma yozing (rasm ixtiyoriy).');
     if (mode === 'ai' && !d.photos.length && !d.topic) return ctx.reply('❗ Avval qanday video kerakligini yozing (yoki rasm yuboring).');
-    if (mode === 'story' && !d.clips.length && !d.photos.length && !d.topic) return ctx.reply('❗ Mavzu yoki diktor matnini yozing — kadrlarni o‘zim yarataman (rasm ixtiyoriy).');
-    if (!(await opusMode())) throw S.err('Claude ulanmagan: Adminka → Sozlamalar → AI ulanishlarida Claude API kaliti yoki Claude obunasini ulang');
+    if (isStory(mode) && !d.clips.length && !d.photos.length && !d.topic) return ctx.reply('❗ Mavzu yoki diktor matnini yozing — kadrlarni o‘zim yarataman (rasm ixtiyoriy).');
+    if (!(await opusMode()) && !codexLoggedIn()) throw S.err('AI ulanmagan: Adminka → Sozlamalar → AI ulanishlarida «Codex obuna» (ChatGPT Plus) yoki Claude ni ulang');
     if (!(await ffmpegReady())) throw S.err('Serverda ffmpeg o‘rnatilmagan (apt install ffmpeg fonts-dejavu-core)');
     if (mode === 'ai' && !(await videoGenReady())) throw S.err('AI video kaliti ulanmagan: Adminka → Sozlamalar → AI ulanishlari → «AI video»');
     const voice = d.voice && d.voice !== 'none' ? d.voice : null;
     const args = { chatId: ctx.chat.id, topic: d.topic, music: d.music || null };
-    const { position } = mode === 'story' ? enqueueStory({ ...args, clips: d.clips, photos: d.photos, voice })
+    const { position } = isStory(mode) ? enqueueStory({ ...args, clips: d.clips, photos: d.photos, voice, animated: mode === 'storyanim' })
       : mode === 'motion' ? enqueueMotion({ ...args, photos: d.photos, voice })
       : mode === 'ai' ? enqueueAiVideo({ ...args, photos: d.photos })
         : mode === 'talk' ? enqueueTalk({ ...args, clips: d.clips })
           : enqueueMontage({ ...args, clips: d.clips, voice });
-    const what = mode === 'story' ? `hikoya Reels, ${d.photos.length} ta rasm, ${d.clips.length} ta video` : mode === 'motion' ? `motion video, ${d.photos.length} ta rasm` : mode === 'ai' ? `AI video, ${d.photos.length} ta rasm`
+    const what = isStory(mode) ? `${mode === 'storyanim' ? 'animatsion hikoya' : 'hikoya Reels'}, ${d.photos.length} ta rasm, ${d.clips.length} ta video` : mode === 'motion' ? `motion video, ${d.photos.length} ta rasm` : mode === 'ai' ? `AI video, ${d.photos.length} ta rasm`
       : mode === 'talk' ? `gapirilgan video, ${d.clips.length} ta klip` : `${d.clips.length} ta klip`;
     audit(ctx.boss, 'ai.video', 'ai', null, `${what}${voice ? ', diktor' : ''} (rahbar boti)`);
     dialogs.delete(ctx.chat.id);
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
-    const label = mode === 'story' ? 'Hikoya Reels' : mode === 'ai' ? 'AI video yaratish' : mode === 'motion' ? 'Animatsion video' : mode === 'talk' ? 'Gapirilgan video montaji' : 'Montaj';
+    const label = mode === 'storyanim' ? 'Animatsion hikoya' : isStory(mode) ? 'Hikoya Reels' : mode === 'ai' ? 'AI video yaratish' : mode === 'motion' ? 'Animatsion video' : mode === 'talk' ? 'Gapirilgan video montaji' : 'Montaj';
     await ctx.reply(`🎬 ${label} boshlandi${position > 1 ? ` (navbatda ${position}-o‘rin)` : ''}. ${mode === 'ai' || mode === 'talk' ? 'Bu 5–15 daqiqa olishi mumkin' : 'Bir necha daqiqada'} — tayyor video shu yerga keladi.`);
   }));
 

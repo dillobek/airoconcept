@@ -142,3 +142,63 @@ export async function generateImage(prompt, seed = 1) {
     throw err || e;
   }
 }
+
+// ---------------------------------------------------------------- Kalit kadr: o'sha rasmning «keyingi holati»
+// Hikoya animatsiyasi uchun: boshlang'ich rasm (masalan yopiq shkaf) → o'sha sahna, o'sha kamera, faqat harakat
+// natijasi o'zgargan (eshiklar ochilgan, tortma chiqqan, yoritish yongan). Ikki kadr orasida keyin silliq o'tish qilinadi.
+const EDIT_RULE = 'Keep EXACTLY the same scene, camera angle, framing, lens, lighting, materials and colors as the input image. '
+  + 'Change only this: ';
+
+async function openaiEdit(buf, prompt, { key, base }) {
+  const own = (await getSettingValue('ai_image_model')) || process.env.VIDEO_IMAGE_MODEL;
+  const models = own ? [own] : openaiModelOk ? [openaiModelOk] : OPENAI_MODELS;
+  let last = null;
+  for (const model of models) {
+    const form = new FormData();
+    form.append('model', model);
+    form.append('image[]', new Blob([buf], { type: 'image/png' }), 'start.png');
+    form.append('prompt', `${EDIT_RULE}${prompt}. No text, no logos.`.slice(0, 3800));
+    form.append('size', '1024x1536');
+    form.append('quality', 'high');
+    form.append('n', '1');
+    const res = await fetch(`${base.replace(/\/$/, '')}/images/edits`, {
+      method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(4 * 60_000),
+    });
+    const data = await res.json().catch(() => ({}));
+    const b64 = data?.data?.[0]?.b64_json;
+    if (res.ok && b64) return Buffer.from(b64, 'base64');
+    const url = data?.data?.[0]?.url;
+    if (res.ok && url) return Buffer.from(await (await fetch(url)).arrayBuffer());
+    const msg = data?.error?.message || `HTTP ${res.status}`;
+    last = new Error(`OpenAI rasm tahriri (${model}): ${msg}`.slice(0, 260));
+    if (!(res.status === 404 || /model/i.test(msg))) break;
+  }
+  throw last;
+}
+
+async function geminiEdit(buf, prompt, key) {
+  const model = await geminiImageModel(key);
+  if (!model) throw new Error('Gemini kalitida rasm modeli topilmadi');
+  const res = await fetch(`${BASE}/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({
+      contents: [{ parts: [{ inlineData: { mimeType: 'image/png', data: buf.toString('base64') } }, { text: `${EDIT_RULE}${prompt}. No text, no logos.` }] }],
+      generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '9:16' } },
+    }),
+    signal: AbortSignal.timeout(3 * 60_000),
+  });
+  const data = await res.json().catch(() => ({}));
+  const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+  if (!res.ok || !part) throw new Error(`Gemini rasm tahriri: ${data?.error?.message || data?.candidates?.[0]?.finishReason || res.status}`.slice(0, 200));
+  return Buffer.from(part.inlineData.data, 'base64');
+}
+
+/** Rasmning keyingi holati (OpenAI → Gemini). Bepul generator tahrirlay olmaydi — unda xato. @returns Buffer */
+export async function editImage(buf, prompt) {
+  const { openai, gemini } = await imageGenInfo();
+  let err = null;
+  if (openai) { try { return await openaiEdit(buf, prompt, await openaiKey()); } catch (e) { console.error('[image-edit:openai]', e.message); err = e; } }
+  if (gemini) { try { return await geminiEdit(buf, prompt, (await videoGenConfig()).key); } catch (e) { console.error('[image-edit:gemini]', e.message); err = e; } }
+  throw err || new Error('Rasm tahriri uchun OpenAI (Codex API) yoki Gemini kaliti kerak');
+}

@@ -29,7 +29,7 @@ import { getSettingValue } from './ai-config.js';
 import { findCandidates, previewFile, trackFile, attribution, musicSources } from './music.js';
 import { detectScenes, detectBeats, transcribe, denoise, hyperframesRender, gsapFile, toolsStatus } from './video-tools.js';
 import { speak, ttsReady, cleanSpeech } from './tts.js';
-import { generateImage, imageGenInfo } from './image-gen.js';
+import { generateImage, imageGenInfo, editImage } from './image-gen.js';
 
 const run = promisify(execFile);
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -1593,6 +1593,9 @@ const COVER_SEC = 0.55; // muqova faqat birinchi lahzada (Reels/Telegram oldinda
 const STORY_TAIL = 2.6; // oxirgi gapdan keyin logotip uchun vaqt
 const STORY_MAX_PHOTOS = 12;
 const STORY_MAX_GEN = 10; // bitta videoga ko'pi bilan shuncha yangi rasm generatsiya qilinadi
+const STORY_MAX_ANIM = 6; // shundan nechtasi harakatga keltiriladi (har biri +1 rasm tahriri yoki AI video — pullik)
+const STORY_MAX_AI_VIDEO = Number(process.env.STORY_MAX_AI_VIDEO || 4); // haqiqiy AI video (Gemini Omni) ko'pi bilan
+const STORY_ACTIONS = ['none', 'doors_open', 'drawer_out', 'lift_down', 'light_on', 'reveal'];
 const REPO_LOGO = fileURLToPath(new URL('../../../../admin/assets/logo.png', import.meta.url));
 
 /** Oq, shaffof fonli logotip: VIDEO_LOGO (tayyor PNG) yoki adminkadagi logotipdan (yashil fon olib tashlanadi) */
@@ -1634,6 +1637,34 @@ async function renderStoryStill(file, dur, move, dir, i) {
   await run(FFMPEG, ['-y', '-v', 'error', '-i', file,
     '-f', 'lavfi', '-t', dur.toFixed(2), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
     '-filter_complex', fc, '-map', '[v]', '-map', '1:a:0',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-r', '30',
+    '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-t', dur.toFixed(2), out], { timeout: 5 * 60_000 });
+  return out;
+}
+
+/**
+ * Harakat animatsiyasi (AI video kaliti bo'lmasa): boshlang'ich holat (yopiq) → tugagan holat (ochiq).
+ * Kamera ikkala kadrda uzluksiz bir xil harakatlanadi, o'rtada holatlar silliq almashadi — eshik/tortma ochilgandek.
+ */
+async function renderStoryMorph(fileA, fileB, dur, move, dir, i) {
+  const out = join(dir, `story${i}.mp4`);
+  const N = Math.round(dur * 30) + 2;
+  const off = Math.max(0.3, dur * 0.28);
+  const tr = Math.max(0.4, Math.min(dur * 0.5, dur - off - 0.25));
+  const offF = Math.round(off * 30);
+  const BW = W * 2, BH = H * 2;
+  const zp = (shift) => {
+    const m = storyMove(move === 'zoom_out' ? 'zoom_out' : 'zoom_in', N);
+    const fix = (e) => e.replaceAll('on/', `(on+${shift})/`);
+    return `zoompan=z='${fix(m.z)}':x='${m.x}':y='${m.y}':d=${N}:s=${W}x${H}:fps=30`;
+  };
+  const pre = `scale=${BW}:${BH}:force_original_aspect_ratio=increase,crop=${BW}:${BH},setsar=1,format=yuv420p`;
+  const fc = `[0:v]${pre},${zp(0)},trim=duration=${dur.toFixed(3)},setpts=PTS-STARTPTS[a];`
+    + `[1:v]${pre},${zp(offF)},trim=duration=${dur.toFixed(3)},setpts=PTS-STARTPTS[b];`
+    + `[a][b]xfade=transition=fade:duration=${tr.toFixed(3)}:offset=${off.toFixed(3)},${grade()}[v]`;
+  await run(FFMPEG, ['-y', '-v', 'error', '-i', fileA, '-i', fileB,
+    '-f', 'lavfi', '-t', dur.toFixed(2), '-i', 'anullsrc=channel_layout=stereo:sample_rate=44100',
+    '-filter_complex', fc, '-map', '[v]', '-map', '2:a:0',
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p', '-r', '30',
     '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-t', dur.toFixed(2), out], { timeout: 5 * 60_000 });
   return out;
@@ -1747,8 +1778,13 @@ const storySchema = (n) => ({
       type: 'array',
       description: `Yangi yaratiladigan kadrlar (0–${STORY_MAX_GEN} ta). Ular M${n + 1}, M${n + 2}… raqamini oladi va shots ichida shu raqam bilan ishlatiladi`,
       items: {
-        type: 'object', additionalProperties: false, required: ['prompt'],
-        properties: { prompt: { type: 'string', description: 'Rasm generatori uchun INGLIZCHA batafsil prompt: nima, qaysi plan (close-up / wide), material, rang, yorug‘lik, kamera burchagi' } },
+        type: 'object', additionalProperties: false, required: ['prompt', 'action', 'end_prompt', 'video_prompt'],
+        properties: {
+          prompt: { type: 'string', description: 'Rasm generatori uchun INGLIZCHA batafsil prompt: nima, qaysi plan (close-up / wide), material, rang, yorug‘lik, kamera burchagi. Harakat bo‘lsa — BOSHLANG‘ICH holat (masalan eshiklar yopiq)' },
+          action: { type: 'string', enum: STORY_ACTIONS, description: 'Kadrdagi harakat: doors_open — shkaf/javon eshiklari ochiladi; drawer_out — tortma chiqadi; lift_down — pantograf (kiyim lifti) tushadi; light_on — ichki LED yonadi; reveal — boshqa o‘zgarish; none — harakatsiz' },
+          end_prompt: { type: 'string', description: 'INGLIZCHA: harakat tugagandagi holat — faqat nima o‘zgargani (masalan «the wardrobe doors are now fully open, revealing illuminated shelves with neatly folded clothes»). none bo‘lsa bo‘sh' },
+          video_prompt: { type: 'string', description: 'INGLIZCHA: AI video uchun harakat tavsifi (masalan «the hinged walnut doors slowly and smoothly swing open, static camera with a gentle push-in, no people»). none bo‘lsa bo‘sh' },
+        },
       },
     },
     title: { type: 'string', description: 'Video nomi' },
@@ -1790,7 +1826,8 @@ const storySchema = (n) => ({
   },
 });
 
-async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, dir }) {
+async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, dir, animated = false }) {
+  const maxAnim = animated ? STORY_MAX_GEN : STORY_MAX_ANIM;
   if (!(await ttsReady())) throw new Error('Diktor o‘rnatilmagan — serverda: sudo bash deploy/install-video-tools.sh');
   if (clips.length || photos.length) await say(chatId, `📥 Materiallar yuklanmoqda (${clips.length} ta video, ${photos.length} ta rasm)…`);
   const info = clips.length ? await loadClips(clips, dir) : [];
@@ -1839,6 +1876,9 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
       'Rasm uchun harakat: detal/faktura — zoom_in; keng interyer — pan_left yoki pan_right; baland shkaf — pan_up; ketma-ket kadrlarda almashtir.',
       `YANGI KADRLAR: videoda 7–10 xil kadr bo‘lsin. Mavjud materiallar yetmasa (yoki yo‘q bo‘lsa) — yetishmaganini new_images bilan to‘ldir (ko‘pi bilan ${STORY_MAX_GEN} ta), ular M${media.length + 1} dan raqamlanadi.`,
       'new_images promptlari: bitta brend uslubida — qorong‘i premium interyer, iliq yashirin LED, yong‘oq yog‘och, mat taupe fasad, marmar; har biri boshqa plan: material/faktura makro, qo‘l tortmani ochmoqda, furnitura (blum petlya, tortma mexanizmi), stoleshnitsa qirrasi, ichki yoritilgan javon, umumiy oshxona, yotoqxona, mehmonxona devor paneli.',
+      `ANIMATSIYA: yangi kadrlardan kamida 4 tasi (ko‘pi bilan ${maxAnim}) HARAKATLI bo‘lsin — shkaf eshiklari ochiladi, tortma chiqadi, kiyim lifti tushadi, ichki yoritish yonadi. Bunday kadr prompti boshlang‘ich holatni (yopiq), end_prompt — tugagan holatni (ochiq) tasvirlaydi, sahna va kamera bir xil qoladi.`,
+      'Harakatli kadrni diktor shu harakatni aytayotgan gapga qo‘y (masalan «Eshiklar ovozsiz va silliq ochiladi»), unga yetarli vaqt ber: shu gapda faqat bitta kadr bo‘lsin. Hikoya animatsiya orqali aytilsin: yopiq → ochiq → ichki qulaylik → natija.',
+      ...(animated ? ['ANIMATSION HIKOYA REJIMI: butun video harakatli kadrlardan iborat bo‘lsin — new_images ning deyarli hammasida action (none emas), 8–10 ta kadr; hikoya mebel «jonlanib» o‘z funksiyalarini ko‘rsatayotgandek aytilsin (eshik ochiladi → ichida yoritilgan javonlar → tortma chiqadi → lift tushadi → natija). Rahbar rasm bergan bo‘lsa ham yangi kadrlar shu mebel uslubida yaratiladi.'] : []),
       'Promptda matn, harf, logotip so‘rama; odam yuzi ko‘rinmasin (faqat qo‘l bo‘lishi mumkin). Rahbar rasm bergan bo‘lsa — yangi kadrlar ham o‘sha uslub va ranglarda bo‘lsin.',
       'MUQOVA: qisqa, kuchli va’da yoki savol (masalan top «Mebelning», accent «sifatini», badge «3 soniyada», bottom «qanday bilish mumkin?»).',
       MUSIC_RULE + ' Bu formatga — sokin, premium, kinematik fon (piano/ambient/cinematic), diktorga xalal bermasin.',
@@ -1850,16 +1890,46 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
     purpose: 'bot:story',
   });
 
-  const prompts = (plan.new_images || []).map((x) => String(x.prompt || '').trim()).filter(Boolean).slice(0, STORY_MAX_GEN);
+  const newImgs = (plan.new_images || []).filter((x) => String(x.prompt || '').trim()).slice(0, STORY_MAX_GEN);
+  const prompts = newImgs.map((x) => String(x.prompt).trim());
+  let animLeft = maxAnim;
+  let aiLeft = STORY_MAX_AI_VIDEO;
+  const vgen = await import('./video-gen.js');
+  const realVideo = await vgen.videoGenReady();
+  let animWarned = false;
   if (prompts.length) {
-    await say(chatId, `🖼 ${prompts.length} ta kadr rasmi yaratilmoqda (${gen.label})…`);
+    const nAnim = Math.min(maxAnim, newImgs.filter((x) => x.action && x.action !== 'none').length);
+    await say(chatId, `🖼 ${prompts.length} ta kadr rasmi yaratilmoqda (${gen.label})${nAnim ? `, ${nAnim} tasi harakatga keltiriladi (${realVideo ? 'AI video — Gemini Omni' : 'kalit kadrlar animatsiyasi'})` : ''}…`);
     let warned = false;
     for (const [k, p] of prompts.entries()) {
       try {
         const r = await generateImage(p, 1000 + k);
         const file = join(dir, `gen_img${k}.png`);
         await writeFile(file, r.buf);
-        media.push({ kind: 'photo', file });
+        const spec = newImgs[k];
+        const entry = { kind: 'photo', file };
+        if (spec.action && spec.action !== 'none' && animLeft > 0) {
+          animLeft--;
+          try {
+            if (realVideo && aiLeft > 0 && spec.video_prompt) {
+              aiLeft--;
+              const vbuf = await vgen.generateClip({ prompt: `${spec.video_prompt}. Keep the furniture, materials and camera exactly as in the reference image. Photorealistic premium commercial, no text, no people faces.`, images: [{ data: r.buf.toString('base64'), mime: 'image/png' }], seconds: 5 });
+              const vfile = join(dir, `gen_vid${k}.mp4`);
+              await writeFile(vfile, vbuf);
+              const pv = await probe(vfile);
+              if (pv.hasVideo && pv.duration > 1) Object.assign(entry, { kind: 'video', anim: true, clip: { file: vfile, ...pv } });
+            }
+            if (entry.kind === 'photo' && spec.end_prompt) {
+              const end = join(dir, `gen_img${k}_end.png`);
+              await writeFile(end, await editImage(r.buf, spec.end_prompt));
+              entry.endFile = end;
+            }
+          } catch (e) {
+            console.error('[story anim]', e.message);
+            if (!animWarned) { animWarned = true; await say(chatId, `⚠️ Harakatli kadr yaratilmadi (oddiy kadr ishlatiladi): ${escHtml(e.message)}`); }
+          }
+        }
+        media.push(entry);
         if (r.warn && !warned) { warned = true; await say(chatId, `ℹ️ ${escHtml(r.warn)} — bepul generatorga o‘tildi.`); }
       } catch (e) {
         console.error('[story img]', e.message);
@@ -1900,9 +1970,11 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
       const s = shots[j];
       const m = pickMedia(s.media, (used % okMedia.length) + 1);
       const dur = Math.round(each * 1000) / 1000;
+      const mv = MOVES.includes(s.move) ? s.move : 'zoom_in';
       parts.push(m.kind === 'video'
-        ? await renderStoryClip(m.clip, s.from, s.to, dur, dir, used, !!s.stabilize)
-        : await renderStoryStill(m.file, dur, MOVES.includes(s.move) ? s.move : 'zoom_in', dir, used));
+        ? (m.anim ? await renderStoryClip(m.clip, 0, m.clip.duration, dur, dir, used) : await renderStoryClip(m.clip, s.from, s.to, dur, dir, used, !!s.stabilize))
+        : m.endFile ? await renderStoryMorph(m.file, m.endFile, dur, mv, dir, used)
+          : await renderStoryStill(m.file, dur, mv, dir, used));
       used++;
     }
   }
@@ -1922,8 +1994,8 @@ async function storyJob({ chatId, clips = [], photos = [], topic, music, voice, 
 }
 
 /** Hikoya Reels: rasmlar va/yoki videolar + ko'rsatma → diktorli, subtitrli premium video */
-export function enqueueStory({ chatId, clips = [], photos = [], topic, music = null, voice = null }) {
-  return enqueue(() => withJob(chatId, (dir) => storyJob({ chatId, clips, photos, topic, music, voice, dir })));
+export function enqueueStory({ chatId, clips = [], photos = [], topic, music = null, voice = null, animated = false }) {
+  return enqueue(() => withJob(chatId, (dir) => storyJob({ chatId, clips, photos, topic, music, voice, dir, animated })));
 }
 
 // ---------------------------------------------------------------- Fon musiqasi: namunalar → tanlov → yakuniy video
